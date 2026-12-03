@@ -1,13 +1,17 @@
+from datetime import datetime
+from typing import Optional, List, Dict, Any
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QHeaderView, QSpinBox, QLineEdit, QMessageBox, QFrame,
     QTabWidget
 )
-from PySide6.QtCore import Qt
-from typing import Optional, List, Dict
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QFont
+
 from models.vale import Vale
 from models.vale_policia import ValePolicia
 from models.policia import Policia
+from models.local import LOCAL_RESTAURANTE, LOCAL_CONSOLIDADO, LOCAL_NAMES
 from services.vale_service import ValeService
 from services.ticket_service import TicketService
 from services.policia_service import PoliciaService
@@ -17,18 +21,21 @@ from views.dialogs.vale_policia_dialog import ValePoliciaDialog
 
 class ValesView(QWidget):
     """
-    Control de Vales Policiales con:
-    1. Registro detallado de vales entregados y canjeados por policía (a quién dimos vales por tickets)
-       con buscador reactivo instantáneo.
-    2. Resumen Diario General de Vales con cálculo automático de saldos y alertas.
+    Control de Vales Policiales completamente cuadrado con Calendario de Tickets:
+    1. Registro y ejecución (ENTREGA y CANJE) por policía con buscador en vivo.
+    2. Resumen Diario General de Vales sincronizado con `tickets_diarios` y `Calendario de Tickets`.
     """
+    vales_actualizados = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.vale_service = ValeService()
         self.ticket_service = TicketService()
         self.policia_service = PoliciaService()
-        self.current_anio = 2026
-        self.current_mes = 9
+        hoy = datetime.now()
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
+        self.current_local = LOCAL_RESTAURANTE
         self.vales: List[Vale] = []
         self.vales_map: Dict[str, Vale] = {}
         self.vales_policias_data: List[ValePolicia] = []
@@ -43,12 +50,17 @@ class ValesView(QWidget):
 
         # Header principal
         header_box = QHBoxLayout()
-        self.lbl_title = QLabel("🎟️ Control de Vales Policiales")
+        self.lbl_title = QLabel(f"🎟️ Control de Vales Policiales — {self.current_mes:02d}/{self.current_anio}")
         self.lbl_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #FFFFFF;")
         header_box.addWidget(self.lbl_title)
+
+        self.lbl_local_badge = QLabel(f"📍 Sede: {LOCAL_NAMES.get(self.current_local, 'RESTAURANTE')}")
+        self.lbl_local_badge.setStyleSheet("background: #18181B; color: #DC2626; padding: 4px 10px; border-radius: 6px; font-weight: 700; font-size: 11px; border: 1px solid #27272A;")
+        header_box.addWidget(self.lbl_local_badge)
+
         header_box.addStretch()
 
-        self.btn_nuevo_vale_policia = QPushButton("➕ Registrar Vales por Tickets a Policía")
+        self.btn_nuevo_vale_policia = QPushButton("📤 Entregar Vales a Policía")
         self.btn_nuevo_vale_policia.setCursor(Qt.PointingHandCursor)
         self.btn_nuevo_vale_policia.setStyleSheet("""
             background-color: #DC2626;
@@ -57,10 +69,23 @@ class ValesView(QWidget):
             padding: 7px 14px;
             border-radius: 6px;
         """)
-        self.btn_nuevo_vale_policia.clicked.connect(self._on_nuevo_vale_policia)
+        self.btn_nuevo_vale_policia.clicked.connect(lambda: self._on_nuevo_vale_policia("ENTREGA"))
         header_box.addWidget(self.btn_nuevo_vale_policia)
 
-        self.btn_editar_sel = QPushButton("✏️ Editar Día Seleccionado")
+        self.btn_efectuar_canje = QPushButton("📥 Efectuar Canje de Vales")
+        self.btn_efectuar_canje.setCursor(Qt.PointingHandCursor)
+        self.btn_efectuar_canje.setStyleSheet("""
+            background-color: #047857;
+            color: #FFFFFF;
+            font-weight: 800;
+            padding: 7px 14px;
+            border-radius: 6px;
+            border: 1px solid #10B981;
+        """)
+        self.btn_efectuar_canje.clicked.connect(lambda: self._on_nuevo_vale_policia("CANJE"))
+        header_box.addWidget(self.btn_efectuar_canje)
+
+        self.btn_editar_sel = QPushButton("✏️ Editar Día")
         self.btn_editar_sel.setCursor(Qt.PointingHandCursor)
         self.btn_editar_sel.setStyleSheet("""
             QPushButton {
@@ -79,7 +104,7 @@ class ValesView(QWidget):
         self.btn_editar_sel.clicked.connect(self._on_editar_seleccionado)
         header_box.addWidget(self.btn_editar_sel)
 
-        self.btn_guardar_todo = QPushButton("💾 Guardar Cambios en Lote")
+        self.btn_guardar_todo = QPushButton("💾 Cuadrar y Guardar Lote")
         self.btn_guardar_todo.setCursor(Qt.PointingHandCursor)
         self.btn_guardar_todo.setStyleSheet("""
             background-color: #10B981;
@@ -93,7 +118,7 @@ class ValesView(QWidget):
 
         layout.addLayout(header_box)
 
-        # Tabs: 1. Por Policía (A quién dimos vales) y 2. Resumen Diario
+        # Tabs: 1. Por Policía (Entregas y Canjes) y 2. Resumen Diario Cuadrado
         self.tabs = QTabWidget()
         self.tabs.setStyleSheet("""
             QTabWidget::pane {
@@ -117,13 +142,11 @@ class ValesView(QWidget):
             }
         """)
 
-        # Tab 1: Vales por Policía
         tab_policia = self._build_tab_vales_policia()
-        self.tabs.addTab(tab_policia, "👮 Vales por Policía (A quién dimos vales por tickets)")
+        self.tabs.addTab(tab_policia, "👮 Entregas y Canjes por Policía")
 
-        # Tab 2: Resumen Diario
         tab_diario = self._build_tab_vales_diario()
-        self.tabs.addTab(tab_diario, "📅 Resumen Diario General de Vales")
+        self.tabs.addTab(tab_diario, "📅 Cuadre Diario (Sincronizado con Calendario de Tickets)")
 
         layout.addWidget(self.tabs)
 
@@ -154,47 +177,62 @@ class ValesView(QWidget):
         self.txt_buscar_vale.textChanged.connect(self._filtrar_vales_policias)
         top_h.addWidget(self.txt_buscar_vale, 3)
 
-        btn_add = QPushButton("➕ Entregar Vales a Policía")
+        btn_add = QPushButton("📤 Nueva Entrega")
         btn_add.setCursor(Qt.PointingHandCursor)
         btn_add.setStyleSheet("""
             background-color: #DC2626;
             color: #FFFFFF;
             font-weight: 800;
-            padding: 8px 16px;
+            padding: 8px 14px;
             border-radius: 6px;
         """)
-        btn_add.clicked.connect(self._on_nuevo_vale_policia)
+        btn_add.clicked.connect(lambda: self._on_nuevo_vale_policia("ENTREGA"))
         top_h.addWidget(btn_add, 1)
+
+        btn_canj = QPushButton("📥 Efectuar Canje")
+        btn_canj.setCursor(Qt.PointingHandCursor)
+        btn_canj.setStyleSheet("""
+            background-color: #047857;
+            color: #FFFFFF;
+            font-weight: 800;
+            padding: 8px 14px;
+            border-radius: 6px;
+        """)
+        btn_canj.clicked.connect(lambda: self._on_nuevo_vale_policia("CANJE"))
+        top_h.addWidget(btn_canj, 1)
 
         l.addLayout(top_h)
 
-        # KPIs Vales por Policía
+        # KPIs Cuadrados con Calendario de Tickets
         kpi_row = QHBoxLayout()
         self.lbl_kpi_vales_dados = QLabel("0")
         self.lbl_kpi_tickets_canjeados = QLabel("0")
+        self.lbl_kpi_vales_saldo_mes = QLabel("0")
         self.lbl_kpi_policias_atendidos = QLabel("0")
 
-        kpi_row.addWidget(self._create_kpi_card_simple("VALES ENTREGADOS / CANJEADOS", self.lbl_kpi_vales_dados, "#F59E0B", "🎟️"))
-        kpi_row.addWidget(self._create_kpi_card_simple("TICKETS EQUIVALENTES", self.lbl_kpi_tickets_canjeados, "#10B981", "📥"))
-        kpi_row.addWidget(self._create_kpi_card_simple("REGISTROS EN EL MES", self.lbl_kpi_policias_atendidos, "#38BDF8", "👥"))
+        kpi_row.addWidget(self._create_kpi_card_simple("VALES ENTREGADOS (MES)", self.lbl_kpi_vales_dados, "#F59E0B", "📤"))
+        kpi_row.addWidget(self._create_kpi_card_simple("VALES CANJEADOS (EFECTUADOS)", self.lbl_kpi_tickets_canjeados, "#10B981", "📥"))
+        kpi_row.addWidget(self._create_kpi_card_simple("SALDO RESTANTE (CUADRE CALENDARIO)", self.lbl_kpi_vales_saldo_mes, "#38BDF8", "⚖️"))
+        kpi_row.addWidget(self._create_kpi_card_simple("OPERACIONES EN EL MES", self.lbl_kpi_policias_atendidos, "#A855F7", "👥"))
         l.addLayout(kpi_row)
 
         # Tabla de vales a policías
         self.tbl_vales_policias = QTableWidget()
-        self.tbl_vales_policias.setColumnCount(8)
+        self.tbl_vales_policias.setColumnCount(9)
         self.tbl_vales_policias.setHorizontalHeaderLabels([
-            "Fecha", "Código", "Policía / Beneficiario", "Área", "Vales Dados / Canjeados",
-            "Tickets Equivalentes", "Observación", "Acciones"
+            "Fecha", "Operación", "Código", "Policía / Beneficiario", "Área",
+            "Vales", "Tickets Equiv.", "Observación", "Acciones"
         ])
         self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
         self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
-        self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
-        self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(7, QHeaderView.Fixed)
-        self.tbl_vales_policias.setColumnWidth(7, 130)
+        self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
+        self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(7, QHeaderView.Stretch)
+        self.tbl_vales_policias.horizontalHeader().setSectionResizeMode(8, QHeaderView.Fixed)
+        self.tbl_vales_policias.setColumnWidth(8, 160)
         self.tbl_vales_policias.setAlternatingRowColors(True)
         self.tbl_vales_policias.setSelectionBehavior(QTableWidget.SelectRows)
         self.tbl_vales_policias.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -232,7 +270,7 @@ class ValesView(QWidget):
         kpi_row.addWidget(self.card_saldo)
         l.addLayout(kpi_row)
 
-        info_banner = QLabel("💡 <b>Edición protegida:</b> Use el botón <b>'✏️ Editar'</b> de cada fila para abrir la ventana rápida sin riesgo de cambios accidentales.")
+        info_banner = QLabel("💡 <b>Cuadre en Tiempo Real:</b> Todo vale entregado o canjeado aquí se sincroniza al instante con <b>Calendario de Tickets → Vales y Canjes vs Tickets</b>. Use <b>'✏️ Editar'</b> para modificar un día sin riesgo accidental.")
         info_banner.setStyleSheet("background-color: #18181B; color: #E4E4E7; padding: 10px 14px; border-radius: 8px; border: 1px solid #27272A;")
         l.addWidget(info_banner)
 
@@ -291,6 +329,11 @@ class ValesView(QWidget):
             else:
                 lbl.setStyleSheet("color: #10B981; font-size: 18px; font-weight: 900;")
 
+    def set_local(self, local_id: str):
+        self.current_local = local_id
+        self.lbl_local_badge.setText(f"📍 Sede: {LOCAL_NAMES.get(local_id, local_id.upper())}")
+        self.cargar_datos()
+
     def set_periodo(self, anio: int, mes: int):
         self.current_anio = anio
         self.current_mes = mes
@@ -301,22 +344,40 @@ class ValesView(QWidget):
         # 1. Cargar policías activos
         self.policias_activos = self.policia_service.get_all(solo_activos=True)
 
-        # 2. Cargar vales por policía
+        # 2. Cargar datos integrados diarios (misma fuente que Calendario de Tickets)
+        con_vales = self.ticket_service.get_calendario_con_vales(
+            self.current_anio, self.current_mes, local_id=self.current_local
+        )
+        self.vales_map = {}
+
+        # 3. Cargar vales por policía
         mes_prefijo = f"{self.current_anio:04d}-{self.current_mes:02d}"
         self.vales_policias_data = self.vale_service.get_vales_policias(mes_prefijo=mes_prefijo)
+
+        # Totales cuadrados desde la matriz diaria
+        tot_ent_cal = sum(d["vales_entregados"] for d in con_vales)
+        tot_canj_cal = sum(d["vales_canjeados"] for d in con_vales)
+        saldo_cal = tot_ent_cal - tot_canj_cal
+        self._daily_totals = (tot_ent_cal, tot_canj_cal, saldo_cal)
+
         self._filtrar_vales_policias()
 
-        # 3. Cargar resumen diario
-        diarios = self.ticket_service.get_calendario_mes(self.current_anio, self.current_mes)
-        vales_existentes = {v.fecha: v for v in self.vale_service.get_by_mes(self.current_anio, self.current_mes)}
-        self.vales_map = vales_existentes
-
-        self.table.setRowCount(len(diarios))
+        self.table.setRowCount(len(con_vales))
         self.widgets = {}
 
-        for r, td in enumerate(diarios):
-            fecha = td.fecha
-            v = vales_existentes.get(fecha, Vale(fecha=fecha, vales_entregados=td.vales_policiales, vales_canjeados=0))
+        for r, d in enumerate(con_vales):
+            fecha = d["fecha"]
+            v_ent = d["vales_entregados"]
+            v_canj = d["vales_canjeados"]
+            obs = d["observacion"]
+            v = Vale(
+                fecha=fecha,
+                local_id=self.current_local,
+                vales_entregados=v_ent,
+                vales_consumidos=v_canj,
+                saldo=v_ent - v_canj,
+                observacion=obs
+            )
             self.vales_map[fecha] = v
 
             self.table.setItem(r, 0, QTableWidgetItem(fecha))
@@ -380,47 +441,64 @@ class ValesView(QWidget):
 
         for vp in self.vales_policias_data:
             if busqueda:
-                full_text = f"{vp.policia_codigo or ''} {vp.policia_apellidos or ''} {vp.policia_nombres or ''} {vp.policia_area or ''} {vp.observacion or ''}".upper()
+                full_text = f"{vp.policia_codigo or ''} {vp.policia_apellidos or ''} {vp.policia_nombres or ''} {vp.policia_area or ''} {vp.tipo_operacion or ''} {vp.observacion or ''}".upper()
                 if busqueda not in full_text:
                     continue
             filtrados.append(vp)
 
-        # KPIs
-        tot_vales = sum(vp.cantidad_vales for vp in self.vales_policias_data)
-        tot_tickets = sum(vp.tickets_equivalentes for vp in self.vales_policias_data)
-        self.lbl_kpi_vales_dados.setText(str(tot_vales))
-        self.lbl_kpi_tickets_canjeados.setText(str(tot_tickets))
+        # KPIs cuadrados desde calendario diario
+        tot_ent_cal, tot_canj_cal, saldo_cal = getattr(self, "_daily_totals", (0, 0, 0))
+        self.lbl_kpi_vales_dados.setText(f"{tot_ent_cal} vales")
+        self.lbl_kpi_tickets_canjeados.setText(f"{tot_canj_cal} canjeados")
+        signo_s = "+" if saldo_cal > 0 else ""
+        self.lbl_kpi_vales_saldo_mes.setText(f"{signo_s}{saldo_cal} restantes")
         self.lbl_kpi_policias_atendidos.setText(str(len(self.vales_policias_data)))
 
         # Renderizar tabla de vales de policías
         self.tbl_vales_policias.setRowCount(len(filtrados))
         for r, vp in enumerate(filtrados):
             self.tbl_vales_policias.setItem(r, 0, QTableWidgetItem(vp.fecha))
-            self.tbl_vales_policias.setItem(r, 1, QTableWidgetItem(vp.policia_codigo or "-"))
+
+            op = (vp.tipo_operacion or "ENTREGA").upper()
+            it_op = QTableWidgetItem("📥 CANJE" if op == "CANJE" else "📤 ENTREGA")
+            it_op.setTextAlignment(Qt.AlignCenter)
+            it_op.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            it_op.setForeground(QColor("#10B981") if op == "CANJE" else QColor("#F59E0B"))
+            self.tbl_vales_policias.setItem(r, 1, it_op)
+
+            self.tbl_vales_policias.setItem(r, 2, QTableWidgetItem(vp.policia_codigo or "-"))
             
             it_nom = QTableWidgetItem(vp.policia_nombre_completo)
             it_nom.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            self.tbl_vales_policias.setItem(r, 2, it_nom)
+            self.tbl_vales_policias.setItem(r, 3, it_nom)
 
-            self.tbl_vales_policias.setItem(r, 3, QTableWidgetItem(vp.policia_area or "-"))
+            self.tbl_vales_policias.setItem(r, 4, QTableWidgetItem(vp.policia_area or "-"))
 
             it_v = QTableWidgetItem(str(vp.cantidad_vales))
             it_v.setTextAlignment(Qt.AlignCenter)
-            it_v.setForeground(Qt.yellow)
-            self.tbl_vales_policias.setItem(r, 4, it_v)
+            it_v.setForeground(QColor("#10B981") if op == "CANJE" else QColor("#F59E0B"))
+            self.tbl_vales_policias.setItem(r, 5, it_v)
 
             it_t = QTableWidgetItem(str(vp.tickets_equivalentes))
             it_t.setTextAlignment(Qt.AlignCenter)
-            it_t.setForeground(Qt.green)
-            self.tbl_vales_policias.setItem(r, 5, it_t)
+            it_t.setForeground(QColor("#38BDF8"))
+            self.tbl_vales_policias.setItem(r, 6, it_t)
 
-            self.tbl_vales_policias.setItem(r, 6, QTableWidgetItem(vp.observacion or "-"))
+            self.tbl_vales_policias.setItem(r, 7, QTableWidgetItem(vp.observacion or "-"))
 
             # Botones de Acción
             act_box = QWidget()
             h = QHBoxLayout(act_box)
             h.setContentsMargins(4, 2, 4, 2)
-            h.setSpacing(6)
+            h.setSpacing(4)
+
+            if op == "ENTREGA":
+                btn_c = QPushButton("📥 Canjear")
+                btn_c.setCursor(Qt.PointingHandCursor)
+                btn_c.setToolTip("Efectuar canje de este vale (se descuenta de los entregados)")
+                btn_c.setStyleSheet("background: #047857; color: #FFFFFF; border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: bold;")
+                btn_c.clicked.connect(lambda _, item=vp: self._efectuar_canje_desde_fila(item))
+                h.addWidget(btn_c)
 
             btn_e = QPushButton("✏️")
             btn_e.setCursor(Qt.PointingHandCursor)
@@ -436,12 +514,16 @@ class ValesView(QWidget):
             btn_d.clicked.connect(lambda _, v_id=vp.id: self._eliminar_vale_policia(v_id))
             h.addWidget(btn_d)
 
-            self.tbl_vales_policias.setCellWidget(r, 7, act_box)
+            self.tbl_vales_policias.setCellWidget(r, 8, act_box)
 
-    def _on_nuevo_vale_policia(self):
+    def _on_nuevo_vale_policia(self, tipo_op: str = "ENTREGA"):
         if not self.policias_activos:
             self.policias_activos = self.policia_service.get_all(solo_activos=True)
-        dlg = ValePoliciaDialog(policias=self.policias_activos, parent=self)
+        dlg = ValePoliciaDialog(
+            policias=self.policias_activos,
+            default_tipo_operacion=tipo_op,
+            parent=self
+        )
         if dlg.exec():
             data = dlg.get_data()
             ok, msg, _ = self.vale_service.registrar_vale_policia(
@@ -449,11 +531,41 @@ class ValesView(QWidget):
                 fecha=data["fecha"],
                 cantidad_vales=data["cantidad_vales"],
                 tickets_equivalentes=data["tickets_equivalentes"],
+                local_id=self.current_local,
+                tipo_operacion=data["tipo_operacion"],
                 observacion=data["observacion"]
             )
             if ok:
                 ToastManager.show_success(msg, self)
                 self.cargar_datos()
+                self.vales_actualizados.emit()
+            else:
+                ToastManager.show_warning(msg, self)
+
+    def _efectuar_canje_desde_fila(self, vale_entrega: ValePolicia):
+        if not self.policias_activos:
+            self.policias_activos = self.policia_service.get_all(solo_activos=True)
+        dlg = ValePoliciaDialog(
+            policias=self.policias_activos,
+            preselected_policia_id=vale_entrega.policia_id,
+            default_tipo_operacion="CANJE",
+            parent=self
+        )
+        if dlg.exec():
+            data = dlg.get_data()
+            ok, msg, _ = self.vale_service.registrar_vale_policia(
+                policia_id=data["policia_id"],
+                fecha=data["fecha"],
+                cantidad_vales=data["cantidad_vales"],
+                tickets_equivalentes=data["tickets_equivalentes"],
+                local_id=self.current_local,
+                tipo_operacion="CANJE",
+                observacion=data["observacion"] or f"Canje efectuado de entrega {vale_entrega.fecha}"
+            )
+            if ok:
+                ToastManager.show_success(msg, self)
+                self.cargar_datos()
+                self.vales_actualizados.emit()
             else:
                 ToastManager.show_warning(msg, self)
 
@@ -469,11 +581,14 @@ class ValesView(QWidget):
                 fecha=data["fecha"],
                 cantidad_vales=data["cantidad_vales"],
                 tickets_equivalentes=data["tickets_equivalentes"],
+                local_id=self.current_local,
+                tipo_operacion=data["tipo_operacion"],
                 observacion=data["observacion"]
             )
             if ok:
                 ToastManager.show_success(msg, self)
                 self.cargar_datos()
+                self.vales_actualizados.emit()
             else:
                 ToastManager.show_warning(msg, self)
 
@@ -481,7 +596,7 @@ class ValesView(QWidget):
         resp = QMessageBox.question(
             self,
             "Confirmar Eliminación",
-            "¿Desea eliminar este registro de entrega de vales al policía?",
+            "¿Desea eliminar este registro y descontar su efecto del calendario de vales?",
             QMessageBox.Yes | QMessageBox.No
         )
         if resp == QMessageBox.Yes:
@@ -489,6 +604,7 @@ class ValesView(QWidget):
             if ok:
                 ToastManager.show_success(msg, self)
                 self.cargar_datos()
+                self.vales_actualizados.emit()
             else:
                 ToastManager.show_warning(msg, self)
 
@@ -538,7 +654,7 @@ class ValesView(QWidget):
             self._abrir_modal_editar(w["fecha"])
 
     def _abrir_modal_editar(self, fecha: str):
-        v = self.vales_map.get(fecha, Vale(fecha=fecha))
+        v = self.vales_map.get(fecha, Vale(fecha=fecha, local_id=self.current_local))
         dlg = ValeRapidoDialog(v, parent=self)
         if dlg.exec():
             data = dlg.get_data()
@@ -546,11 +662,13 @@ class ValesView(QWidget):
                 fecha=fecha,
                 vales_entregados=data["vales_entregados"],
                 vales_canjeados=data["vales_canjeados"],
-                observacion=data["observacion"]
+                observacion=data["observacion"],
+                local_id=self.current_local
             )
             if ok:
                 ToastManager.show_success(msg, self)
                 self.cargar_datos()
+                self.vales_actualizados.emit()
             else:
                 ToastManager.show_warning(msg, self)
 
@@ -567,13 +685,16 @@ class ValesView(QWidget):
                 fecha=fecha,
                 vales_entregados=ent,
                 vales_canjeados=can,
-                observacion=obs
+                observacion=obs,
+                local_id=self.current_local
             )
-            if v.saldo < 0:
+            if v and v.saldo < 0:
                 negativos += 1
             guardados += 1
 
         if negativos > 0:
             ToastManager.show_warning(f"Guardados {guardados} registros. ⚠️ {negativos} día(s) con saldo negativo.", self)
         else:
-            ToastManager.show_success(f"¡{guardados} registros de vales guardados correctamente!", self)
+            ToastManager.show_success(f"¡{guardados} días cuadrados y guardados con Calendario de Tickets!", self)
+        self.cargar_datos()
+        self.vales_actualizados.emit()

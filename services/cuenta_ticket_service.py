@@ -125,3 +125,96 @@ class CuentaTicketService:
 
     def get_movimientos_deudas(self, busqueda: Optional[str] = None) -> List[MovimientoTicket]:
         return self.repo.get_movimientos_todos(tipo="DEBE", busqueda=busqueda)
+
+    def get_deudores_activos(self, busqueda: Optional[str] = None) -> List[ResumenCuentaPolicia]:
+        """Retorna únicamente los policías que mantienen saldo pendiente (>0 tickets que deben)."""
+        return self.repo.get_resumen_cuentas(busqueda=busqueda, solo_deudores=True)
+
+    def get_historial_completo(
+        self,
+        tipo: Optional[str] = None,
+        busqueda: Optional[str] = None,
+        fecha_desde: Optional[str] = None,
+        fecha_hasta: Optional[str] = None
+    ) -> List[MovimientoTicket]:
+        """Retorna el historial completo inmutable (DEBE y PAGO) en orden descendente."""
+        return self.repo.get_movimientos_todos(
+            tipo=tipo,
+            busqueda=busqueda,
+            fecha_desde=fecha_desde,
+            fecha_hasta=fecha_hasta
+        )
+
+    def get_deudas_pendientes_por_fecha(
+        self,
+        fecha_desde: Optional[str] = None,
+        fecha_hasta: Optional[str] = None
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        """
+        Calcula mediante liquidación FIFO cronológica por policía las deudas aún pendientes
+        en cada fecha. Si un policía pagó su deuda otro día, se elimina automáticamente
+        como deudor en las fechas donde contrajo la deuda.
+        """
+        todos = self.repo.get_movimientos_todos()
+        # Orden cronológico ascendente para liquidación FIFO
+        todos_asc = sorted(todos, key=lambda m: (m.fecha or "", m.id or 0))
+
+        debes_por_pol: Dict[int, List[MovimientoTicket]] = {}
+        pagos_tk_por_pol: Dict[int, int] = {}
+        pagos_monto_por_pol: Dict[int, float] = {}
+
+        for m in todos_asc:
+            pid = m.policia_id
+            if m.tipo_movimiento == "PAGO":
+                pagos_tk_por_pol[pid] = pagos_tk_por_pol.get(pid, 0) + (m.cantidad_tickets or 0)
+                pagos_monto_por_pol[pid] = round(pagos_monto_por_pol.get(pid, 0.0) + (m.monto_total or 0.0), 2)
+            else:
+                debes_por_pol.setdefault(pid, []).append(m)
+
+        pendientes_por_fecha: Dict[str, List[Dict[str, Any]]] = {}
+
+        for pid, debe_list in debes_por_pol.items():
+            tot_debe_tk = sum(d.cantidad_tickets or 0 for d in debe_list)
+            tot_debe_monto = sum(d.monto_total or 0.0 for d in debe_list)
+            pagado_tk_rem = pagos_tk_por_pol.get(pid, 0)
+            pagado_monto_rem = pagos_monto_por_pol.get(pid, 0.0)
+
+            # Si ya pagó todo (en tickets o monto), queda eliminado como deudor en todas sus fechas
+            if pagado_tk_rem >= tot_debe_tk or (tot_debe_monto > 0 and pagado_monto_rem >= tot_debe_monto - 0.01):
+                continue
+
+            for m in debe_list:
+                cant = m.cantidad_tickets or 0
+                monto = m.monto_total or 0.0
+                if pagado_tk_rem >= cant:
+                    pagado_tk_rem -= cant
+                    pagado_monto_rem = max(0.0, round(pagado_monto_rem - monto, 2))
+                    continue
+
+                rem_tk = cant - pagado_tk_rem
+                if monto > 0 and cant > 0:
+                    precio_eff = monto / cant
+                    rem_monto = round(rem_tk * precio_eff, 2)
+                else:
+                    rem_monto = max(0.0, round(monto - pagado_monto_rem, 2))
+                pagado_tk_rem = 0
+                pagado_monto_rem = 0.0
+
+                f = m.fecha
+                if fecha_desde and f < fecha_desde:
+                    continue
+                if fecha_hasta and f > fecha_hasta:
+                    continue
+
+                pendientes_por_fecha.setdefault(f, []).append({
+                    "policia_id": pid,
+                    "codigo": m.policia_codigo or "",
+                    "nombre": m.policia_nombre_completo,
+                    "tickets": rem_tk,
+                    "tickets_original": cant,
+                    "monto": rem_monto,
+                    "medio": "PENDIENTE",
+                    "obs": m.observacion or ""
+                })
+
+        return pendientes_por_fecha

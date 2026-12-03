@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QGroupBox, QGridLayout
 )
 from PySide6.QtCore import Qt
+from datetime import datetime
 from typing import Optional
 from exports.exporter import Exporter
 from services.dashboard_service import DashboardService
@@ -17,8 +18,9 @@ class ReportesView(QWidget):
         self.dashboard_service = DashboardService()
         self.consistency_checker = ConsistencyChecker()
         self.mes_service = MesService()
-        self.current_anio = 2026
-        self.current_mes = 9
+        hoy = datetime.now()
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
         self._init_ui()
 
     def _init_ui(self):

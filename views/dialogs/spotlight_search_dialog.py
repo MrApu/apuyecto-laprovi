@@ -29,15 +29,14 @@ class SpotlightSearchDialog(QDialog):
 
     def _init_modules(self):
         self.modules = [
-            ("📊 Dashboard Modular BI", 0, "Métricas ejecutivas, gráficos de ingresos, egresos y cobranzas"),
+            ("📊 Dashboard Modular BI", 0, "Métricas ejecutivas, gráficos de ingresos y egresos"),
+            ("📆 Calendario Financiero", 8, "Cuadrícula visual de saldo diario, ventas y tickets"),
+            ("📅 Calendario de Tickets, Vales y Cobranzas", 2, "Consumo diario de tickets, vales, deudas y cobranzas PNP"),
             ("👮 Base de Datos PNP", 1, "Directorio maestro de efectivos policiales"),
-            ("📅 Calendario de Tickets", 2, "Consumo diario de tickets de policías"),
             ("🎫 Matriz Mensual Tickets", 3, "Control por efectivo y días del mes"),
             ("🎟️ Vales Policiales", 4, "Registro y canje de vales de consumo"),
-            ("💰 Cobranzas y Deudas", 5, "Pagos de tickets y control de saldos debidos"),
             ("📈 Ventas Diarias (EF/YP)", 6, "Registro de ventas en efectivo, yape y tickets"),
             ("💸 Egresos (Compras/Gastos)", 7, "Compras de insumos, gastos varios y planilla"),
-            ("📆 Calendario Financiero", 8, "Cuadrícula visual de saldo diario y evolución"),
             ("🍔 Consumo Fast Food", 9, "Control de ventas y consumos Fast Food"),
             ("📝 Bitácora Observaciones", 10, "Novedades y notas del mes"),
             ("📄 Reportes y Exportación", 11, "Generación de PDF y Excel ejecutivos"),

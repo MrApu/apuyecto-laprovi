@@ -315,9 +315,19 @@ class ValeRapidoDialog(QDialog):
         v = self.vale
         v.vales_entregados = self.spn_entregados.value()
         v.vales_canjeados = self.spn_canjeados.value()
+        v.vales_consumidos = v.vales_canjeados
         v.saldo = v.vales_entregados - v.vales_canjeados
         v.observacion = self.txt_obs.text().strip() or None
         return v
+
+    def get_data(self) -> dict:
+        v = self._obtener_vale_modificado()
+        return {
+            "vales_entregados": v.vales_entregados,
+            "vales_canjeados": v.vales_canjeados,
+            "saldo": v.saldo,
+            "observacion": v.observacion
+        }
 
     def _on_guardar_cerrar(self):
         v = self._obtener_vale_modificado()

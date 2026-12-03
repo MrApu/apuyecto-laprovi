@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QPushButton, QSizePolicy, QApplication
 )
 from PySide6.QtCore import Qt
+from datetime import datetime
 from typing import Optional, Dict, Any, List
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
@@ -128,9 +129,10 @@ class DashboardView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.dashboard_service = DashboardService()
+        hoy = datetime.now()
         self.current_local = LOCAL_RESTAURANTE
-        self.current_anio = 2026
-        self.current_mes = 9
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
         self.cached_data = {}
         self.all_expanded = True
         self._init_ui()

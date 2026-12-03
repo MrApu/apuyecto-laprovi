@@ -143,8 +143,9 @@ class ObservacionesView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.obs_service = ObservacionService()
-        self.current_anio = 2026
-        self.current_mes = 9
+        hoy = datetime.now()
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
         self._init_ui()
 
     def _init_ui(self):

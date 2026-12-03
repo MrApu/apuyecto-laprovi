@@ -8,14 +8,21 @@ from models.policia import Policia
 from models.vale_policia import ValePolicia
 
 class ValePoliciaDialog(QDialog):
-    def __init__(self, policias: List[Policia], vale: Optional[ValePolicia] = None, preselected_policia_id: Optional[int] = None, parent=None):
+    def __init__(self, policias: List[Policia], vale: Optional[ValePolicia] = None, preselected_policia_id: Optional[int] = None, default_tipo_operacion: str = "ENTREGA", parent=None):
         super().__init__(parent)
         self.policias = policias
         self.vale = vale
         self.preselected_id = preselected_policia_id
+        self.default_tipo_operacion = (vale.tipo_operacion if vale and vale.tipo_operacion else default_tipo_operacion).upper()
         is_edit = vale is not None
-        self.setWindowTitle("✏️ Modificar Vale a Policía" if is_edit else "🎟️ Registrar Entrega de Vales por Tickets")
-        self.setMinimumWidth(440)
+        if is_edit:
+            title = "✏️ Modificar Vale a Policía"
+        elif self.default_tipo_operacion == "CANJE":
+            title = "📥 Efectuar Canje de Vales por Tickets"
+        else:
+            title = "📤 Registrar Entrega de Vales a Policía"
+        self.setWindowTitle(title)
+        self.setMinimumWidth(460)
         self.setStyleSheet("""
             QDialog {
                 background-color: #0A0A0A;
@@ -63,6 +70,17 @@ class ValePoliciaDialog(QDialog):
                     self.cmb_policia.setCurrentIndex(idx)
                     break
         layout.addWidget(self.cmb_policia)
+
+        # Tipo de Operación (ENTREGA vs CANJE/EFECTUAR)
+        lbl_op = QLabel("Tipo de Operación:")
+        layout.addWidget(lbl_op)
+        self.cmb_operacion = QComboBox()
+        self.cmb_operacion.addItem("📤 ENTREGA — Dar vales nuevos a la unidad/policía", "ENTREGA")
+        self.cmb_operacion.addItem("📥 CANJE — Efectuar / canjear vales consumidos", "CANJE")
+        idx_op = self.cmb_operacion.findData(self.default_tipo_operacion)
+        if idx_op >= 0:
+            self.cmb_operacion.setCurrentIndex(idx_op)
+        layout.addWidget(self.cmb_operacion)
 
         # Fecha
         lbl_f = QLabel("Fecha:")
@@ -131,8 +149,8 @@ class ValePoliciaDialog(QDialog):
             self.spn_tickets.setValue(val)
 
     def _guardar(self):
-        if self.cmb_policia.currentIndex() < 0:
-            QMessageBox.warning(self, "Validación", "Debe seleccionar un policía.")
+        if not self.cmb_policia.currentData():
+            QMessageBox.warning(self, "Validación", "Debe seleccionar un policía válido de la lista.")
             return
         if self.spn_vales.value() <= 0:
             QMessageBox.warning(self, "Validación", "La cantidad de vales debe ser mayor a 0.")
@@ -142,6 +160,7 @@ class ValePoliciaDialog(QDialog):
     def get_data(self) -> dict:
         return {
             "policia_id": self.cmb_policia.currentData(),
+            "tipo_operacion": self.cmb_operacion.currentData() or "ENTREGA",
             "fecha": self.dt_fecha.date().toString("yyyy-MM-dd"),
             "cantidad_vales": self.spn_vales.value(),
             "tickets_equivalentes": self.spn_tickets.value(),

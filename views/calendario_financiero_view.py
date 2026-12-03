@@ -1,5 +1,5 @@
 import calendar
-from datetime import datetime
+from datetime import datetime, date
 from typing import Optional, Dict, Any, List
 
 from PySide6.QtWidgets import (
@@ -259,18 +259,34 @@ class DayTileWidget(QFrame):
 
         self.setCursor(Qt.PointingHandCursor)
 
-        # Active Day styling
-        self.setStyleSheet("""
-            DayTileWidget {
-                background-color: #141414;
-                border: 1px solid #262626;
-                border-radius: 8px;
-            }
-            DayTileWidget:hover {
-                background-color: #1C1C1F;
-                border: 2px solid #DC2626;
-            }
-        """)
+        hoy = date.today()
+        es_hoy = (self.anio == hoy.year and self.mes == hoy.month and self.dia == hoy.day)
+
+        # Active Day styling (destaca el día actual HOY)
+        if es_hoy:
+            self.setStyleSheet("""
+                DayTileWidget {
+                    background-color: #1F1215;
+                    border: 2px solid #DC2626;
+                    border-radius: 8px;
+                }
+                DayTileWidget:hover {
+                    background-color: #2A161A;
+                    border: 2px solid #EF4444;
+                }
+            """)
+        else:
+            self.setStyleSheet("""
+                DayTileWidget {
+                    background-color: #141414;
+                    border: 1px solid #262626;
+                    border-radius: 8px;
+                }
+                DayTileWidget:hover {
+                    background-color: #1C1C1F;
+                    border: 2px solid #DC2626;
+                }
+            """)
 
         # Day header row
         h_box = QHBoxLayout()
@@ -279,6 +295,12 @@ class DayTileWidget(QFrame):
         lbl_num = QLabel(f"{self.dia:02d}")
         lbl_num.setStyleSheet("font-size: 14px; font-weight: 800; color: #F8FAFC;")
         h_box.addWidget(lbl_num)
+
+        if es_hoy:
+            lbl_hoy = QLabel("HOY")
+            lbl_hoy.setStyleSheet("background-color: #DC2626; color: #FFFFFF; font-size: 9px; font-weight: 900; padding: 1px 5px; border-radius: 4px; margin-left: 4px;")
+            h_box.addWidget(lbl_hoy)
+
         h_box.addStretch()
 
         if self.data:
@@ -484,8 +506,9 @@ class CalendarioFinancieroView(QWidget):
         self.financiero_service = financiero_service or FinancieroService()
         self.mes_service = mes_service or MesService()
         self.current_local = LOCAL_RESTAURANTE
-        self.current_year = 2026
-        self.current_month = 9
+        hoy = datetime.now()
+        self.current_year = hoy.year
+        self.current_month = hoy.month
         self.cached_dias: List[Dict[str, Any]] = []
         self.cached_resumen: Dict[str, Any] = {}
 
@@ -502,7 +525,23 @@ class CalendarioFinancieroView(QWidget):
     def set_periodo(self, anio: int, mes: int):
         self.current_year = anio
         self.current_month = mes
+        if hasattr(self, "combo_periodo"):
+            self.combo_periodo.blockSignals(True)
+            found = False
+            for i in range(self.combo_periodo.count()):
+                if self.combo_periodo.itemData(i) == (anio, mes):
+                    self.combo_periodo.setCurrentIndex(i)
+                    found = True
+                    break
+            if not found:
+                self.combo_periodo.addItem(f"{mes:02d}/{anio}", (anio, mes))
+                self.combo_periodo.setCurrentIndex(self.combo_periodo.count() - 1)
+            self.combo_periodo.blockSignals(False)
         self.refresh_data()
+
+    def _ir_a_hoy(self):
+        hoy = datetime.now()
+        self.set_periodo(hoy.year, hoy.month)
 
     def _init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -618,11 +657,17 @@ class CalendarioFinancieroView(QWidget):
         self.btn_grafica.clicked.connect(self._mostrar_grafica)
         header.addWidget(self.btn_grafica)
 
-        # Período Selector
+        # Período Selector + Botón Hoy
         header.addWidget(QLabel("Período:"))
         self.combo_periodo = QComboBox()
         self.combo_periodo.currentIndexChanged.connect(self._on_periodo_changed)
         header.addWidget(self.combo_periodo)
+
+        btn_hoy = QPushButton("📍 Hoy")
+        btn_hoy.setToolTip("Ir al mes y fecha actual")
+        btn_hoy.setStyleSheet("background: #7F1D1D; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: 800; border: 1px solid #DC2626;")
+        btn_hoy.clicked.connect(self._ir_a_hoy)
+        header.addWidget(btn_hoy)
 
         btn_refresh = QPushButton("🔄 Actualizar")
         btn_refresh.setProperty("class", "PrimaryBtn")
@@ -818,11 +863,18 @@ class CalendarioFinancieroView(QWidget):
     def _load_periodos(self):
         self.combo_periodo.blockSignals(True)
         self.combo_periodo.clear()
+        hoy = datetime.now()
+        if not self.mes_service.get_by_anio_mes(hoy.year, hoy.month):
+            self.mes_service.crear_mes(hoy.year, hoy.month, 12.0)
         meses = self.mes_service.get_all()
-        for m in meses:
+        sel_idx = 0
+        for idx, m in enumerate(meses):
             self.combo_periodo.addItem(m.display_name, (m.anio, m.mes))
+            if (m.anio, m.mes) == (self.current_year, self.current_month):
+                sel_idx = idx
         if not meses:
-            self.combo_periodo.addItem("SEPTIEMBRE 2026", (2026, 9))
+            self.combo_periodo.addItem(f"{hoy.month:02d}/{hoy.year}", (hoy.year, hoy.month))
+        self.combo_periodo.setCurrentIndex(sel_idx)
         self.combo_periodo.blockSignals(False)
         self.refresh_data()
 
@@ -895,8 +947,17 @@ class CalendarioFinancieroView(QWidget):
 
         # 4. Populate Table
         self.table.setRowCount(len(dias))
+        hoy_str = date.today().strftime("%Y-%m-%d")
+        row_hoy = -1
         for r, d in enumerate(dias):
-            self.table.setItem(r, 0, QTableWidgetItem(d["fecha"]))
+            es_hoy = (d["fecha"] == hoy_str)
+            if es_hoy:
+                row_hoy = r
+            it_fecha = QTableWidgetItem(f"📍 {d['fecha']} (HOY)" if es_hoy else d["fecha"])
+            if es_hoy:
+                it_fecha.setForeground(QColor("#F87171"))
+                it_fecha.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            self.table.setItem(r, 0, it_fecha)
             self.table.setItem(r, 1, QTableWidgetItem(str(d["dia"])))
             self.table.setItem(r, 2, QTableWidgetItem(d["dia_semana"]))
             self.table.setItem(r, 3, QTableWidgetItem(f"S/ {d.get('venta_local', 0.0):,.2f}"))
@@ -944,3 +1005,8 @@ class CalendarioFinancieroView(QWidget):
             """)
             btn_wa_dia.clicked.connect(lambda _, row_data=d: self._copiar_whatsapp_dia(row_data))
             self.table.setCellWidget(r, 12, btn_wa_dia)
+
+        if row_hoy >= 0:
+            item_hoy = self.table.item(row_hoy, 0)
+            if item_hoy:
+                self.table.scrollToItem(item_hoy)

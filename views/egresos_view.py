@@ -24,8 +24,9 @@ class EgresosView(QWidget):
         self.egreso_service = egreso_service or EgresoService()
         self.mes_service = mes_service or MesService()
         self.current_local = LOCAL_RESTAURANTE
-        self.current_year = 2026
-        self.current_month = 9
+        hoy = datetime.now()
+        self.current_year = hoy.year
+        self.current_month = hoy.month
         self._init_ui()
 
     def set_local(self, local_id: str):

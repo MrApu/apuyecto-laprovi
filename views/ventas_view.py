@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
+from datetime import datetime
 from typing import Optional, List, Dict, Any
 
 from models.venta import VentaDiaria
@@ -26,8 +27,9 @@ class VentasView(QWidget):
         self.personal_repo = PagoPersonalRepository()
 
         self.current_local = LOCAL_RESTAURANTE
-        self.current_anio = 2026
-        self.current_mes = 9
+        hoy = datetime.now()
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
         self.precio_ticket = 12.0
         self.widgets: Dict[int, dict] = {}
         self._init_ui()

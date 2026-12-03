@@ -35,8 +35,9 @@ class PagosView(QWidget):
         self.pago_service = PagoService()
         self.ticket_service = TicketService()
         self.mes_service = MesService()
-        self.current_anio = 2026
-        self.current_mes = 9
+        hoy = datetime.now()
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
         self.current_local = LOCAL_RESTAURANTE
         self.precio_menu = 12.0
         self.active_chip = "TODOS"
@@ -610,11 +611,10 @@ class PagosView(QWidget):
 
             self.tbl_pagados_general.setItem(r, 5, QTableWidgetItem(m.medio_pago or "EFECTIVO"))
 
-            btn_d = QPushButton("🗑️")
-            btn_d.setCursor(Qt.PointingHandCursor)
-            btn_d.setStyleSheet("background: transparent; color: #EF4444; font-size: 12px;")
-            btn_d.clicked.connect(lambda _, m_id=m.id: self._eliminar_movimiento(m_id))
-            self.tbl_pagados_general.setCellWidget(r, 6, btn_d)
+            it_lock = QTableWidgetItem("🔒")
+            it_lock.setTextAlignment(Qt.AlignCenter)
+            it_lock.setToolTip("Historial permanente (no se puede borrar)")
+            self.tbl_pagados_general.setItem(r, 6, it_lock)
 
         # 2. Lista de deudas
         deudas = self.cuenta_service.get_movimientos_deudas()
@@ -635,11 +635,10 @@ class PagosView(QWidget):
 
             self.tbl_deudas_general.setItem(r, 5, QTableWidgetItem(m.observacion or "-"))
 
-            btn_d = QPushButton("🗑️")
-            btn_d.setCursor(Qt.PointingHandCursor)
-            btn_d.setStyleSheet("background: transparent; color: #EF4444; font-size: 12px;")
-            btn_d.clicked.connect(lambda _, m_id=m.id: self._eliminar_movimiento(m_id))
-            self.tbl_deudas_general.setCellWidget(r, 6, btn_d)
+            it_lock = QTableWidgetItem("🔒")
+            it_lock.setTextAlignment(Qt.AlignCenter)
+            it_lock.setToolTip("Historial permanente (no se puede borrar)")
+            self.tbl_deudas_general.setItem(r, 6, it_lock)
 
     def _on_policia_selection_changed(self):
         sel = self.tbl_policias.selectedItems()
@@ -683,11 +682,10 @@ class PagosView(QWidget):
             det = m.observacion or (f"Vía {m.medio_pago}" if m.tipo_movimiento == "PAGO" else "-")
             self.tbl_historial_policia.setItem(r, 4, QTableWidgetItem(det))
 
-            btn_del = QPushButton("🗑️")
-            btn_del.setCursor(Qt.PointingHandCursor)
-            btn_del.setStyleSheet("background: transparent; color: #EF4444; font-size: 12px;")
-            btn_del.clicked.connect(lambda _, m_id=m.id: self._eliminar_movimiento(m_id))
-            self.tbl_historial_policia.setCellWidget(r, 5, btn_del)
+            it_lock = QTableWidgetItem("🔒")
+            it_lock.setTextAlignment(Qt.AlignCenter)
+            it_lock.setToolTip("Historial permanente (no se puede borrar)")
+            self.tbl_historial_policia.setItem(r, 5, it_lock)
 
     def _update_mini_box(self, card: QWidget, main_val: str, sub_val: str):
         lbl_m = card.findChild(QLabel, "main_val")

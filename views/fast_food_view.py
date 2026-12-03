@@ -160,8 +160,9 @@ class FastFoodView(QWidget):
         super().__init__(parent)
         self.ff_service = fast_food_service or FastFoodService()
         self.mes_service = mes_service or MesService()
-        self.current_year = 2026
-        self.current_month = 9
+        hoy = datetime.now()
+        self.current_year = hoy.year
+        self.current_month = hoy.month
         self._init_ui()
 
     def set_local(self, local_id: str):

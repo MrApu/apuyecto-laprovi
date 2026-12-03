@@ -1,12 +1,13 @@
 import os
+from datetime import datetime
 from typing import Optional, List, Dict, Any
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QStackedWidget,
     QPushButton, QLabel, QComboBox, QSpinBox, QFileDialog, QMessageBox,
-    QButtonGroup, QFrame, QScrollArea, QSizePolicy
+    QButtonGroup, QFrame, QScrollArea, QSizePolicy, QApplication
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QFont, QShortcut, QKeySequence
+from PySide6.QtGui import QIcon, QFont, QShortcut, QKeySequence, QGuiApplication
 
 from views.styles.theme import QSS_STYLE
 from views.dashboard_view import DashboardView
@@ -136,13 +137,21 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("LA PROVINCIAL — Sistema de Gestión Comercial y Control Policial PNP")
-        self.resize(1400, 880)
+        self.setMinimumSize(1024, 640)
+        screen = QGuiApplication.primaryScreen()
+        if screen:
+            geom = screen.availableGeometry()
+            self.setGeometry(geom)
+        else:
+            self.resize(1366, 768)
+
         self.mes_service = MesService()
         self.excel_importer = ExcelImporter()
 
+        hoy = datetime.now()
         self.current_local = LOCAL_RESTAURANTE
-        self.current_anio = 2026
-        self.current_mes = 9  # Septiembre
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
 
         self._init_ui()
         self._cargar_meses()
@@ -194,22 +203,61 @@ class MainWindow(QMainWindow):
         self.breadcrumbs: Dict[int, str] = {}
 
         # ==========================================
-        # GRUPO 1: PANEL & DASHBOARD
+        # DASHBOARD MODULAR BI (APARTE / FUERA DE GRUPOS DEL PANEL)
         # ==========================================
-        sec_dash = CollapsibleCategory("Panel & KPIs", "📊", "2", is_expanded=True)
-        self._add_nav_item(sec_dash, "⚡ Dashboard Modular BI", 0, "Panel & KPIs > Dashboard Modular BI")
-        self._add_nav_item(sec_dash, "📆 Calendario Financiero", 8, "Panel & KPIs > Calendario Financiero Diario")
-        nav_layout.addWidget(sec_dash)
+        self.btn_dashboard_top = QPushButton("⚡ Dashboard Modular BI")
+        self.btn_dashboard_top.setCheckable(True)
+        self.btn_dashboard_top.setCursor(Qt.PointingHandCursor)
+        self.btn_dashboard_top.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1F1215, stop:1 #18181B);
+                color: #FFFFFF;
+                text-align: left;
+                padding: 11px 14px;
+                font-size: 12px;
+                font-weight: 900;
+                border: 1px solid #7F1D1D;
+                border-left: 4px solid #DC2626;
+                border-radius: 8px;
+                letter-spacing: 0.4px;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #451216, stop:1 #27272A);
+                border: 1px solid #DC2626;
+            }
+            QPushButton:checked {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #991B1B, stop:1 #DC2626);
+                color: #FFFFFF;
+                border: 1px solid #EF4444;
+                border-left: 4px solid #FFFFFF;
+            }
+        """)
+        self.btn_dashboard_top.clicked.connect(lambda: self._cambiar_vista(0))
+        self.btn_group.addButton(self.btn_dashboard_top, 0)
+        self.nav_buttons[0] = self.btn_dashboard_top
+        self.breadcrumbs[0] = "Dashboard Modular BI"
+        nav_layout.addWidget(self.btn_dashboard_top)
+
+        dash_sep = QFrame()
+        dash_sep.setFrameShape(QFrame.HLine)
+        dash_sep.setStyleSheet("background-color: #27272A; max-height: 1px; border: none; margin: 4px 0px;")
+        nav_layout.addWidget(dash_sep)
 
         # ==========================================
-        # GRUPO 2: CONTROL POLICIAL PNP
+        # GRUPO 1: CALENDARIOS JUNTOS (FINANCIERO Y TICKETS)
         # ==========================================
-        sec_pol = CollapsibleCategory("Control Policial", "👮", "5", is_expanded=True)
+        sec_cal = CollapsibleCategory("Calendarios", "📅", "2", is_expanded=True)
+        self._add_nav_item(sec_cal, "📆 Calendario Financiero", 8, "Calendarios > Calendario Financiero Diario")
+        self._add_nav_item(sec_cal, "📅 Calendario de Tickets", 2, "Calendarios > Calendario de Tickets, Vales y Cobranzas")
+        nav_layout.addWidget(sec_cal)
+
+        # ==========================================
+        # GRUPO 2: CONTROL POLICIAL PNP (SIN COBRANZAS, INTEGRADO EN CALENDARIO TICKETS)
+        # ==========================================
+        sec_pol = CollapsibleCategory("Control Policial", "👮", "3", is_expanded=True)
         self._add_nav_item(sec_pol, "📋 Base de Datos PNP", 1, "Control Policial > Base de Datos de Efectivos")
-        self._add_nav_item(sec_pol, "📅 Calendario de Tickets", 2, "Control Policial > Calendario de Tickets Diarios")
         self._add_nav_item(sec_pol, "🎫 Matriz Mensual Tickets", 3, "Control Policial > Control Mensual por Efectivo")
         self._add_nav_item(sec_pol, "🎟️ Vales Policiales", 4, "Control Policial > Vales y Canjes")
-        self._add_nav_item(sec_pol, "💰 Cobranzas y Deudas", 5, "Control Policial > Pagos y Deudas Pendientes")
         nav_layout.addWidget(sec_pol)
 
         # ==========================================
@@ -261,7 +309,7 @@ class MainWindow(QMainWindow):
         top_layout.setSpacing(12)
 
         # Breadcrumb / Location
-        self.lbl_breadcrumb = QLabel("📌 Panel & KPIs > Dashboard Modular BI")
+        self.lbl_breadcrumb = QLabel("📌 Dashboard Modular BI")
         self.lbl_breadcrumb.setStyleSheet("color: #94A3B8; font-weight: 700; font-size: 13px;")
         top_layout.addWidget(self.lbl_breadcrumb)
 
@@ -275,7 +323,7 @@ class MainWindow(QMainWindow):
                 background-color: #111827;
                 color: #94A3B8;
                 border: 1px solid #334155;
-                padding: 6px 14px;
+                padding: 6px 12px;
                 border-radius: 6px;
                 font-weight: 700;
                 font-size: 12px;
@@ -289,22 +337,24 @@ class MainWindow(QMainWindow):
         self.btn_search.clicked.connect(self._abrir_spotlight)
         top_layout.addWidget(self.btn_search)
 
-        # Global Shortcut Ctrl+K
+        # Global Shortcut Ctrl+K & F11 Fullscreen toggle
         self.shortcut_spotlight = QShortcut(QKeySequence("Ctrl+K"), self)
         self.shortcut_spotlight.activated.connect(self._abrir_spotlight)
+        self.shortcut_fullscreen = QShortcut(QKeySequence("F11"), self)
+        self.shortcut_fullscreen.activated.connect(self.toggle_fullscreen)
 
         # Local Selector
         top_layout.addWidget(QLabel("<b>Sede:</b>"))
         self.cmb_local = QComboBox()
         self.cmb_local.addItem("🏢 RESTAURANTE", LOCAL_RESTAURANTE)
         self.cmb_local.addItem("🍔 FAST FOOD", LOCAL_FAST_FOOD)
-        self.cmb_local.addItem("🌐 CONSOLIDADO GENERAL", LOCAL_CONSOLIDADO)
+        self.cmb_local.addItem("🌐 CONSOLIDADO", LOCAL_CONSOLIDADO)
         self.cmb_local.setStyleSheet("""
             QComboBox {
                 background: #6366F1;
                 color: white;
                 font-weight: 800;
-                padding: 5px 12px;
+                padding: 5px 10px;
                 border-radius: 6px;
                 border: none;
             }
@@ -318,7 +368,9 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(QLabel("<b>| Mes:</b>"))
 
         self.cmb_anio = QComboBox()
-        for y in range(2024, 2031):
+        min_y = min(2024, self.current_anio - 1)
+        max_y = max(2031, self.current_anio + 3)
+        for y in range(min_y, max_y):
             self.cmb_anio.addItem(str(y), y)
         self.cmb_anio.setCurrentText(str(self.current_anio))
         self.cmb_anio.currentIndexChanged.connect(self._on_periodo_changed)
@@ -340,12 +392,51 @@ class MainWindow(QMainWindow):
         self.lbl_estado_mes.setStyleSheet("color: #10B981; font-weight: bold; padding-left: 4px; font-size: 11px;")
         top_layout.addWidget(self.lbl_estado_mes)
 
-        top_layout.addSpacing(6)
-
         self.btn_importar_excel = QPushButton("📥 Importar Excel")
         self.btn_importar_excel.setProperty("class", "SuccessBtn")
         self.btn_importar_excel.clicked.connect(self._on_importar_excel)
         top_layout.addWidget(self.btn_importar_excel)
+
+        self.btn_fullscreen = QPushButton("🗗 Salir Fullscreen (F11)")
+        self.btn_fullscreen.setToolTip("Alternar Pantalla Completa sin bordes / Ventana (F11)")
+        self.btn_fullscreen.setCursor(Qt.PointingHandCursor)
+        self.btn_fullscreen.setStyleSheet("""
+            QPushButton {
+                background-color: #18181B;
+                color: #E4E4E7;
+                border: 1px solid #3F3F46;
+                padding: 6px 10px;
+                border-radius: 6px;
+                font-weight: 700;
+                font-size: 11px;
+            }
+            QPushButton:hover {
+                border-color: #DC2626;
+                color: #FFFFFF;
+            }
+        """)
+        self.btn_fullscreen.clicked.connect(self.toggle_fullscreen)
+        top_layout.addWidget(self.btn_fullscreen)
+
+        self.btn_cerrar_app = QPushButton("✕ Salir")
+        self.btn_cerrar_app.setToolTip("Cerrar el sistema")
+        self.btn_cerrar_app.setCursor(Qt.PointingHandCursor)
+        self.btn_cerrar_app.setStyleSheet("""
+            QPushButton {
+                background-color: #7F1D1D;
+                color: #FFFFFF;
+                border: 1px solid #DC2626;
+                padding: 6px 10px;
+                border-radius: 6px;
+                font-weight: 800;
+                font-size: 11px;
+            }
+            QPushButton:hover {
+                background-color: #DC2626;
+            }
+        """)
+        self.btn_cerrar_app.clicked.connect(self.close)
+        top_layout.addWidget(self.btn_cerrar_app)
 
         right_layout.addWidget(top_bar)
 
@@ -382,12 +473,44 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.view_configuracion)    # 12
         self.stacked.addWidget(self.view_backup)           # 13
 
+        # Sincronización cruzada en tiempo real entre Vales, Calendario Tickets, Calendario Financiero y Dashboard
+        self.view_vales.vales_actualizados.connect(self._sync_desde_vales)
+        self.view_calendario.datos_actualizados.connect(self._sync_desde_calendario)
+
         right_layout.addWidget(self.stacked)
         main_layout.addWidget(right_panel)
 
         # Set default active item
         if 0 in self.nav_buttons:
             self.nav_buttons[0].setChecked(True)
+
+    def _sync_desde_vales(self):
+        self.view_calendario.cargar_datos()
+        self.view_cal_financiero.refresh_data()
+        self.view_dashboard.cargar_datos()
+
+    def _sync_desde_calendario(self):
+        self.view_vales.cargar_datos()
+        self.view_cal_financiero.refresh_data()
+        self.view_dashboard.cargar_datos()
+
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showMaximized()
+            if hasattr(self, "btn_fullscreen"):
+                self.btn_fullscreen.setText("⛶ Pantalla Completa (F11)")
+        else:
+            self.showFullScreen()
+            if hasattr(self, "btn_fullscreen"):
+                self.btn_fullscreen.setText("🗗 Salir Fullscreen (F11)")
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if hasattr(self, "btn_fullscreen"):
+            if self.isFullScreen():
+                self.btn_fullscreen.setText("🗗 Salir Fullscreen (F11)")
+            else:
+                self.btn_fullscreen.setText("⛶ Pantalla Completa (F11)")
 
     def _add_nav_item(self, category: CollapsibleCategory, title: str, index: int, breadcrumb: str):
         btn = QPushButton(title)
@@ -399,11 +522,12 @@ class MainWindow(QMainWindow):
         self.breadcrumbs[index] = breadcrumb
 
     def _cargar_meses(self):
+        hoy = datetime.now()
+        if not self.mes_service.get_by_anio_mes(hoy.year, hoy.month):
+            self.mes_service.crear_mes(hoy.year, hoy.month, 12.0)
         meses = self.mes_service.get_all()
         if not meses:
-            self.mes_service.crear_mes(2026, 9, 12.0)
-            self.mes_service.crear_mes(2026, 8, 12.0)
-            self.mes_service.crear_mes(2026, 7, 12.0)
+            self.mes_service.crear_mes(hoy.year, hoy.month, 12.0)
 
     def _on_local_changed(self, index: Optional[int] = None):
         self.current_local = self.cmb_local.currentData() or LOCAL_RESTAURANTE
@@ -457,6 +581,12 @@ class MainWindow(QMainWindow):
         self.lbl_breadcrumb.setText(f"📌 {b_text}")
         if index in self.nav_buttons:
             self.nav_buttons[index].setChecked(True)
+        # Recargar datos de la vista seleccionada para asegurar cuadratura instantánea
+        current_w = self.stacked.currentWidget()
+        if hasattr(current_w, "refresh_data"):
+            current_w.refresh_data()
+        elif hasattr(current_w, "cargar_datos"):
+            current_w.cargar_datos()
 
     def _abrir_spotlight(self):
         dlg = SpotlightSearchDialog(self)

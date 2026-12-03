@@ -15,6 +15,6 @@ class AppController:
         self.app.setOrganizationName("PNP")
 
         self.window = MainWindow()
-        self.window.show()
+        self.window.showFullScreen()
 
         return self.app.exec()

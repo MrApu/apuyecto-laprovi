@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
+from datetime import datetime
 from typing import Optional, List, Dict, Any
 from services.ticket_service import TicketService
 from services.mes_service import MesService
@@ -22,8 +23,9 @@ class TicketsPoliciaView(QWidget):
         super().__init__(parent)
         self.ticket_service = TicketService()
         self.mes_service = MesService()
-        self.current_anio = 2026
-        self.current_mes = 9
+        hoy = datetime.now()
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
         self.current_mes_id: Optional[int] = None
         self.num_dias = 30
         self.policias_data: List[dict] = []

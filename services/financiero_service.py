@@ -12,6 +12,7 @@ from repositories.pago_repository import PagoRepository
 from repositories.mes_repository import MesRepository
 from repositories.configuracion_repository import ConfiguracionRepository
 from repositories.cuenta_ticket_repository import CuentaTicketRepository
+from services.cuenta_ticket_service import CuentaTicketService
 from models.local import LOCAL_CONSOLIDADO, LOCAL_RESTAURANTE, LOCAL_FAST_FOOD
 from models.ticket import DIAS_SEMANA_ES
 
@@ -39,6 +40,7 @@ class FinancieroService:
         self.mes_repo = mes_repo or MesRepository()
         self.config_repo = config_repo or ConfiguracionRepository()
         self.cuenta_ticket_repo = cuenta_ticket_repo or CuentaTicketRepository()
+        self.cuenta_ticket_service = CuentaTicketService(repo=self.cuenta_ticket_repo)
 
     def get_calendario_financiero_mes(self, anio: int, mes: int, local_id: str = "restaurante") -> List[Dict[str, Any]]:
         """
@@ -75,16 +77,18 @@ class FinancieroService:
         tickets_diarios_list = self.ticket_repo.get_tickets_diarios_mes(anio, mes, local_id)
         tickets_diarios_map = {td.fecha: td for td in tickets_diarios_list}
 
-        # Movimientos de cuentas (quiénes deben y quiénes pagaron tickets en cada fecha)
+        # Movimientos de cuentas (pagaron en fecha y deudas aún pendientes vía FIFO)
+        f_desde = f"{anio:04d}-{mes:02d}-01"
+        f_hasta = f"{anio:04d}-{mes:02d}-{num_dias:02d}"
         movimientos_mes = self.cuenta_ticket_repo.get_movimientos_todos(
-            fecha_desde=f"{anio:04d}-{mes:02d}-01",
-            fecha_hasta=f"{anio:04d}-{mes:02d}-{num_dias:02d}"
+            tipo="PAGO",
+            fecha_desde=f_desde,
+            fecha_hasta=f_hasta
         )
         pagaron_map: Dict[str, List[Dict[str, Any]]] = {}
-        deben_map: Dict[str, List[Dict[str, Any]]] = {}
         for m in movimientos_mes:
             f = m.fecha
-            pol_info = {
+            pagaron_map.setdefault(f, []).append({
                 "policia_id": m.policia_id,
                 "codigo": m.policia_codigo or "",
                 "nombre": m.policia_nombre_completo,
@@ -92,11 +96,12 @@ class FinancieroService:
                 "monto": m.monto_total,
                 "medio": m.medio_pago or "EFECTIVO",
                 "obs": m.observacion or ""
-            }
-            if m.tipo_movimiento == "PAGO":
-                pagaron_map.setdefault(f, []).append(pol_info)
-            else:
-                deben_map.setdefault(f, []).append(pol_info)
+            })
+
+        deben_map = self.cuenta_ticket_service.get_deudas_pendientes_por_fecha(
+            fecha_desde=f_desde,
+            fecha_hasta=f_hasta
+        )
 
         dias = []
         for dia in range(1, num_dias + 1):

@@ -73,10 +73,16 @@ def test_all_views_have_no_edit_triggers():
     v_pol = PoliciasView()
     assert v_pol.table.editTriggers() == QTableWidget.NoEditTriggers
 
-    # 12. CalendarioView (List table & Vales table)
+    # 12. CalendarioView (List table, Vales table, CobranzasPanel, HistorialCobranzasDialog)
     v_cal = CalendarioView()
     assert v_cal.table.editTriggers() == QTableWidget.NoEditTriggers
     assert v_cal.table_vales.editTriggers() == QTableWidget.NoEditTriggers
+    assert v_cal.cobranzas_panel.tbl_policias.editTriggers() == QTableWidget.NoEditTriggers
+    assert v_cal.cobranzas_panel.tbl_historial.editTriggers() == QTableWidget.NoEditTriggers
+
+    from views.dialogs.historial_cobranzas_dialog import HistorialCobranzasDialog
+    dlg_hist = HistorialCobranzasDialog()
+    assert dlg_hist.table.editTriggers() == QTableWidget.NoEditTriggers
 
     # 13. CalendarioFinancieroView
     from views.calendario_financiero_view import CalendarioFinancieroView

@@ -1,5 +1,5 @@
 import calendar
-from datetime import datetime, timedelta
+from datetime import datetime, date, timedelta
 from typing import Optional, List, Dict, Any
 
 from PySide6.QtWidgets import (
@@ -17,26 +17,207 @@ from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, 
 from services.ticket_service import TicketService
 from services.venta_service import VentaService
 from services.mes_service import MesService
+from services.cuenta_ticket_service import CuentaTicketService
 from repositories.configuracion_repository import ConfiguracionRepository
 from views.components.toast import ToastManager
+from views.components.cobranzas_panel import CobranzasPanel
 from views.dialogs.dia_ticket_dialog import DiaTicketDialog
 from views.dialogs.configuracion_dialog import ConfiguracionPolicialDialog
 from views.dialogs.grafica_policial_dialog import GraficaPolicialDialog
+from views.dialogs.historial_cobranzas_dialog import HistorialCobranzasDialog
+
+
+class FloatingTicketHoverPopup(QFrame):
+    """
+    Modal flotante (hover) en Calendario de Tickets similar al Calendario Financiero:
+    - Muestra desglose diario de tickets (Para Unidad, En Local, Total).
+    - Muestra resumen de vales (Entregados, Canjeados, Restantes).
+    - Muestra quiénes DEBEN tickets (pendientes vía FIFO; si pagan otro día se eliminan automáticamente)
+      y quiénes PAGARON en ese día.
+    - Se posiciona de forma segura dentro de los bordes disponibles de la pantalla sin cortarse.
+    """
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setObjectName("MiniTicketReport")
+        self.setStyleSheet("""
+            QFrame#MiniTicketReport {
+                background-color: #0F172A;
+                border: 2px solid #DC2626;
+                border-radius: 10px;
+                padding: 12px;
+            }
+        """)
+
+        self.layout = QVBoxLayout(self)
+        self.layout.setContentsMargins(14, 12, 14, 12)
+        self.layout.setSpacing(5)
+
+        self.lbl_fecha = QLabel()
+        self.lbl_fecha.setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: 900;")
+        self.lbl_sede = QLabel()
+        self.lbl_sede.setStyleSheet("color: #94A3B8; font-size: 11px; font-weight: 700;")
+        self.layout.addWidget(self.lbl_fecha)
+        self.layout.addWidget(self.lbl_sede)
+        self.layout.addWidget(self._divider())
+
+        lbl_tk_hdr = QLabel("🎫 CONSUMO DE TICKETS POLICIALES")
+        lbl_tk_hdr.setStyleSheet("color: #38BDF8; font-size: 11px; font-weight: 800;")
+        self.layout.addWidget(lbl_tk_hdr)
+
+        self.lbl_unidad = QLabel()
+        self.lbl_local = QLabel()
+        self.lbl_tot_tk = QLabel()
+        self.lbl_unidad.setStyleSheet("color: #CBD5E1; font-size: 11px;")
+        self.lbl_local.setStyleSheet("color: #CBD5E1; font-size: 11px;")
+        self.lbl_tot_tk.setStyleSheet("color: #38BDF8; font-size: 12px; font-weight: 900;")
+        self.layout.addWidget(self.lbl_unidad)
+        self.layout.addWidget(self.lbl_local)
+        self.layout.addWidget(self.lbl_tot_tk)
+        self.layout.addWidget(self._divider())
+
+        lbl_val_hdr = QLabel("🎟️ CONTROL DE VALES")
+        lbl_val_hdr.setStyleSheet("color: #F59E0B; font-size: 11px; font-weight: 800;")
+        self.layout.addWidget(lbl_val_hdr)
+        self.lbl_vales = QLabel()
+        self.lbl_vales.setStyleSheet("color: #E2E8F0; font-size: 11px; font-weight: 700;")
+        self.layout.addWidget(self.lbl_vales)
+        self.layout.addWidget(self._divider())
+
+        lbl_deb_hdr = QLabel("💰 COBRANZAS Y DEUDAS ACTIVAS")
+        lbl_deb_hdr.setStyleSheet("color: #F87171; font-size: 11px; font-weight: 800;")
+        self.layout.addWidget(lbl_deb_hdr)
+
+        self.lbl_deben_dia = QLabel()
+        self.lbl_deben_dia.setStyleSheet("color: #FCA5A5; font-size: 11px; font-weight: 700;")
+        self.lbl_deben_dia.setWordWrap(True)
+        self.layout.addWidget(self.lbl_deben_dia)
+
+        self.lbl_pagaron_dia = QLabel()
+        self.lbl_pagaron_dia.setStyleSheet("color: #34D399; font-size: 11px; font-weight: 700;")
+        self.lbl_pagaron_dia.setWordWrap(True)
+        self.layout.addWidget(self.lbl_pagaron_dia)
+
+        self.lbl_deudores_globales = QLabel()
+        self.lbl_deudores_globales.setStyleSheet("color: #FBBF24; font-size: 10px; font-weight: 700; padding-top: 2px;")
+        self.lbl_deudores_globales.setWordWrap(True)
+        self.layout.addWidget(self.lbl_deudores_globales)
+
+        self.lbl_obs = QLabel()
+        self.lbl_obs.setStyleSheet("color: #94A3B8; font-size: 10px; font-style: italic;")
+        self.lbl_obs.setWordWrap(True)
+        self.layout.addWidget(self.lbl_obs)
+
+        lbl_hint = QLabel("💡 Doble clic en el día para editar tickets y vales")
+        lbl_hint.setStyleSheet("color: #64748B; font-size: 9px; font-style: italic; padding-top: 3px;")
+        self.layout.addWidget(lbl_hint)
+
+    def _divider(self) -> QFrame:
+        line = QFrame()
+        line.setFrameShape(QFrame.HLine)
+        line.setStyleSheet("background-color: #1E293B; max-height: 1px; border: none;")
+        return line
+
+    def set_data(
+        self,
+        td: TicketDiario,
+        vale: Optional[Vale],
+        sede_name: str,
+        deben_dia: List[Dict[str, Any]],
+        pagaron_dia: List[Dict[str, Any]],
+        deudores_globales: List[Any],
+        es_hoy: bool = False
+    ):
+        hoy_tag = "  [HOY]" if es_hoy else ""
+        try:
+            dt = datetime.strptime(td.fecha, "%Y-%m-%d")
+            self.lbl_fecha.setText(f"📅 {td.dia_semana.upper()} {dt.day:02d}/{dt.month:02d}/{dt.year}{hoy_tag}")
+        except Exception:
+            self.lbl_fecha.setText(f"📅 {td.fecha}{hoy_tag}")
+        self.lbl_sede.setText(f"📍 Sede: {sede_name.upper()}")
+
+        self.lbl_unidad.setText(f"  👮 Para Unidad: {td.para_unidad} tickets")
+        self.lbl_local.setText(f"  🍽️ En Local: {td.local} tickets")
+        self.lbl_tot_tk.setText(f"  ➜ TOTAL TICKETS DÍA: {td.total_policias}")
+
+        v_ent = vale.vales_entregados if vale else 0
+        v_canj = vale.vales_consumidos if vale else (td.vales_policiales or 0)
+        saldo_v = v_ent - v_canj
+        signo_v = "+" if saldo_v > 0 else ""
+        self.lbl_vales.setText(f"  📤 Entregados: {v_ent}  |  📥 Canjeados: {v_canj}  |  ⚖️ Restantes: {signo_v}{saldo_v}")
+
+        if deben_dia:
+            txt_deb = ", ".join([f"{d['nombre']} ({d['tickets']} tk - S/{d['monto']:.0f})" for d in deben_dia[:5]])
+            if len(deben_dia) > 5:
+                txt_deb += f" y {len(deben_dia) - 5} más..."
+            self.lbl_deben_dia.setText(f"  🔴 Deben este día ({len(deben_dia)}): {txt_deb}")
+        else:
+            self.lbl_deben_dia.setText("  🟢 Deben este día: Ningún deudor pendiente")
+
+        if pagaron_dia:
+            txt_pag = ", ".join([f"{p['nombre']} ({p['tickets']} tk - S/{p['monto']:.0f})" for p in pagaron_dia[:5]])
+            if len(pagaron_dia) > 5:
+                txt_pag += f" y {len(pagaron_dia) - 5} más..."
+            self.lbl_pagaron_dia.setText(f"  💵 Pagaron este día ({len(pagaron_dia)}): {txt_pag}")
+        else:
+            self.lbl_pagaron_dia.setText("  💵 Pagaron este día: Ninguno")
+
+        if deudores_globales:
+            resumen_g = ", ".join([f"{p.apellidos} ({p.saldo_tickets_debe} tk)" for p in deudores_globales[:4]])
+            if len(deudores_globales) > 4:
+                resumen_g += f" +{len(deudores_globales) - 4} más"
+            self.lbl_deudores_globales.setText(f"  ⚠️ Total deudores pendientes actuales ({len(deudores_globales)}): {resumen_g}")
+            self.lbl_deudores_globales.setVisible(True)
+        else:
+            self.lbl_deudores_globales.setVisible(False)
+
+        if td.observacion:
+            self.lbl_obs.setText(f"📝 Obs: {td.observacion}")
+            self.lbl_obs.setVisible(True)
+        else:
+            self.lbl_obs.setVisible(False)
+
+        self.setMinimumWidth(340)
+        self.setMaximumWidth(420)
+        self.adjustSize()
+
 
 class DiaTicketGridCell(QFrame):
     """
-    Widget interactivo para cada día del mes en la cuadrícula de tickets.
-    Permite ver el resumen rápido (tickets y vales) y con doble clic abre el diálogo emergente de edición.
+    Celda de día en la cuadrícula del calendario de tickets.
+    - Señala el día actual ('HOY').
+    - Muestra badge de deudores pendientes en la fecha (desaparece al pagar).
+    - Muestra modal flotante seguro al pasar el mouse.
     """
-    doubleClicked = Signal(str)  # Emite la fecha (YYYY-MM-DD)
+    doubleClicked = Signal(str)
     clicked = Signal(str)
 
-    def __init__(self, ticket_diario: Optional[TicketDiario] = None, vale: Optional[Vale] = None, dia_num: int = 0, es_otro_mes: bool = False, parent=None):
+    def __init__(
+        self,
+        ticket_diario: Optional[TicketDiario] = None,
+        vale: Optional[Vale] = None,
+        dia_num: int = 0,
+        es_otro_mes: bool = False,
+        es_hoy: bool = False,
+        sede_name: str = "RESTAURANTE",
+        deben_dia: Optional[List[Dict[str, Any]]] = None,
+        pagaron_dia: Optional[List[Dict[str, Any]]] = None,
+        deudores_globales: Optional[List[Any]] = None,
+        popup: Optional[FloatingTicketHoverPopup] = None,
+        parent=None
+    ):
         super().__init__(parent)
         self.ticket_diario = ticket_diario
         self.vale = vale
         self.dia_num = dia_num
         self.es_otro_mes = es_otro_mes
+        self.es_hoy = es_hoy
+        self.sede_name = sede_name
+        self.deben_dia = deben_dia or []
+        self.pagaron_dia = pagaron_dia or []
+        self.deudores_globales = deudores_globales or []
+        self.popup = popup
         self.setCursor(QCursor(Qt.PointingHandCursor) if not es_otro_mes else QCursor(Qt.ArrowCursor))
         self._init_ui()
 
@@ -71,33 +252,43 @@ class DiaTicketGridCell(QFrame):
         has_vales = (v_ent > 0 or v_canj > 0)
         has_obs = bool(td.observacion and td.observacion.strip()) if td else False
 
-        # Base style depending on activity
-        if tot > 0:
+        if self.es_hoy:
+            border_color = "#DC2626"
+            bg_color = "#1F1215"
+            border_width = "2px"
+        elif self.deben_dia:
+            border_color = "#EF4444"
+            bg_color = "#170F14"
+            border_width = "1px"
+        elif tot > 0:
             border_color = "#38BDF8" if tot >= 20 else "#0284C7"
             bg_color = "#0F172A"
+            border_width = "1px"
         else:
             border_color = "#1E293B"
             bg_color = "#090D16"
+            border_width = "1px"
 
         self.default_style = f"""
-            QFrame {{
+            DiaTicketGridCell {{
                 background-color: {bg_color};
-                border: 1px solid {border_color};
+                border: {border_width} solid {border_color};
                 border-radius: 8px;
             }}
         """
         self.hover_style = """
-            QFrame {
+            DiaTicketGridCell {
                 background-color: #131E35;
-                border: 2px solid #38BDF8;
+                border: 2px solid #DC2626;
                 border-radius: 8px;
             }
         """
         self.setStyleSheet(self.default_style)
 
-        # Header of cell: Day number and weekday
+        # Header of cell: Day number, weekday, HOY pill
         header_l = QHBoxLayout()
         header_l.setContentsMargins(0, 0, 0, 0)
+        header_l.setSpacing(4)
 
         lbl_day = QLabel(str(self.dia_num))
         lbl_day.setStyleSheet("font-size: 15px; font-weight: 900; color: #F8FAFC;")
@@ -110,54 +301,59 @@ class DiaTicketGridCell(QFrame):
             lbl_sem.setStyleSheet(f"font-size: 10px; font-weight: bold; color: {sem_color};")
             header_l.addWidget(lbl_sem)
 
+        if self.es_hoy:
+            lbl_hoy = QLabel("HOY")
+            lbl_hoy.setStyleSheet("background-color: #DC2626; color: #FFFFFF; font-size: 9px; font-weight: 900; padding: 1px 5px; border-radius: 4px;")
+            header_l.addWidget(lbl_hoy)
+
         header_l.addStretch()
+
+        if self.deben_dia:
+            lbl_deb = QLabel(f"🔴 {len(self.deben_dia)} debe")
+            lbl_deb.setStyleSheet("background-color: #7F1D1D; color: #FCA5A5; font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 4px;")
+            header_l.addWidget(lbl_deb)
 
         if has_obs:
             lbl_note = QLabel("💬")
-            lbl_note.setToolTip(f"Observación: {td.observacion}")
             header_l.addWidget(lbl_note)
 
         layout.addLayout(header_l)
 
         # Content Chips
         if td and (td.para_unidad > 0 or td.local > 0 or has_vales):
-            # Row 1: Unidad & Local
             h_det = QHBoxLayout()
             h_det.setContentsMargins(0, 0, 0, 0)
             h_det.setSpacing(4)
 
             lbl_u = QLabel(f"👮 {td.para_unidad}")
             lbl_u.setStyleSheet("background-color: #1E293B; color: #38BDF8; padding: 2px 4px; border-radius: 4px; font-size: 10px; font-weight: bold;")
-            lbl_u.setToolTip(f"Para Unidad: {td.para_unidad} tickets")
             h_det.addWidget(lbl_u)
 
             lbl_l = QLabel(f"🍽️ {td.local}")
             lbl_l.setStyleSheet("background-color: #064E3B; color: #34D399; padding: 2px 4px; border-radius: 4px; font-size: 10px; font-weight: bold;")
-            lbl_l.setToolTip(f"En Local: {td.local} tickets")
             h_det.addWidget(lbl_l)
             h_det.addStretch()
             layout.addLayout(h_det)
 
-            # Row 2: Total Badge y Vales
             h_tot = QHBoxLayout()
             h_tot.setContentsMargins(0, 0, 0, 0)
             h_tot.setSpacing(3)
-            
+
             lbl_tot_badge = QLabel(f"🎫 {tot}")
             lbl_tot_badge.setStyleSheet("background-color: #1E1B4B; color: #A5B4FC; border: 1px solid #3730A3; padding: 2px 5px; border-radius: 4px; font-size: 10px; font-weight: 900;")
-            lbl_tot_badge.setToolTip(f"Total Tickets: {tot} (Unidad {td.para_unidad} + Local {td.local})")
             h_tot.addWidget(lbl_tot_badge)
-            
+
             if has_vales:
-                saldo_v = v_ent - v_canj
-                signo_v = "+" if saldo_v > 0 else ""
                 lbl_val = QLabel(f"🎟️ {v_ent}e|{v_canj}c")
                 lbl_val.setStyleSheet("background-color: #581C87; color: #E9D5FF; padding: 2px 4px; border-radius: 4px; font-size: 9px; font-weight: bold;")
-                lbl_val.setToolTip(f"Vales: {v_ent} entregados, {v_canj} canjeados | Saldo restante: {signo_v}{saldo_v}")
                 h_tot.addWidget(lbl_val)
-                
+
             h_tot.addStretch()
             layout.addLayout(h_tot)
+        elif self.pagaron_dia:
+            lbl_pg = QLabel(f"💵 {len(self.pagaron_dia)} pago(s)")
+            lbl_pg.setStyleSheet("color: #34D399; font-size: 10px; font-weight: 700;")
+            layout.addWidget(lbl_pg)
         else:
             lbl_vacio = QLabel("Sin tickets")
             lbl_vacio.setStyleSheet("color: #475569; font-size: 10px; font-style: italic;")
@@ -165,38 +361,58 @@ class DiaTicketGridCell(QFrame):
 
         layout.addStretch()
 
-        # Tooltip with full detail
-        if td:
-            saldo_v = v_ent - v_canj
-            signo_v = "+" if saldo_v > 0 else ""
-            tooltip_txt = (
-                f"📅 {td.dia_semana} {td.fecha}\n"
-                f"───────────────────────────\n"
-                f"👮 Tickets Para Unidad: {td.para_unidad}\n"
-                f"🍽️ Tickets en Local: {td.local}\n"
-                f"🎫 Total Tickets Policiales: {td.total_policias}\n"
-                f"───────────────────────────\n"
-                f"📤 Vales Entregados: {v_ent}\n"
-                f"📥 Vales Canjeados: {v_canj}\n"
-                f"⚖️ Vales Restantes: {signo_v}{saldo_v}\n"
-            )
-            if td.observacion:
-                tooltip_txt += f"📝 Observación: {td.observacion}\n"
-            tooltip_txt += "\n💡 Doble clic para abrir ventana emergente de edición"
-            self.setToolTip(tooltip_txt)
+    def _position_popup_safe(self):
+        popup_w = max(self.popup.width(), 340)
+        popup_h = max(self.popup.height(), 320)
+
+        screen = self.screen()
+        screen_geom = screen.availableGeometry() if screen else QApplication.primaryScreen().availableGeometry()
+
+        target_pos = self.mapToGlobal(QPoint(self.width() + 10, -20))
+
+        if (target_pos.x() + popup_w) > screen_geom.right() - 10:
+            target_pos.setX(self.mapToGlobal(QPoint(0, 0)).x() - popup_w - 10)
+
+        if (target_pos.y() + popup_h) > screen_geom.bottom() - 10:
+            overflow = (target_pos.y() + popup_h) - (screen_geom.bottom() - 10)
+            target_pos.setY(target_pos.y() - overflow)
+
+        if target_pos.y() < screen_geom.top() + 10:
+            target_pos.setY(screen_geom.top() + 10)
+
+        if target_pos.x() < screen_geom.left() + 10:
+            target_pos.setX(screen_geom.left() + 10)
+
+        self.popup.move(target_pos)
 
     def enterEvent(self, event):
         if not self.es_otro_mes:
             self.setStyleSheet(self.hover_style)
+            if self.ticket_diario and self.popup:
+                self.popup.set_data(
+                    self.ticket_diario,
+                    self.vale,
+                    self.sede_name,
+                    self.deben_dia,
+                    self.pagaron_dia,
+                    self.deudores_globales,
+                    es_hoy=self.es_hoy
+                )
+                self._position_popup_safe()
+                self.popup.show()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         if not self.es_otro_mes:
             self.setStyleSheet(self.default_style)
+            if self.popup:
+                self.popup.hide()
         super().leaveEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if not self.es_otro_mes and self.ticket_diario:
+            if self.popup:
+                self.popup.hide()
             self.doubleClicked.emit(self.ticket_diario.fecha)
         super().mouseDoubleClickEvent(event)
 
@@ -208,23 +424,35 @@ class DiaTicketGridCell(QFrame):
 
 class CalendarioView(QWidget):
     """
-    Vista principal dinámica de Calendario de Tickets con cuadrícula real mensual,
-    edición emergente por doble clic y panel de KPIs.
+    Calendario Dinámico de Tickets, Vales y Cobranzas Integradas:
+    - Abre siempre en la fecha actual destacando el día de HOY.
+    - Segmentos integrados: Cuadrícula | Lista Tickets | Vales y Canjes | Cobranzas (Debe/Pagó).
+    - Modal flotante seguro en pantalla con deudores pendientes (que se eliminan cuando pagan otro día).
+    - Botón permanente '📜 Historial Debe / Pagó' (inmutable, no se puede borrar).
     """
+    datos_actualizados = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.ticket_service = TicketService()
         self.venta_service = VentaService()
         self.mes_service = MesService()
+        self.cuenta_service = CuentaTicketService()
         self.config_repo = ConfiguracionRepository()
 
-        self.current_anio = 2026
-        self.current_mes = 9
+        hoy = datetime.now()
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
         self.current_local = LOCAL_RESTAURANTE
         self.diarios: List[TicketDiario] = []
         self.diarios_map: Dict[str, TicketDiario] = {}
         self.con_vales: List[Dict[str, Any]] = []
         self.vales_map: Dict[str, Vale] = {}
+        self.deben_por_fecha: Dict[str, List[Dict[str, Any]]] = {}
+        self.pagaron_por_fecha: Dict[str, List[Dict[str, Any]]] = {}
+        self.deudores_activos: List[Any] = []
+
+        self.popup_hover = FloatingTicketHoverPopup(self)
 
         self._init_ui()
         self._cargar_combo_periodos()
@@ -232,13 +460,14 @@ class CalendarioView(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
 
-        # 1. Header Toolbar
+        # 1A. Header Navigation Toolbar
         header = QHBoxLayout()
-        self.lbl_title = QLabel("📅 CALENDARIO DINÁMICO DE TICKETS")
-        self.lbl_title.setFont(QFont("Segoe UI", 16, QFont.Bold))
+        header.setSpacing(8)
+        self.lbl_title = QLabel(f"📅 CALENDARIO TICKETS — {self.current_mes:02d}/{self.current_anio}")
+        self.lbl_title.setFont(QFont("Segoe UI", 15, QFont.Bold))
         self.lbl_title.setStyleSheet("color: #38BDF8;")
         header.addWidget(self.lbl_title)
 
@@ -248,28 +477,75 @@ class CalendarioView(QWidget):
 
         header.addStretch()
 
-        # Month navigation buttons
-        btn_prev = QPushButton("◀ Anterior")
+        btn_prev = QPushButton("◀")
+        btn_prev.setToolTip("Mes anterior")
         btn_prev.setStyleSheet("background: #1E293B; color: #E2E8F0; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
         btn_prev.clicked.connect(self._on_prev_month)
         header.addWidget(btn_prev)
 
         self.combo_periodo = QComboBox()
-        self.combo_periodo.setStyleSheet("background: #0F172A; color: #F8FAFC; border: 1px solid #334155; padding: 6px 12px; border-radius: 6px; font-weight: bold; min-width: 170px;")
+        self.combo_periodo.setStyleSheet("background: #0F172A; color: #F8FAFC; border: 1px solid #334155; padding: 6px 10px; border-radius: 6px; font-weight: bold; min-width: 150px;")
         self.combo_periodo.currentIndexChanged.connect(self._on_periodo_changed)
         header.addWidget(self.combo_periodo)
 
-        btn_next = QPushButton("Siguiente ▶")
+        btn_next = QPushButton("▶")
+        btn_next.setToolTip("Mes siguiente")
         btn_next.setStyleSheet("background: #1E293B; color: #E2E8F0; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
         btn_next.clicked.connect(self._on_next_month)
         header.addWidget(btn_next)
 
-        # View Mode Switcher: 0: Cuadrícula, 1: Lista Tickets, 2: Control Vales y Canjes
+        btn_hoy = QPushButton("📍 Hoy")
+        btn_hoy.setToolTip("Ir al mes y fecha actual")
+        btn_hoy.setStyleSheet("background: #7F1D1D; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: 800; border: 1px solid #DC2626;")
+        btn_hoy.clicked.connect(self._ir_a_hoy)
+        header.addWidget(btn_hoy)
+
+        self.btn_historial_cobranzas = QPushButton("📜 Historial Debe / Pagó")
+        self.btn_historial_cobranzas.setToolTip("Ver historial permanente e inmutable de quién debe y quién pagó tickets (no se puede borrar)")
+        self.btn_historial_cobranzas.setCursor(Qt.PointingHandCursor)
+        self.btn_historial_cobranzas.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7F1D1D, stop:1 #DC2626);
+                color: #FFFFFF;
+                padding: 6px 12px;
+                border-radius: 6px;
+                font-weight: 800;
+                border: 1px solid #EF4444;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #991B1B, stop:1 #EF4444);
+            }
+        """)
+        self.btn_historial_cobranzas.clicked.connect(self._abrir_historial_cobranzas)
+        header.addWidget(self.btn_historial_cobranzas)
+
+        btn_config = QPushButton("⚙️ Config.")
+        btn_config.setStyleSheet("background: #4F46E5; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
+        btn_config.clicked.connect(self._abrir_configuracion)
+        header.addWidget(btn_config)
+
+        btn_grafica = QPushButton("📊 Gráfica")
+        btn_grafica.setStyleSheet("background: #0284C7; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
+        btn_grafica.clicked.connect(self._abrir_grafica)
+        header.addWidget(btn_grafica)
+
+        btn_refresh = QPushButton("🔄")
+        btn_refresh.setToolTip("Actualizar")
+        btn_refresh.setStyleSheet("background: #334155; color: #F8FAFC; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
+        btn_refresh.clicked.connect(self.cargar_datos)
+        header.addWidget(btn_refresh)
+
+        layout.addLayout(header)
+
+        # 1B. Segment Tabs Toolbar
+        seg_bar = QHBoxLayout()
+        seg_bar.setSpacing(6)
+
         self.btn_view_grid = QPushButton("📅 Cuadrícula")
         self.btn_view_grid.setCheckable(True)
         self.btn_view_grid.setChecked(True)
         self.btn_view_grid.setStyleSheet("""
-            QPushButton { background: #1E293B; color: #94A3B8; padding: 6px 12px; border-radius: 6px; font-weight: bold; }
+            QPushButton { background: #1E293B; color: #94A3B8; padding: 6px 14px; border-radius: 6px; font-weight: bold; }
             QPushButton:checked { background: #0284C7; color: white; }
         """)
         self.btn_view_grid.clicked.connect(lambda: self._set_view_mode(0))
@@ -277,7 +553,7 @@ class CalendarioView(QWidget):
         self.btn_view_list = QPushButton("📋 Lista Tickets")
         self.btn_view_list.setCheckable(True)
         self.btn_view_list.setStyleSheet("""
-            QPushButton { background: #1E293B; color: #94A3B8; padding: 6px 12px; border-radius: 6px; font-weight: bold; }
+            QPushButton { background: #1E293B; color: #94A3B8; padding: 6px 14px; border-radius: 6px; font-weight: bold; }
             QPushButton:checked { background: #0284C7; color: white; }
         """)
         self.btn_view_list.clicked.connect(lambda: self._set_view_mode(1))
@@ -286,95 +562,64 @@ class CalendarioView(QWidget):
         self.btn_view_vales.setCheckable(True)
         self.btn_view_vales.setStyleSheet("""
             QPushButton { background: #1E293B; color: #94A3B8; padding: 6px 14px; border-radius: 6px; font-weight: bold; }
-            QPushButton:checked { background: #DC2626; color: white; }
-            QPushButton:hover { border: 1px solid #DC2626; }
+            QPushButton:checked { background: #A855F7; color: white; }
         """)
         self.btn_view_vales.clicked.connect(lambda: self._set_view_mode(2))
 
-        header.addWidget(self.btn_view_grid)
-        header.addWidget(self.btn_view_list)
-        header.addWidget(self.btn_view_vales)
-
-        btn_config = QPushButton("⚙️ Configuración")
-        btn_config.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4F46E5, stop:1 #6366F1);
-                color: #FFFFFF;
-                padding: 6px 14px;
-                border-radius: 6px;
-                font-weight: bold;
-                border: 1px solid #818CF8;
-            }
-            QPushButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4338CA, stop:1 #4F46E5);
-                border-color: #A5B4FC;
-            }
+        self.btn_view_cobranzas = QPushButton("💰 Cobranzas y Deudas (0)")
+        self.btn_view_cobranzas.setCheckable(True)
+        self.btn_view_cobranzas.setStyleSheet("""
+            QPushButton { background: #1E293B; color: #94A3B8; padding: 6px 14px; border-radius: 6px; font-weight: bold; }
+            QPushButton:checked { background: #DC2626; color: white; }
+            QPushButton:hover { border: 1px solid #DC2626; }
         """)
-        btn_config.clicked.connect(self._abrir_configuracion)
-        header.addWidget(btn_config)
+        self.btn_view_cobranzas.clicked.connect(lambda: self._set_view_mode(3))
 
-        btn_grafica = QPushButton("📊 Gráfica")
-        btn_grafica.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284C7, stop:1 #06B6D4);
-                color: #FFFFFF;
-                padding: 6px 14px;
-                border-radius: 6px;
-                font-weight: bold;
-                border: 1px solid #38BDF8;
-            }
-            QPushButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0369A1, stop:1 #0284C7);
-                border-color: #7DD3FC;
-            }
-        """)
-        btn_grafica.clicked.connect(self._abrir_grafica)
-        header.addWidget(btn_grafica)
+        seg_bar.addWidget(self.btn_view_grid)
+        seg_bar.addWidget(self.btn_view_list)
+        seg_bar.addWidget(self.btn_view_vales)
+        seg_bar.addWidget(self.btn_view_cobranzas)
+        seg_bar.addStretch()
+        layout.addLayout(seg_bar)
 
-        btn_refresh = QPushButton("🔄 Actualizar")
-        btn_refresh.setStyleSheet("background: #334155; color: #F8FAFC; padding: 6px 12px; border-radius: 6px; font-weight: bold;")
-        btn_refresh.clicked.connect(self.cargar_datos)
-        header.addWidget(btn_refresh)
-
-        layout.addLayout(header)
-
-        # 2. KPI Summary Bar (Tremor BI Style)
+        # 2. KPI Summary Bar
         kpi_layout = QHBoxLayout()
         self.card_tot_tickets = self._create_kpi_card("TOTAL TICKETS MES", "0", "#38BDF8", "🎫")
         self.card_unidad = self._create_kpi_card("PARA UNIDAD", "0", "#0284C7", "👮")
         self.card_local = self._create_kpi_card("EN LOCAL", "0", "#10B981", "🍽️")
         self.card_vales = self._create_kpi_card("VALES POLICIALES", "0", "#A855F7", "🎟️")
-        self.card_promedio = self._create_kpi_card("PROMEDIO DIARIO", "0.0 / día", "#F59E0B", "📊")
-        self.card_tarifa = self._create_kpi_card("TARIFA MENÚ", "S/ 15.00", "#6366F1", "⚙️")
+        self.card_deudores = self._create_kpi_card("DEUDORES ACTIVOS", "0", "#EF4444", "🔴")
+        self.card_tarifa = self._create_kpi_card("TARIFA MENÚ", "S/ 12.00", "#6366F1", "⚙️")
 
         kpi_layout.addWidget(self.card_tot_tickets)
         kpi_layout.addWidget(self.card_unidad)
         kpi_layout.addWidget(self.card_local)
         kpi_layout.addWidget(self.card_vales)
-        kpi_layout.addWidget(self.card_promedio)
+        kpi_layout.addWidget(self.card_deudores)
         kpi_layout.addWidget(self.card_tarifa)
         layout.addLayout(kpi_layout)
 
-        # 3. Stacked Area for Views (0: Grid Calendar, 1: List Table, 2: Control Vales y Canjes)
+        # 3. Stacked Area for Views (0: Grid, 1: List, 2: Vales, 3: Cobranzas)
         self.stack = QStackedWidget()
 
-        # VIEW 0: Grid Calendar
         self.widget_grid = self._build_grid_view()
         self.stack.addWidget(self.widget_grid)
 
-        # VIEW 1: List Table
         self.widget_list = self._build_list_view()
         self.stack.addWidget(self.widget_list)
 
-        # VIEW 2: Control de Vales y Canjes vs Tickets
         self.widget_vales = self._build_vales_view()
         self.stack.addWidget(self.widget_vales)
+
+        self.cobranzas_panel = CobranzasPanel(cuenta_service=self.cuenta_service, parent=self)
+        self.cobranzas_panel.cobranza_actualizada.connect(self._on_cobranza_actualizada)
+        self.stack.addWidget(self.cobranzas_panel)
 
         layout.addWidget(self.stack, 1)
 
         # 4. Footer info
         footer_box = QHBoxLayout()
-        lbl_hint = QLabel("💡 <b>Tip de uso:</b> Haga <b>doble clic</b> en cualquier día del calendario para abrir la ventana emergente y modificar tickets en segundos.")
+        lbl_hint = QLabel("💡 <b>Tip de uso:</b> Pase el mouse sobre cualquier día para ver el reporte de tickets, vales y deudores pendientes; doble clic para editar.")
         lbl_hint.setStyleSheet("color: #64748B; font-size: 11px;")
         footer_box.addWidget(lbl_hint)
         footer_box.addStretch()
@@ -390,19 +635,19 @@ class CalendarioView(QWidget):
             }}
         """)
         l = QVBoxLayout(w)
-        l.setContentsMargins(12, 8, 12, 8)
+        l.setContentsMargins(10, 6, 10, 6)
         l.setSpacing(2)
 
         top_h = QHBoxLayout()
         lbl_t = QLabel(f"{icon} {title}")
-        lbl_t.setStyleSheet("color: #94A3B8; font-size: 11px; font-weight: 800; letter-spacing: 0.5px;")
+        lbl_t.setStyleSheet("color: #94A3B8; font-size: 10px; font-weight: 800; letter-spacing: 0.5px;")
         top_h.addWidget(lbl_t)
         top_h.addStretch()
         l.addLayout(top_h)
 
         lbl_v = QLabel(value)
         lbl_v.setObjectName("val")
-        lbl_v.setStyleSheet(f"color: {color}; font-size: 18px; font-weight: 900;")
+        lbl_v.setStyleSheet(f"color: {color}; font-size: 17px; font-weight: 900;")
         l.addWidget(lbl_v)
         return w
 
@@ -417,7 +662,6 @@ class CalendarioView(QWidget):
         l.setContentsMargins(0, 0, 0, 0)
         l.setSpacing(6)
 
-        # Weekdays Header Row (LUN, MAR, MIÉ, JUE, VIE, SÁB, DOM)
         days_header = QHBoxLayout()
         days_header.setSpacing(8)
         dias_labels = ["LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO", "DOMINGO"]
@@ -431,7 +675,6 @@ class CalendarioView(QWidget):
             days_header.addWidget(lbl)
         l.addLayout(days_header)
 
-        # Scroll area for calendar cells
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -458,7 +701,7 @@ class CalendarioView(QWidget):
         btn_save_all.clicked.connect(self._on_guardar_todo_lista)
         tb.addWidget(btn_save_all)
 
-        lbl_info_rule = QLabel("ℹ️ Regla: TOTAL = Para Unidad + Local. Los vales se registran por separado.")
+        lbl_info_rule = QLabel("ℹ️ Regla: TOTAL = Para Unidad + Local. Los vales se registran por separado y cuadran con Vales Policiales.")
         lbl_info_rule.setStyleSheet("color: #64748B; font-size: 11px; margin-left: 10px;")
         tb.addWidget(lbl_info_rule)
         tb.addStretch()
@@ -467,7 +710,7 @@ class CalendarioView(QWidget):
         self.table = QTableWidget()
         self.table.setColumnCount(8)
         self.table.setHorizontalHeaderLabels([
-            "Fecha", "Día", "Para Unidad (*)", "Local (*)", "Total Policías (Calc)", "Vales Policiales", "Observación", "Acción"
+            "Fecha", "Día", "Para Unidad (*)", "Local (*)", "Total Policías (Calc)", "Vales Canjeados", "Observación", "Acción"
         ])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -491,7 +734,6 @@ class CalendarioView(QWidget):
         l.setContentsMargins(0, 0, 0, 0)
         l.setSpacing(10)
 
-        # 1. Top KPI Summary Cards for Vales & Tickets (Segmento Especializado)
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(10)
 
@@ -510,9 +752,8 @@ class CalendarioView(QWidget):
         kpi_row.addWidget(self.kpi_tk_total)
         l.addLayout(kpi_row)
 
-        # 2. Section Sub-Toolbar
         bar = QHBoxLayout()
-        info_lbl = QLabel("💡 <b>Control de Canjes vs Entregas:</b> Los vales canjeados se descuentan de los entregados en tiempo real. Doble clic en cualquier fila para editar.")
+        info_lbl = QLabel("💡 <b>Control de Canjes vs Entregas:</b> Cuadra automáticamente con Vales Policiales. Doble clic en cualquier fila para editar.")
         info_lbl.setStyleSheet("background-color: #141414; color: #E4E4E7; padding: 8px 14px; border-radius: 6px; border: 1px solid #27272A; font-size: 11px;")
         bar.addWidget(info_lbl, 1)
 
@@ -537,7 +778,6 @@ class CalendarioView(QWidget):
 
         l.addLayout(bar)
 
-        # 3. Dedicated Table for Vales and Tickets
         self.table_vales = QTableWidget()
         headers = [
             "Fecha", "Día", "Tickets Unidad", "Tickets Local", "Total Tickets",
@@ -571,18 +811,33 @@ class CalendarioView(QWidget):
         self.btn_view_grid.setChecked(mode == 0)
         self.btn_view_list.setChecked(mode == 1)
         self.btn_view_vales.setChecked(mode == 2)
+        self.btn_view_cobranzas.setChecked(mode == 3)
         if mode == 2:
             self._render_vales_view()
+        elif mode == 3:
+            self.cobranzas_panel.cargar_datos()
 
     def _cargar_combo_periodos(self):
         self.combo_periodo.blockSignals(True)
         self.combo_periodo.clear()
+        hoy = datetime.now()
+        if not self.mes_service.get_by_anio_mes(hoy.year, hoy.month):
+            precio = self.config_repo.get_float("precio_ticket_policial", 12.0)
+            self.mes_service.crear_mes(hoy.year, hoy.month, precio)
         meses = self.mes_service.get_all()
-        for m in meses:
+        sel_idx = 0
+        for idx, m in enumerate(meses):
             self.combo_periodo.addItem(m.display_name, (m.anio, m.mes))
+            if (m.anio, m.mes) == (self.current_anio, self.current_mes):
+                sel_idx = idx
         if not meses:
-            self.combo_periodo.addItem("SEPTIEMBRE 2026", (2026, 9))
+            self.combo_periodo.addItem(f"{hoy.month:02d}/{hoy.year}", (hoy.year, hoy.month))
+        self.combo_periodo.setCurrentIndex(sel_idx)
         self.combo_periodo.blockSignals(False)
+
+    def _ir_a_hoy(self):
+        hoy = datetime.now()
+        self.set_periodo(hoy.year, hoy.month)
 
     def set_local(self, local_id: str):
         self.current_local = local_id
@@ -593,13 +848,17 @@ class CalendarioView(QWidget):
         self.current_anio = anio
         self.current_mes = mes
         self.lbl_title.setText(f"📅 CALENDARIO TICKETS — {mes:02d}/{anio}")
-        # Sync combo index
         self.combo_periodo.blockSignals(True)
+        found = False
         for i in range(self.combo_periodo.count()):
             data = self.combo_periodo.itemData(i)
             if data == (anio, mes):
                 self.combo_periodo.setCurrentIndex(i)
+                found = True
                 break
+        if not found:
+            self.combo_periodo.addItem(f"{mes:02d}/{anio}", (anio, mes))
+            self.combo_periodo.setCurrentIndex(self.combo_periodo.count() - 1)
         self.combo_periodo.blockSignals(False)
         self.cargar_datos()
 
@@ -626,6 +885,10 @@ class CalendarioView(QWidget):
             y += 1
         self.set_periodo(y, m)
 
+    def _on_cobranza_actualizada(self):
+        self.cargar_datos()
+        self.datos_actualizados.emit()
+
     def cargar_datos(self):
         anio, mes = self.current_anio, self.current_mes
         local = self.current_local
@@ -635,6 +898,26 @@ class CalendarioView(QWidget):
         self.con_vales = self.ticket_service.get_calendario_con_vales(anio, mes, local_id=local)
         self.vales_map = {d["fecha"]: d["vale"] for d in self.con_vales if d.get("vale")}
 
+        # Cargar deudas pendientes vía FIFO (si ya pagó otro día, desaparece!) y pagos del mes
+        num_dias = calendar.monthrange(anio, mes)[1]
+        f_desde = f"{anio:04d}-{mes:02d}-01"
+        f_hasta = f"{anio:04d}-{mes:02d}-{num_dias:02d}"
+        self.deben_por_fecha = self.cuenta_service.get_deudas_pendientes_por_fecha(fecha_desde=f_desde, fecha_hasta=f_hasta)
+        self.deudores_activos = self.cuenta_service.get_deudores_activos()
+
+        pagos_mes = self.cuenta_service.repo.get_movimientos_todos(
+            tipo="PAGO", fecha_desde=f_desde, fecha_hasta=f_hasta
+        )
+        self.pagaron_por_fecha = {}
+        for p in pagos_mes:
+            self.pagaron_por_fecha.setdefault(p.fecha, []).append({
+                "policia_id": p.policia_id,
+                "nombre": p.policia_nombre_completo,
+                "tickets": p.cantidad_tickets,
+                "monto": p.monto_total,
+                "medio": p.medio_pago or "EFECTIVO"
+            })
+
         # 1. Update KPI Summary
         tot_u = sum(d.para_unidad for d in self.diarios)
         tot_l = sum(d.local for d in self.diarios)
@@ -642,35 +925,38 @@ class CalendarioView(QWidget):
         tot_ent = sum(d["vales_entregados"] for d in self.con_vales)
         tot_canj = sum(d["vales_canjeados"] for d in self.con_vales)
         tot_saldo_vales = tot_ent - tot_canj
-        dias_activos = sum(1 for d in self.diarios if d.total_policias > 0)
-        promedio = (tot_p / dias_activos) if dias_activos > 0 else 0.0
-        tarifa_actual = self.config_repo.get_float("precio_menu_policial", 15.0)
+
+        mes_obj = self.mes_service.get_by_anio_mes(anio, mes)
+        tarifa_actual = mes_obj.precio_ticket_policial if mes_obj else self.config_repo.get_float("precio_ticket_policial", 12.0)
 
         self._update_kpi(self.card_tot_tickets, f"{tot_p:,} tickets")
         self._update_kpi(self.card_unidad, f"{tot_u:,}")
         self._update_kpi(self.card_local, f"{tot_l:,}")
         signo_v = "+" if tot_saldo_vales > 0 else ""
         self._update_kpi(self.card_vales, f"{tot_canj:,} canj ({signo_v}{tot_saldo_vales} rest)" if tot_ent > 0 else f"{tot_canj:,} canj")
-        self._update_kpi(self.card_promedio, f"{promedio:.1f} / día")
+
+        tot_tk_debe = sum(d.saldo_tickets_debe for d in self.deudores_activos)
+        self._update_kpi(self.card_deudores, f"{len(self.deudores_activos)} ({tot_tk_debe} tk)")
+        self.btn_view_cobranzas.setText(f"💰 Cobranzas ({len(self.deudores_activos)} deben)")
         self._update_kpi(self.card_tarifa, f"S/ {tarifa_actual:.2f}")
 
-        # 2. Render Calendar Grid
+        # 2. Render views
         self._render_grid_view()
-
-        # 3. Render List View
         self._render_list_view()
-
-        # 4. Render Specialized Vales View
         self._render_vales_view()
 
+        self.cobranzas_panel.set_precio_menu(tarifa_actual)
+        self.cobranzas_panel.cargar_datos()
+
     def _render_grid_view(self):
-        # Clear existing grid cells
         while self.grid_layout.count():
             item = self.grid_layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
 
         anio, mes = self.current_anio, self.current_mes
+        sede_name = LOCAL_NAMES.get(self.current_local, self.current_local.upper())
+        hoy_str = date.today().strftime("%Y-%m-%d")
         cal = calendar.monthcalendar(anio, mes)
 
         for r, week in enumerate(cal):
@@ -694,7 +980,18 @@ class CalendarioView(QWidget):
                             total_policias=0,
                             vales_policiales=0
                         )
-                    cell = DiaTicketGridCell(ticket_diario=td, vale=vl, dia_num=dia_num, es_otro_mes=False)
+                    cell = DiaTicketGridCell(
+                        ticket_diario=td,
+                        vale=vl,
+                        dia_num=dia_num,
+                        es_otro_mes=False,
+                        es_hoy=(fecha_str == hoy_str),
+                        sede_name=sede_name,
+                        deben_dia=self.deben_por_fecha.get(fecha_str, []),
+                        pagaron_dia=self.pagaron_por_fecha.get(fecha_str, []),
+                        deudores_globales=self.deudores_activos,
+                        popup=self.popup_hover
+                    )
                     cell.doubleClicked.connect(self._abrir_dialogo_edicion)
 
                 self.grid_layout.addWidget(cell, r, c)
@@ -702,46 +999,50 @@ class CalendarioView(QWidget):
     def _render_list_view(self):
         self.table.setRowCount(len(self.diarios))
         self.spin_widgets = {}
+        hoy_str = date.today().strftime("%Y-%m-%d")
+        row_hoy = -1
 
         for r, td in enumerate(self.diarios):
-            # 0. Fecha
-            self.table.setItem(r, 0, QTableWidgetItem(td.fecha))
-            # 1. Dia de la semana
+            is_hoy = (td.fecha == hoy_str)
+            if is_hoy:
+                row_hoy = r
+
+            it_f = QTableWidgetItem(f"📍 {td.fecha} (HOY)" if is_hoy else td.fecha)
+            if is_hoy:
+                it_f.setForeground(QColor("#F87171"))
+                it_f.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            self.table.setItem(r, 0, it_f)
             self.table.setItem(r, 1, QTableWidgetItem(td.dia_semana))
 
-            # 2. Para Unidad (SpinBox)
             sb_unidad = QSpinBox()
             sb_unidad.setRange(0, 9999)
             sb_unidad.setValue(td.para_unidad)
             sb_unidad.valueChanged.connect(lambda val, row=r: self._on_list_value_changed(row))
             self.table.setCellWidget(r, 2, sb_unidad)
 
-            # 3. Local (SpinBox)
             sb_local = QSpinBox()
             sb_local.setRange(0, 9999)
             sb_local.setValue(td.local)
             sb_local.valueChanged.connect(lambda val, row=r: self._on_list_value_changed(row))
             self.table.setCellWidget(r, 3, sb_local)
 
-            # 4. Total
             tot_item = QTableWidgetItem(str(td.total_policias))
             tot_item.setTextAlignment(Qt.AlignCenter)
             tot_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             self.table.setItem(r, 4, tot_item)
 
-            # 5. Vales policiales
+            vl = self.vales_map.get(td.fecha)
+            val_canj = vl.vales_consumidos if vl else td.vales_policiales
             sb_vales = QSpinBox()
             sb_vales.setRange(0, 9999)
-            sb_vales.setValue(td.vales_policiales)
+            sb_vales.setValue(val_canj)
             self.table.setCellWidget(r, 5, sb_vales)
 
-            # 6. Observacion
             txt_obs = QLineEdit()
             if td.observacion:
                 txt_obs.setText(td.observacion)
             self.table.setCellWidget(r, 6, txt_obs)
 
-            # Botón Editar dedicado (CRUD protegido contra clicks accidentales)
             btn_edit_dia = QPushButton("✏️ Editar")
             btn_edit_dia.setCursor(Qt.PointingHandCursor)
             btn_edit_dia.setStyleSheet("""
@@ -768,8 +1069,14 @@ class CalendarioView(QWidget):
                 "unidad": sb_unidad,
                 "local": sb_local,
                 "vales": sb_vales,
+                "vales_entregados": vl.vales_entregados if vl else 0,
                 "obs": txt_obs
             }
+
+        if row_hoy >= 0:
+            item_hoy = self.table.item(row_hoy, 0)
+            if item_hoy:
+                self.table.scrollToItem(item_hoy)
 
     def _on_list_value_changed(self, row: int):
         widgets = self.spin_widgets.get(row)
@@ -782,9 +1089,8 @@ class CalendarioView(QWidget):
                 tot_item.setText(str(total))
 
     def _on_table_cell_double_clicked(self, row: int, col: int):
-        item = self.table.item(row, 0)
-        if item and item.text():
-            self._abrir_dialogo_edicion(item.text())
+        if 0 <= row < len(self.diarios):
+            self._abrir_dialogo_edicion(self.diarios[row].fecha)
 
     def _abrir_dialogo_edicion(self, fecha_str: str):
         td = self.diarios_map.get(fecha_str)
@@ -793,7 +1099,6 @@ class CalendarioView(QWidget):
 
         vl = self.vales_map.get(fecha_str)
 
-        # Check if there is a next day in this month
         dt = datetime.strptime(fecha_str, "%Y-%m-%d")
         num_dias = calendar.monthrange(dt.year, dt.month)[1]
         tiene_siguiente = dt.day < num_dias
@@ -818,6 +1123,7 @@ class CalendarioView(QWidget):
                     self
                 )
                 self.cargar_datos()
+                self.datos_actualizados.emit()
             else:
                 QMessageBox.warning(self, "Error", msg)
 
@@ -835,7 +1141,8 @@ class CalendarioView(QWidget):
     def _on_table_vales_cell_double_clicked(self, row: int, col: int):
         item = self.table_vales.item(row, 0)
         if item and item.text():
-            self._abrir_dialogo_edicion(item.text())
+            fecha = item.text().replace("📍 ", "").replace(" (HOY)", "").strip()
+            self._abrir_dialogo_edicion(fecha)
 
     def _render_vales_view(self):
         if not hasattr(self, "table_vales") or not self.con_vales:
@@ -843,6 +1150,8 @@ class CalendarioView(QWidget):
 
         con_vales = self.con_vales
         self.table_vales.setRowCount(len(con_vales))
+        hoy_str = date.today().strftime("%Y-%m-%d")
+        row_hoy = -1
 
         tot_ent = sum(d["vales_entregados"] for d in con_vales)
         tot_canj = sum(d["vales_canjeados"] for d in con_vales)
@@ -860,52 +1169,51 @@ class CalendarioView(QWidget):
         self._update_kpi(self.kpi_tk_total, f"{tot_t:,} tk")
 
         for r, d in enumerate(con_vales):
-            # 0. Fecha
-            it_f = QTableWidgetItem(d["fecha"])
+            is_hoy = (d["fecha"] == hoy_str)
+            if is_hoy:
+                row_hoy = r
+
+            it_f = QTableWidgetItem(f"📍 {d['fecha']} (HOY)" if is_hoy else d["fecha"])
             it_f.setTextAlignment(Qt.AlignCenter)
+            if is_hoy:
+                it_f.setForeground(QColor("#F87171"))
+                it_f.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.table_vales.setItem(r, 0, it_f)
 
-            # 1. Día
             it_d = QTableWidgetItem(d["dia_semana"])
             it_d.setTextAlignment(Qt.AlignCenter)
             self.table_vales.setItem(r, 1, it_d)
 
-            # 2. Tickets a Unidad
             it_u = QTableWidgetItem(str(d["para_unidad"]))
             it_u.setTextAlignment(Qt.AlignCenter)
             it_u.setForeground(QColor("#38BDF8"))
             it_u.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.table_vales.setItem(r, 2, it_u)
 
-            # 3. Tickets en Local
             it_l = QTableWidgetItem(str(d["local"]))
             it_l.setTextAlignment(Qt.AlignCenter)
             it_l.setForeground(QColor("#34D399"))
             it_l.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.table_vales.setItem(r, 3, it_l)
 
-            # 4. Total Tickets Día
             it_tot = QTableWidgetItem(str(d["total_policias"]))
             it_tot.setTextAlignment(Qt.AlignCenter)
             it_tot.setForeground(QColor("#C7D2FE"))
             it_tot.setFont(QFont("Segoe UI", 10, QFont.Bold))
             self.table_vales.setItem(r, 4, it_tot)
 
-            # 5. Vales Entregados
             it_ve = QTableWidgetItem(str(d["vales_entregados"]))
             it_ve.setTextAlignment(Qt.AlignCenter)
             it_ve.setForeground(QColor("#F59E0B"))
             it_ve.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.table_vales.setItem(r, 5, it_ve)
 
-            # 6. Vales Canjeados
             it_vc = QTableWidgetItem(str(d["vales_canjeados"]))
             it_vc.setTextAlignment(Qt.AlignCenter)
             it_vc.setForeground(QColor("#10B981"))
             it_vc.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.table_vales.setItem(r, 6, it_vc)
 
-            # 7. Vales Restantes (Día)
             s_dia = d["saldo_dia"]
             signo_d = "+" if s_dia > 0 else ""
             it_sd = QTableWidgetItem(f"{signo_d}{s_dia}")
@@ -919,7 +1227,6 @@ class CalendarioView(QWidget):
                 it_sd.setForeground(QColor("#94A3B8"))
             self.table_vales.setItem(r, 7, it_sd)
 
-            # 8. Saldo Acumulado
             s_acum = d["saldo_acumulado"]
             signo_a = "+" if s_acum > 0 else ""
             it_sa = QTableWidgetItem(f"{signo_a}{s_acum}")
@@ -933,10 +1240,8 @@ class CalendarioView(QWidget):
                 it_sa.setForeground(QColor("#94A3B8"))
             self.table_vales.setItem(r, 8, it_sa)
 
-            # 9. Observación
             self.table_vales.setItem(r, 9, QTableWidgetItem(d["observacion"]))
 
-            # 10. Botón Editar Día (CRUD Protegido)
             btn_edit = QPushButton("✏️ Editar Día")
             btn_edit.setCursor(Qt.PointingHandCursor)
             btn_edit.setStyleSheet("""
@@ -956,6 +1261,11 @@ class CalendarioView(QWidget):
             """)
             btn_edit.clicked.connect(lambda _, fecha_target=d["fecha"]: self._abrir_dialogo_edicion(fecha_target))
             self.table_vales.setCellWidget(r, 10, btn_edit)
+
+        if row_hoy >= 0:
+            item_hoy = self.table_vales.item(row_hoy, 0)
+            if item_hoy:
+                self.table_vales.scrollToItem(item_hoy)
 
     def _copiar_whatsapp_vales(self):
         con_vales = self.con_vales
@@ -990,6 +1300,10 @@ class CalendarioView(QWidget):
         QApplication.clipboard().setText(texto)
         ToastManager.show_success("¡Balance de vales y tickets copiado para WhatsApp!", self)
 
+    def _abrir_historial_cobranzas(self):
+        dlg = HistorialCobranzasDialog(cuenta_service=self.cuenta_service, parent=self)
+        dlg.exec()
+
     def _abrir_siguiente_dia(self, fecha_actual_str: str):
         try:
             dt = datetime.strptime(fecha_actual_str, "%Y-%m-%d")
@@ -1008,26 +1322,30 @@ class CalendarioView(QWidget):
                 u = w["unidad"].value()
                 l = w["local"].value()
                 v = w["vales"].value()
+                v_ent = w.get("vales_entregados", 0)
                 obs = w["obs"].text().strip() or None
 
-                self.ticket_service.guardar_ticket_diario(
+                self.ticket_service.guardar_ticket_y_vales(
                     fecha=td.fecha,
                     para_unidad=u,
                     local=l,
-                    vales_policiales=v,
+                    vales_entregados=v_ent,
+                    vales_canjeados=v,
                     local_id=self.current_local,
                     observacion=obs
                 )
                 self.venta_service.sincronizar_desde_calendario(td.fecha)
                 guardados += 1
 
-        ToastManager.show_success(f"Se guardaron correctamente los {guardados} días del mes.", self)
+        ToastManager.show_success(f"Se guardaron y cuadraron los {guardados} días del mes.", self)
         self.cargar_datos()
+        self.datos_actualizados.emit()
 
     def _abrir_configuracion(self):
         dlg = ConfiguracionPolicialDialog(parent=self)
         if dlg.exec() == QDialog.Accepted:
             self.cargar_datos()
+            self.datos_actualizados.emit()
 
     def _abrir_grafica(self):
         dlg = GraficaPolicialDialog(

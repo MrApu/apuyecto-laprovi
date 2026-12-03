@@ -1,0 +1,428 @@
+from typing import Optional, List
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
+    QTableWidgetItem, QHeaderView, QLineEdit, QButtonGroup, QFrame,
+    QSplitter, QMessageBox
+)
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QFont
+
+from models.cuenta_ticket import ResumenCuentaPolicia
+from services.cuenta_ticket_service import CuentaTicketService
+from services.mes_service import MesService
+from views.components.toast import ToastManager
+from views.dialogs.registrar_deuda_ticket_dialog import RegistrarDeudaTicketDialog
+from views.dialogs.registrar_pago_cuenta_dialog import RegistrarPagoCuentaDialog
+
+
+class CobranzasPanel(QWidget):
+    """
+    Panel integrado de Cobranzas y Deudas dentro del Calendario de Tickets:
+    - Buscador reactivo con descarte de policías en tiempo real.
+    - Filtro de Deudores Activos: cuando un deudor paga otro día, desaparece de los deudores.
+    - Registro directo de ➕ Debe Tickets y 💵 Pagó Tickets.
+    - Historial inmutable por policía (sin botón borrar).
+    """
+    cobranza_actualizada = Signal()
+
+    def __init__(self, cuenta_service: Optional[CuentaTicketService] = None, parent=None):
+        super().__init__(parent)
+        self.cuenta_service = cuenta_service or CuentaTicketService()
+        self.mes_service = MesService()
+        self.precio_menu = 12.0
+        self.active_chip = "TODOS"
+        self.resumen_cuentas: List[ResumenCuentaPolicia] = []
+        self.visible_policias: List[ResumenCuentaPolicia] = []
+        self.selected_policia: Optional[ResumenCuentaPolicia] = None
+        self._init_ui()
+
+    def set_precio_menu(self, precio: float):
+        if precio and precio > 0:
+            self.precio_menu = precio
+
+    def _init_ui(self):
+        l = QVBoxLayout(self)
+        l.setContentsMargins(0, 0, 0, 0)
+        l.setSpacing(10)
+
+        # Buscador y filtros
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(8)
+
+        self.txt_busqueda = QLineEdit()
+        self.txt_busqueda.setPlaceholderText("🔍 Buscar policía por apellidos, nombres, código o área... (descarte automático)")
+        self.txt_busqueda.setStyleSheet("""
+            QLineEdit {
+                background-color: #18181B;
+                color: #FFFFFF;
+                border: 1px solid #3F3F46;
+                border-radius: 8px;
+                padding: 8px 14px;
+                font-size: 13px;
+                font-weight: 600;
+            }
+            QLineEdit:focus {
+                border: 1px solid #DC2626;
+            }
+        """)
+        self.txt_busqueda.textChanged.connect(self._render_tabla)
+        top_bar.addWidget(self.txt_busqueda, 4)
+
+        self.chip_group = QButtonGroup(self)
+        self.chip_group.setExclusive(True)
+        self.chip_buttons = {}
+        for idx, (lbl, key) in enumerate([
+            ("🔘 Todos los Policías", "TODOS"),
+            ("🔴 Deudores Pendientes (0)", "DEUDA"),
+            ("🟢 Al Día (Sin Deuda)", "AL_DIA")
+        ]):
+            btn = QPushButton(lbl)
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            if key == "TODOS":
+                btn.setChecked(True)
+            btn.setStyleSheet("""
+                QPushButton {
+                    background-color: #18181B;
+                    color: #A1A1AA;
+                    border: 1px solid #27272A;
+                    border-radius: 14px;
+                    padding: 5px 12px;
+                    font-size: 11px;
+                    font-weight: 700;
+                }
+                QPushButton:hover {
+                    color: #FFFFFF;
+                    border-color: #DC2626;
+                }
+                QPushButton:checked {
+                    background-color: #DC2626;
+                    color: #FFFFFF;
+                    border: 1px solid #EF4444;
+                }
+            """)
+            btn.clicked.connect(lambda _, k=key: self._on_chip_clicked(k))
+            self.chip_group.addButton(btn, idx)
+            self.chip_buttons[key] = btn
+            top_bar.addWidget(btn)
+
+        l.addLayout(top_bar)
+
+        # KPIs
+        kpi_row = QHBoxLayout()
+        self.lbl_kpi_deudores = QLabel("0")
+        self.lbl_kpi_tickets_debe = QLabel("0")
+        self.lbl_kpi_monto_deuda = QLabel("S/ 0.00")
+        self.lbl_kpi_tickets_pago = QLabel("0")
+
+        kpi_row.addWidget(self._create_kpi("DEUDORES ACTIVOS", self.lbl_kpi_deudores, "#EF4444"))
+        kpi_row.addWidget(self._create_kpi("TICKETS PENDIENTES (DEBEN)", self.lbl_kpi_tickets_debe, "#F59E0B"))
+        kpi_row.addWidget(self._create_kpi("MONTO TOTAL POR COBRAR", self.lbl_kpi_monto_deuda, "#DC2626"))
+        kpi_row.addWidget(self._create_kpi("TICKETS PAGADOS (HISTÓRICO)", self.lbl_kpi_tickets_pago, "#10B981"))
+        l.addLayout(kpi_row)
+
+        # Splitter: Lista Izquierda | Ficha Derecha
+        splitter = QSplitter(Qt.Horizontal)
+
+        self.tbl_policias = QTableWidget()
+        self.tbl_policias.setColumnCount(8)
+        self.tbl_policias.setHorizontalHeaderLabels([
+            "Código", "Policía / Apellidos y Nombres", "Área", "Debe Hist.",
+            "Pagados", "Saldo (Debe)", "Monto Deuda (S/)", "Estado"
+        ])
+        self.tbl_policias.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.tbl_policias.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.tbl_policias.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.tbl_policias.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.tbl_policias.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        self.tbl_policias.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        self.tbl_policias.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
+        self.tbl_policias.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
+        self.tbl_policias.setAlternatingRowColors(True)
+        self.tbl_policias.setSelectionBehavior(QTableWidget.SelectRows)
+        self.tbl_policias.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_policias.itemSelectionChanged.connect(self._on_selection_changed)
+        splitter.addWidget(self.tbl_policias)
+
+        right_w = self._build_ficha_panel()
+        splitter.addWidget(right_w)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 2)
+        l.addWidget(splitter)
+
+    def _build_ficha_panel(self) -> QWidget:
+        w = QFrame()
+        w.setStyleSheet("background-color: #111827; border: 1px solid #1F2937; border-radius: 8px;")
+        l = QVBoxLayout(w)
+        l.setContentsMargins(14, 14, 14, 14)
+        l.setSpacing(10)
+
+        lbl_hdr = QLabel("👮 CUENTA DEL EFECTIVO (HISTORIAL INMUTABLE)")
+        lbl_hdr.setStyleSheet("font-size: 12px; font-weight: 800; color: #DC2626;")
+        l.addWidget(lbl_hdr)
+
+        self.lbl_ficha_nombre = QLabel("Seleccione un policía en la lista")
+        self.lbl_ficha_nombre.setStyleSheet("font-size: 15px; font-weight: 800; color: #FFFFFF;")
+        self.lbl_ficha_nombre.setWordWrap(True)
+        l.addWidget(self.lbl_ficha_nombre)
+
+        self.lbl_ficha_meta = QLabel("Código: - | Área: -")
+        self.lbl_ficha_meta.setStyleSheet("font-size: 11px; color: #94A3B8;")
+        l.addWidget(self.lbl_ficha_meta)
+
+        row_cards = QHBoxLayout()
+        row_cards.setSpacing(6)
+        self.card_debe = self._create_mini_box("DEBE HIST.", "0 tk", "S/ 0.00", "#EF4444")
+        self.card_pago = self._create_mini_box("PAGÓ HIST.", "0 tk", "S/ 0.00", "#10B981")
+        self.card_saldo = self._create_mini_box("SALDO ACTUAL", "0 tk", "S/ 0.00", "#F59E0B")
+        row_cards.addWidget(self.card_debe)
+        row_cards.addWidget(self.card_pago)
+        row_cards.addWidget(self.card_saldo)
+        l.addLayout(row_cards)
+
+        btn_box = QHBoxLayout()
+        btn_box.setSpacing(8)
+
+        self.btn_debe_tickets = QPushButton("➕ Debe Tickets")
+        self.btn_debe_tickets.setCursor(Qt.PointingHandCursor)
+        self.btn_debe_tickets.setStyleSheet("background-color: #DC2626; color: #FFFFFF; font-weight: 800; padding: 8px 12px; border-radius: 6px; font-size: 12px;")
+        self.btn_debe_tickets.clicked.connect(self._on_registrar_debe)
+        btn_box.addWidget(self.btn_debe_tickets)
+
+        self.btn_pago_tickets = QPushButton("💵 Pagó Tickets")
+        self.btn_pago_tickets.setCursor(Qt.PointingHandCursor)
+        self.btn_pago_tickets.setStyleSheet("background-color: #10B981; color: #FFFFFF; font-weight: 800; padding: 8px 12px; border-radius: 6px; font-size: 12px;")
+        self.btn_pago_tickets.clicked.connect(self._on_registrar_pago)
+        btn_box.addWidget(self.btn_pago_tickets)
+        l.addLayout(btn_box)
+
+        lbl_hist = QLabel("🔒 Movimientos del Policía (No se pueden borrar):")
+        lbl_hist.setStyleSheet("color: #E4E4E7; font-size: 11px; font-weight: 700; margin-top: 4px;")
+        l.addWidget(lbl_hist)
+
+        self.tbl_historial = QTableWidget()
+        self.tbl_historial.setColumnCount(5)
+        self.tbl_historial.setHorizontalHeaderLabels(["Fecha", "Tipo", "Tickets", "Monto", "Detalle"])
+        self.tbl_historial.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.tbl_historial.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.tbl_historial.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.tbl_historial.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.tbl_historial.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.tbl_historial.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_historial.setSelectionBehavior(QTableWidget.SelectRows)
+        l.addWidget(self.tbl_historial)
+
+        return w
+
+    def _create_kpi(self, title: str, val_lbl: QLabel, color: str) -> QFrame:
+        w = QFrame()
+        w.setStyleSheet(f"background: #111827; border: 1px solid #1F2937; border-left: 4px solid {color}; border-radius: 6px; padding: 6px;")
+        l = QVBoxLayout(w)
+        l.setContentsMargins(10, 6, 10, 6)
+        l.setSpacing(2)
+        t = QLabel(title)
+        t.setStyleSheet("color: #94A3B8; font-size: 10px; font-weight: 800;")
+        val_lbl.setStyleSheet(f"color: {color}; font-size: 15px; font-weight: 800;")
+        l.addWidget(t)
+        l.addWidget(val_lbl)
+        return w
+
+    def _create_mini_box(self, title: str, main_val: str, sub_val: str, color: str) -> QFrame:
+        w = QFrame()
+        w.setStyleSheet(f"background: #18181B; border: 1px solid #27272A; border-top: 3px solid {color}; border-radius: 6px;")
+        l = QVBoxLayout(w)
+        l.setContentsMargins(6, 6, 6, 6)
+        l.setSpacing(2)
+        lbl_t = QLabel(title)
+        lbl_t.setStyleSheet("color: #94A3B8; font-size: 9px; font-weight: 800;")
+        lbl_m = QLabel(main_val)
+        lbl_m.setObjectName("main_val")
+        lbl_m.setStyleSheet(f"color: {color}; font-size: 14px; font-weight: 900;")
+        lbl_s = QLabel(sub_val)
+        lbl_s.setObjectName("sub_val")
+        lbl_s.setStyleSheet("color: #A1A1AA; font-size: 10px; font-weight: 600;")
+        l.addWidget(lbl_t)
+        l.addWidget(lbl_m)
+        l.addWidget(lbl_s)
+        return w
+
+    def _on_chip_clicked(self, key: str):
+        self.active_chip = key
+        self._render_tabla()
+
+    def cargar_datos(self):
+        self.resumen_cuentas = self.cuenta_service.get_resumen_cuentas()
+        self._render_tabla()
+
+    def _render_tabla(self):
+        busqueda = self.txt_busqueda.text().strip().upper()
+        filtrados: List[ResumenCuentaPolicia] = []
+
+        for p in self.resumen_cuentas:
+            if busqueda:
+                txt = f"{p.codigo} {p.apellidos} {p.nombres} {p.area} {p.sa_pnp or ''}".upper()
+                if busqueda not in txt:
+                    continue
+            if self.active_chip == "DEUDA" and p.saldo_tickets_debe <= 0:
+                continue
+            elif self.active_chip == "AL_DIA" and p.saldo_tickets_debe > 0:
+                continue
+            filtrados.append(p)
+
+        deudores = [p for p in self.resumen_cuentas if p.saldo_tickets_debe > 0]
+        tot_tk_debe = sum(p.saldo_tickets_debe for p in deudores)
+        tot_monto_deuda = sum(p.saldo_monto_debe for p in deudores)
+        tot_pago = sum(p.tickets_pago_total for p in self.resumen_cuentas)
+
+        self.lbl_kpi_deudores.setText(f"{len(deudores)} policías")
+        self.lbl_kpi_tickets_debe.setText(f"{tot_tk_debe} tickets")
+        self.lbl_kpi_monto_deuda.setText(f"S/ {tot_monto_deuda:,.2f}")
+        self.lbl_kpi_tickets_pago.setText(f"{tot_pago} tickets")
+        if "DEUDA" in self.chip_buttons:
+            self.chip_buttons["DEUDA"].setText(f"🔴 Deudores Pendientes ({len(deudores)})")
+
+        self.tbl_policias.setRowCount(len(filtrados))
+        self.visible_policias = filtrados
+
+        for r, p in enumerate(filtrados):
+            self.tbl_policias.setItem(r, 0, QTableWidgetItem(p.codigo))
+            it_nom = QTableWidgetItem(f"{p.apellidos}, {p.nombres}")
+            it_nom.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            self.tbl_policias.setItem(r, 1, it_nom)
+            self.tbl_policias.setItem(r, 2, QTableWidgetItem(p.area))
+
+            it_d = QTableWidgetItem(str(p.tickets_debe_total))
+            it_d.setTextAlignment(Qt.AlignCenter)
+            self.tbl_policias.setItem(r, 3, it_d)
+
+            it_p = QTableWidgetItem(str(p.tickets_pago_total))
+            it_p.setTextAlignment(Qt.AlignCenter)
+            it_p.setForeground(QColor("#10B981"))
+            self.tbl_policias.setItem(r, 4, it_p)
+
+            it_s = QTableWidgetItem(str(p.saldo_tickets_debe))
+            it_s.setTextAlignment(Qt.AlignCenter)
+            if p.saldo_tickets_debe > 0:
+                it_s.setForeground(QColor("#EF4444"))
+                it_s.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            else:
+                it_s.setForeground(QColor("#10B981"))
+            self.tbl_policias.setItem(r, 5, it_s)
+
+            it_m = QTableWidgetItem(f"S/ {p.saldo_monto_debe:.2f}")
+            it_m.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            if p.saldo_monto_debe > 0:
+                it_m.setForeground(QColor("#EF4444"))
+            self.tbl_policias.setItem(r, 6, it_m)
+
+            it_est = QTableWidgetItem(p.estado)
+            it_est.setTextAlignment(Qt.AlignCenter)
+            it_est.setForeground(QColor("#EF4444") if p.estado == "DEBE" else QColor("#10B981"))
+            self.tbl_policias.setItem(r, 7, it_est)
+
+        if filtrados:
+            self.tbl_policias.selectRow(0)
+            self._actualizar_ficha(filtrados[0])
+        else:
+            self._limpiar_ficha()
+
+    def _on_selection_changed(self):
+        sel = self.tbl_policias.selectedItems()
+        if not sel:
+            return
+        row = sel[0].row()
+        if 0 <= row < len(self.visible_policias):
+            self._actualizar_ficha(self.visible_policias[row])
+
+    def _actualizar_ficha(self, p: ResumenCuentaPolicia):
+        self.selected_policia = p
+        self.lbl_ficha_nombre.setText(f"{p.apellidos}, {p.nombres}")
+        self.lbl_ficha_meta.setText(f"Código: {p.codigo} | Área: {p.area} | Estado: {p.estado}")
+        self._set_mini(self.card_debe, f"{p.tickets_debe_total} tk", f"S/ {p.monto_debe_total:.2f}")
+        self._set_mini(self.card_pago, f"{p.tickets_pago_total} tk", f"S/ {p.monto_pago_total:.2f}")
+        self._set_mini(self.card_saldo, f"{p.saldo_tickets_debe} tk", f"S/ {p.saldo_monto_debe:.2f}")
+
+        movs = self.cuenta_service.get_movimientos_by_policia(p.policia_id)
+        self.tbl_historial.setRowCount(len(movs))
+        for r, m in enumerate(movs):
+            self.tbl_historial.setItem(r, 0, QTableWidgetItem(m.fecha))
+            it_t = QTableWidgetItem("🔴 DEBE" if m.tipo_movimiento == "DEBE" else "🟢 PAGÓ")
+            it_t.setForeground(QColor("#EF4444") if m.tipo_movimiento == "DEBE" else QColor("#10B981"))
+            self.tbl_historial.setItem(r, 1, it_t)
+
+            it_c = QTableWidgetItem(str(m.cantidad_tickets))
+            it_c.setTextAlignment(Qt.AlignCenter)
+            self.tbl_historial.setItem(r, 2, it_c)
+
+            it_mo = QTableWidgetItem(f"S/ {m.monto_total:.2f}")
+            it_mo.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.tbl_historial.setItem(r, 3, it_mo)
+
+            det = m.observacion or (f"Vía {m.medio_pago}" if m.tipo_movimiento == "PAGO" else "-")
+            self.tbl_historial.setItem(r, 4, QTableWidgetItem(det))
+
+    def _set_mini(self, card: QFrame, m_txt: str, s_txt: str):
+        lm = card.findChild(QLabel, "main_val")
+        ls = card.findChild(QLabel, "sub_val")
+        if lm:
+            lm.setText(m_txt)
+        if ls:
+            ls.setText(s_txt)
+
+    def _limpiar_ficha(self):
+        self.selected_policia = None
+        self.lbl_ficha_nombre.setText("Sin policía seleccionado (o sin deudas pendientes 🎉)")
+        self.lbl_ficha_meta.setText("Código: - | Área: -")
+        self._set_mini(self.card_debe, "0 tk", "S/ 0.00")
+        self._set_mini(self.card_pago, "0 tk", "S/ 0.00")
+        self._set_mini(self.card_saldo, "0 tk", "S/ 0.00")
+        self.tbl_historial.setRowCount(0)
+
+    def _on_registrar_debe(self):
+        if not self.selected_policia:
+            if self.active_chip == "DEUDA":
+                QMessageBox.information(self, "Seleccionar Policía", "Cambia al filtro 'Todos los Policías' o busca por nombre para seleccionar a un policía y registrar una deuda.")
+            else:
+                QMessageBox.information(self, "Aviso", "Seleccione un policía en la lista primero.")
+            return
+
+        dlg = RegistrarDeudaTicketDialog(self.selected_policia, precio_defecto=self.precio_menu, parent=self)
+        if dlg.exec():
+            data = dlg.get_data()
+            ok, msg, _ = self.cuenta_service.registrar_deuda(
+                policia_id=self.selected_policia.policia_id,
+                fecha=data["fecha"],
+                cantidad_tickets=data["cantidad_tickets"],
+                precio_unitario=data["precio_unitario"],
+                monto_total=data["monto_total"],
+                observacion=data["observacion"]
+            )
+            if ok:
+                ToastManager.show_success(msg, self)
+                self.cargar_datos()
+                self.cobranza_actualizada.emit()
+            else:
+                ToastManager.show_warning(msg, self)
+
+    def _on_registrar_pago(self):
+        if not self.selected_policia:
+            QMessageBox.information(self, "Aviso", "Seleccione un policía en la lista primero.")
+            return
+
+        dlg = RegistrarPagoCuentaDialog(self.selected_policia, precio_defecto=self.precio_menu, parent=self)
+        if dlg.exec():
+            data = dlg.get_data()
+            ok, msg, _ = self.cuenta_service.registrar_pago(
+                policia_id=self.selected_policia.policia_id,
+                fecha=data["fecha"],
+                cantidad_tickets=data["cantidad_tickets"],
+                monto_total=data["monto_total"],
+                medio_pago=data["medio_pago"],
+                observacion=data["observacion"]
+            )
+            if ok:
+                ToastManager.show_success(msg, self)
+                self.cargar_datos()
+                self.cobranza_actualizada.emit()
+            else:
+                ToastManager.show_warning(msg, self)
