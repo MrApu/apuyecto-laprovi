@@ -144,21 +144,34 @@ class TicketRepository:
 
     def inicializar_dias_mes(self, anio: int, mes: int, local_id: str = "restaurante") -> int:
         num_dias = calendar.monthrange(anio, mes)[1]
-        count = 0
         locales_to_init = [LOCAL_RESTAURANTE, LOCAL_FAST_FOOD] if local_id == LOCAL_CONSOLIDADO else [local_id]
+        expected = len(locales_to_init) * num_dias
 
+        placeholders = ",".join("?" for _ in locales_to_init)
+        cnt_rows = self.db.execute_query(
+            f"SELECT COUNT(*) as cnt FROM tickets_diarios WHERE anio = ? AND mes = ? AND local_id IN ({placeholders})",
+            (anio, mes, *locales_to_init)
+        )
+        if cnt_rows and int(cnt_rows[0]["cnt"] or 0) >= expected:
+            return 0
+
+        params_list = []
         for loc in locales_to_init:
             for dia in range(1, num_dias + 1):
                 fecha = f"{anio:04d}-{mes:02d}-{dia:02d}"
                 dt = datetime(anio, mes, dia)
                 dia_semana = DIAS_SEMANA_ES[dt.weekday()]
-                query = """
-                    INSERT OR IGNORE INTO tickets_diarios (fecha, local_id, anio, mes, dia, dia_semana, para_unidad, local, total_policias, vales_policiales, fecha_actualizacion)
-                    VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, CURRENT_TIMESTAMP)
-                """
-                self.db.execute_non_query(query, (fecha, loc, anio, mes, dia, dia_semana))
-                count += 1
-        return count
+                params_list.append((fecha, loc, anio, mes, dia, dia_semana))
+
+        query = """
+            INSERT OR IGNORE INTO tickets_diarios (fecha, local_id, anio, mes, dia, dia_semana, para_unidad, local, total_policias, vales_policiales, fecha_actualizacion)
+            VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 0, CURRENT_TIMESTAMP)
+        """
+        with self.db.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.executemany(query, params_list)
+            conn.commit()
+        return len(params_list)
 
     @staticmethod
     def _row_to_diario(r) -> TicketDiario:

@@ -3,10 +3,10 @@ from datetime import datetime
 from PySide6.QtWidgets import (
     QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
     QTableWidget, QTableWidgetItem, QHeaderView, QFrame, QApplication, QMessageBox,
-    QLineEdit, QComboBox, QDoubleSpinBox, QFormLayout
+    QLineEdit, QComboBox, QDoubleSpinBox, QFormLayout, QScrollArea
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtGui import QFont, QColor, QGuiApplication
 
 from database.connection import DatabaseManager
 from services.mes_service import MesService
@@ -485,17 +485,25 @@ class DetalleDiaDialog(QDialog):
         self.sede_name = LOCAL_NAMES.get(local_id, local_id.upper())
 
         self.setWindowTitle(f"🔍 Bitácora del Día — {self.fecha_str} ({self.sede_name})")
-        self.resize(900, 640)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen:
+            avail = screen.availableGeometry()
+            max_w = max(560, avail.width() - 32)
+            max_h = max(400, avail.height() - 40)
+            self.setMaximumSize(max_w, max_h)
+            self.resize(min(920, int(avail.width() * 0.90)), min(660, int(avail.height() * 0.88)))
+        else:
+            self.resize(900, 620)
         self.setStyleSheet("background-color: #0A0A0A; color: #FFFFFF;")
         self._init_ui()
         self._cargar_datos()
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(14)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
 
-        # Header
+        # Header (Fixed Top)
         header = QHBoxLayout()
         try:
             dt = datetime.strptime(self.fecha_str, "%Y-%m-%d")
@@ -506,7 +514,7 @@ class DetalleDiaDialog(QDialog):
             title_text = f"📅 BITÁCORA DEL DÍA {self.fecha_str}"
 
         lbl_title = QLabel(title_text)
-        lbl_title.setStyleSheet("font-size: 17px; font-weight: 900; color: #FFFFFF;")
+        lbl_title.setStyleSheet("font-size: 16px; font-weight: 900; color: #FFFFFF;")
         header.addWidget(lbl_title)
 
         lbl_sede = QLabel(f"📍 {self.sede_name}")
@@ -514,24 +522,6 @@ class DetalleDiaDialog(QDialog):
         header.addWidget(lbl_sede)
 
         header.addStretch()
-
-        self.btn_whatsapp = QPushButton("📲 Copiar para WhatsApp")
-        self.btn_whatsapp.setStyleSheet("""
-            QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #047857, stop:1 #10B981);
-                color: #FFFFFF;
-                border: 1px solid #34D399;
-                border-radius: 6px;
-                padding: 6px 14px;
-                font-weight: 800;
-            }
-            QPushButton:hover {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #065F46, stop:1 #059669);
-                border: 1px solid #6EE7B7;
-            }
-        """)
-        self.btn_whatsapp.clicked.connect(self._copiar_whatsapp)
-        header.addWidget(self.btn_whatsapp)
 
         btn_close = QPushButton("✕")
         btn_close.setStyleSheet("""
@@ -551,6 +541,19 @@ class DetalleDiaDialog(QDialog):
 
         layout.addLayout(header)
 
+        # Scrollable Body Container (so small screens never hide tables or buttons)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        scroll_content = QWidget()
+        scroll_content.setStyleSheet("background: transparent;")
+        body_layout = QVBoxLayout(scroll_content)
+        body_layout.setContentsMargins(0, 0, 4, 4)
+        body_layout.setSpacing(12)
+
         # KPI Summary Cards (Hero Row)
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(10)
@@ -561,12 +564,13 @@ class DetalleDiaDialog(QDialog):
 
         kpi_row.addWidget(self._create_card("Venta Total", self.lbl_val_venta, "#10B981"))
         kpi_row.addWidget(self._create_card("Total Egresos", self.lbl_val_egreso, "#DC2626"))
-        kpi_row.addWidget(self._create_card("Saldo Neto", self.lbl_val_saldo, "#FFFFFF"))
+        kpi_row.addWidget(self._create_card("Saldo Neto (Sin Tickets)", self.lbl_val_saldo, "#FFFFFF"))
         kpi_row.addWidget(self._create_card("Tickets PNP", self.lbl_val_tickets, "#DC2626"))
-        layout.addLayout(kpi_row)
+        body_layout.addLayout(kpi_row)
 
         # Tabs for details
         self.tabs = QTabWidget()
+        self.tabs.setMinimumHeight(260)
         self.tabs.setStyleSheet("""
             QTabWidget::pane {
                 border: 1px solid #262626;
@@ -723,7 +727,58 @@ class DetalleDiaDialog(QDialog):
 
         self.tabs.addTab(tab3_widget, "👥 Pagos Personal")
 
-        layout.addWidget(self.tabs)
+        body_layout.addWidget(self.tabs, 1)
+        self.scroll_area.setWidget(scroll_content)
+        layout.addWidget(self.scroll_area, 1)
+
+        # Pinned Bottom Action Bar (always visible regardless of screen height)
+        self.footer_frame = QFrame()
+        self.footer_frame.setStyleSheet("background-color: #0A0A0A; border-top: 1px solid #262626; padding-top: 8px;")
+        footer_layout = QHBoxLayout(self.footer_frame)
+        footer_layout.setContentsMargins(0, 4, 0, 0)
+        footer_layout.setSpacing(10)
+
+        self.btn_whatsapp = QPushButton("📲 Copiar para WhatsApp")
+        self.btn_whatsapp.setCursor(Qt.PointingHandCursor)
+        self.btn_whatsapp.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #047857, stop:1 #10B981);
+                color: #FFFFFF;
+                border: 1px solid #34D399;
+                border-radius: 6px;
+                padding: 8px 16px;
+                font-weight: 800;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #065F46, stop:1 #059669);
+                border: 1px solid #6EE7B7;
+            }
+        """)
+        self.btn_whatsapp.clicked.connect(self._copiar_whatsapp)
+        footer_layout.addWidget(self.btn_whatsapp)
+
+        footer_layout.addStretch()
+
+        self.btn_cerrar_footer = QPushButton("✕ Cerrar")
+        self.btn_cerrar_footer.setCursor(Qt.PointingHandCursor)
+        self.btn_cerrar_footer.setStyleSheet("""
+            QPushButton {
+                background-color: #18181B;
+                color: #FFFFFF;
+                border: 1px solid #27272A;
+                border-radius: 6px;
+                padding: 8px 18px;
+                font-weight: 800;
+            }
+            QPushButton:hover {
+                background-color: #DC2626;
+                border-color: #EF4444;
+            }
+        """)
+        self.btn_cerrar_footer.clicked.connect(self.accept)
+        footer_layout.addWidget(self.btn_cerrar_footer)
+
+        layout.addWidget(self.footer_frame)
 
     def _create_card(self, title: str, val_label: QLabel, color: str) -> QWidget:
         w = QFrame()
@@ -942,10 +997,11 @@ class DetalleDiaDialog(QDialog):
 
         self.lbl_cnt_pers.setText(f"Total Pagos Personal: S/ {total_personal:,.2f}")
 
-        # Totals (Sin Gastos Operativos)
+        # Totals (Sin Gastos Operativos; Saldo Neto excluye tickets porque se pagan mensualmente)
         total_ventas = self.venta_data["venta_total"]
+        venta_local = round(self.venta_data["efectivo"] + self.venta_data["yape"], 2)
         total_egresos = round(total_compras + total_personal, 2)
-        saldo_neto = round(total_ventas - total_egresos, 2)
+        saldo_neto = round(venta_local - total_egresos, 2)
         cant_tickets = len(pol_rows) if pol_rows else self.venta_data["tickets"]
 
         self.lbl_val_venta.setText(f"S/ {total_ventas:,.2f}")
@@ -960,6 +1016,7 @@ class DetalleDiaDialog(QDialog):
             "sede": self.sede_name,
             "efectivo": self.venta_data["efectivo"],
             "yape": self.venta_data["yape"],
+            "venta_local": venta_local,
             "tickets_cant": cant_tickets,
             "venta_tickets": self.venta_data["venta_tickets"],
             "venta_total": total_ventas,
@@ -1088,7 +1145,8 @@ class DetalleDiaDialog(QDialog):
     def _copiar_whatsapp(self):
         d = self.resumen_completo
         signo = "+" if d['saldo_neto'] > 0 else ""
-        rent = round((d['saldo_neto'] / d['venta_total'] * 100.0), 1) if d['venta_total'] > 0 else 0.0
+        venta_local = d.get('venta_local', round(d['efectivo'] + d['yape'], 2))
+        rent = round((d['saldo_neto'] / venta_local * 100.0), 1) if venta_local > 0 else 0.0
 
         texto = (
             f"📊 *REPORTE DIARIO — {d['sede'].upper()}*\n"
@@ -1105,7 +1163,7 @@ class DetalleDiaDialog(QDialog):
             f"  • Pago Personal: S/ {d['personal']:,.2f}\n"
             f"  ➜ *TOTAL EGRESOS:* S/ {d['total_egresos']:,.2f}\n"
             f"───────────────────────────\n"
-            f"⚖️ *SALDO NETO:* {signo}S/ {d['saldo_neto']:,.2f}  (Margen: {rent:.1f}%)\n"
+            f"⚖️ *SALDO NETO (Sin Tickets):* {signo}S/ {d['saldo_neto']:,.2f}  (Margen: {rent:.1f}%)\n"
             f"🌟 *LA PROVINCIAL* — Sistema de Control"
         )
         QApplication.clipboard().setText(texto)

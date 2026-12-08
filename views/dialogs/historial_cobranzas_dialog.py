@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (
     QButtonGroup, QFrame, QApplication
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QGuiApplication
 
 from models.cuenta_ticket import MovimientoTicket
 from services.cuenta_ticket_service import CuentaTicketService
@@ -23,7 +23,13 @@ class HistorialCobranzasDialog(QDialog):
         self.active_tipo = "TODOS"
         self.movimientos: List[MovimientoTicket] = []
         self.setWindowTitle("📜 Historial Permanente: Quién Debe y Quién Pagó Tickets (No Borrable)")
-        self.resize(980, 620)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen:
+            avail = screen.availableGeometry()
+            self.setMaximumSize(max(600, avail.width() - 32), max(400, avail.height() - 40))
+            self.resize(min(980, int(avail.width() * 0.90)), min(620, int(avail.height() * 0.86)))
+        else:
+            self.resize(980, 620)
         self.setModal(True)
         self._init_ui()
         self._cargar_historial()

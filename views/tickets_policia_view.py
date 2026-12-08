@@ -33,6 +33,8 @@ class TicketsPoliciaView(QWidget):
         self.filter_text = ""
         self.filter_area = "TODAS"
         self.spinboxes_rapidos: Dict[int, QSpinBox] = {}
+        self._filtered_policias: list = []
+        self._rapido_dirty = True
         self._init_ui()
 
     def _init_ui(self):
@@ -127,6 +129,7 @@ class TicketsPoliciaView(QWidget):
         # Tab 2: Modo Asignación Rápida
         tab_rapido = self._build_tab_rapido()
         self.tabs.addTab(tab_rapido, "⚡ Modo Rápido (Cantidad Directa de Tickets)")
+        self.tabs.currentChanged.connect(self._on_tab_changed)
 
         layout.addWidget(self.tabs)
 
@@ -251,28 +254,39 @@ class TicketsPoliciaView(QWidget):
             filtered.append(p)
 
         self.visible_policias = filtered
+        self._filtered_policias = filtered
+        self._rapido_dirty = True
 
         # 1. RENDERIZAR TABLA MATRIZ
         # Columnas: Código, Apellidos, Nombres, SA-PNP, Área, [⚡ Asignar] + 1..num_dias + TOTAL
         num_fixed_cols = 6
         total_cols = num_fixed_cols + self.num_dias + 1
+        self.table.setUpdatesEnabled(False)
+        self.table.blockSignals(True)
         self.table.setColumnCount(total_cols)
 
         headers = ["Código", "Apellidos", "Nombres", "SA-PNP", "Área", "⚡ Asignar"] + [str(d) for d in range(1, self.num_dias + 1)] + ["TOTAL"]
         self.table.setHorizontalHeaderLabels(headers)
 
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Fixed)
+        hdr = self.table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Interactive)
+        hdr.setSectionResizeMode(1, QHeaderView.Interactive)
+        hdr.setSectionResizeMode(2, QHeaderView.Interactive)
+        hdr.setSectionResizeMode(3, QHeaderView.Interactive)
+        hdr.setSectionResizeMode(4, QHeaderView.Interactive)
+        hdr.setSectionResizeMode(5, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 75)
+        self.table.setColumnWidth(1, 145)
+        self.table.setColumnWidth(2, 135)
+        self.table.setColumnWidth(3, 85)
+        self.table.setColumnWidth(4, 120)
         self.table.setColumnWidth(5, 75)
 
         for d in range(1, self.num_dias + 1):
             self.table.setColumnWidth(num_fixed_cols + d - 1, 30)
 
-        self.table.horizontalHeader().setSectionResizeMode(total_cols - 1, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(total_cols - 1, QHeaderView.Fixed)
+        self.table.setColumnWidth(total_cols - 1, 65)
 
         self.table.setRowCount(len(filtered))
 
@@ -319,8 +333,25 @@ class TicketsPoliciaView(QWidget):
             tot_item.setBackground(Qt.lightGray)
             self.table.setItem(r, total_cols - 1, tot_item)
 
+        self.table.blockSignals(False)
+        self.table.setUpdatesEnabled(True)
+
+        if hasattr(self, "tabs") and self.tabs.currentIndex() == 1:
+            self._render_tab_rapido()
+
+        self.lbl_footer.setText(f"Policías mostrados: {len(filtered)} de {len(self.policias_data)} | Días del mes: {self.num_dias}")
+
+    def _on_tab_changed(self, idx: int):
+        if idx == 1 and self._rapido_dirty:
+            self._render_tab_rapido()
+
+    def _render_tab_rapido(self):
+        self._rapido_dirty = False
+        filtered = self._filtered_policias
         # 2. RENDERIZAR TABLA MODO RÁPIDO
         self.spinboxes_rapidos = {}
+        self.tbl_rapido.setUpdatesEnabled(False)
+        self.tbl_rapido.blockSignals(True)
         self.tbl_rapido.setRowCount(len(filtered))
 
         for r, p in enumerate(filtered):
@@ -375,7 +406,8 @@ class TicketsPoliciaView(QWidget):
             it_est.setTextAlignment(Qt.AlignCenter)
             self.tbl_rapido.setItem(r, 6, it_est)
 
-        self.lbl_footer.setText(f"Policías mostrados: {len(filtered)} de {len(self.policias_data)} | Días del mes: {self.num_dias}")
+        self.tbl_rapido.blockSignals(False)
+        self.tbl_rapido.setUpdatesEnabled(True)
 
     def _abrir_modal_asignacion(self, p: dict):
         p_id = p["policia_id"]

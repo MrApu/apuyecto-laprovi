@@ -1,16 +1,26 @@
+from typing import Optional
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QSpinBox, QDoubleSpinBox, QLineEdit, QComboBox, QDateEdit, QFrame, QMessageBox
 )
 from PySide6.QtCore import Qt, QDate
-from models.cuenta_ticket import ResumenCuentaPolicia
+from models.cuenta_ticket import ResumenCuentaPolicia, MovimientoTicket
 
 class RegistrarPagoCuentaDialog(QDialog):
-    def __init__(self, policia: ResumenCuentaPolicia, precio_defecto: float = 12.0, parent=None):
+    def __init__(
+        self,
+        policia: ResumenCuentaPolicia,
+        precio_defecto: float = 12.0,
+        parent=None,
+        movimiento: Optional[MovimientoTicket] = None
+    ):
         super().__init__(parent)
         self.policia = policia
         self.precio_defecto = precio_defecto
-        self.setWindowTitle(f"🟢 Registrar Pago de Tickets — {policia.apellidos}, {policia.nombres}")
+        self.movimiento = movimiento
+        is_edit = self.movimiento is not None
+        titulo_prefix = "✏️ Editar Pago de Tickets" if is_edit else "🟢 Registrar Pago de Tickets"
+        self.setWindowTitle(f"{titulo_prefix} — {policia.apellidos}, {policia.nombres}")
         self.setMinimumWidth(430)
         self.setStyleSheet("""
             QDialog {
@@ -118,13 +128,35 @@ class RegistrarPagoCuentaDialog(QDialog):
         btn_cancelar.clicked.connect(self.reject)
         btn_box.addWidget(btn_cancelar)
 
-        btn_guardar = QPushButton("🟢 Registrar Pago")
+        btn_guardar_txt = "💾 Guardar Cambios" if self.movimiento else "🟢 Registrar Pago"
+        btn_guardar = QPushButton(btn_guardar_txt)
         btn_guardar.setCursor(Qt.PointingHandCursor)
         btn_guardar.setStyleSheet("background-color: #10B981; color: #FFFFFF; font-weight: bold; border-radius: 6px; padding: 8px 16px;")
         btn_guardar.clicked.connect(self._guardar)
         btn_box.addWidget(btn_guardar)
 
         layout.addLayout(btn_box)
+
+        if self.movimiento:
+            d = QDate.fromString(self.movimiento.fecha or "", "yyyy-MM-dd")
+            if d.isValid():
+                self.dt_fecha.setDate(d)
+            self.spn_tickets.blockSignals(True)
+            self.spn_tickets.setValue(max(1, int(self.movimiento.cantidad_tickets or 1)))
+            self.spn_tickets.blockSignals(False)
+            self.spn_total.setValue(float(self.movimiento.monto_total or 0.0))
+            if self.movimiento.medio_pago:
+                idx = self.cmb_medio.findText(self.movimiento.medio_pago)
+                if idx >= 0:
+                    self.cmb_medio.setCurrentIndex(idx)
+            self.txt_obs.setText(self.movimiento.observacion or "")
+
+        self.spn_tickets.setFocus()
+        self.spn_tickets.selectAll()
+
+    def _commit_inputs(self):
+        self.spn_tickets.interpretText()
+        self.spn_total.interpretText()
 
     def _recalc_monto(self, val: int):
         self.spn_total.setValue(round(val * self.precio_defecto, 2))
@@ -138,12 +170,14 @@ class RegistrarPagoCuentaDialog(QDialog):
             self.spn_tickets.setValue(1)
 
     def _guardar(self):
+        self._commit_inputs()
         if self.spn_tickets.value() <= 0 and self.spn_total.value() <= 0:
             QMessageBox.warning(self, "Validación", "Debe ingresar tickets o monto pagado.")
             return
         self.accept()
 
     def get_data(self) -> dict:
+        self._commit_inputs()
         return {
             "fecha": self.dt_fecha.date().toString("yyyy-MM-dd"),
             "cantidad_tickets": self.spn_tickets.value(),

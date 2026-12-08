@@ -143,7 +143,7 @@ class VentasView(QWidget):
             gasto_dia = gastos_map.get(fecha, 0.0)
             personal_dia = personal_map.get(fecha, 0.0)
             total_egresos = round(compra_dia + gasto_dia + personal_dia, 2)
-            saldo_neto = round(v_total - total_egresos, 2)
+            saldo_neto = round(v_sin_tickets - total_egresos, 2)
 
             # 0. Fecha
             self.table.setItem(r, 0, self._locked_item(fecha))
@@ -249,7 +249,7 @@ class VentasView(QWidget):
         v_sin_t = round(ef + yp, 2)
         v_tot = round(v_sin_t + v_tick, 2)
         egr = w["total_egresos"]
-        saldo = round(v_tot - egr, 2)
+        saldo = round(v_sin_t - egr, 2)
 
         # Update cell 3 (Venta sin tickets)
         item_vst = self.table.item(row, 3)
@@ -300,8 +300,8 @@ class VentasView(QWidget):
                 tot_ventas += v_tot
                 tot_egresos += egr
 
-        saldo_neto_mes = round(tot_ventas - tot_egresos, 2)
-        rentabilidad = round((saldo_neto_mes / tot_ventas * 100.0), 2) if tot_ventas > 0 else 0.0
+        saldo_neto_mes = round(tot_sin_t - tot_egresos, 2)
+        rentabilidad = round((saldo_neto_mes / tot_sin_t * 100.0), 2) if tot_sin_t > 0 else 0.0
 
         color_saldo = "#10b981" if saldo_neto_mes >= 0 else "#ef4444"
         self.lbl_resumen.setText(
@@ -312,7 +312,7 @@ class VentasView(QWidget):
             f"Tickets Policiales: {tot_tickets_cant} (S/ {tot_tickets_monto:,.2f}) | "
             f"VENTA TOTAL: S/ {tot_ventas:,.2f} | "
             f"TOTAL EGRESOS: S/ {tot_egresos:,.2f} | "
-            f"SALDO NETO: <span style='color:{color_saldo};'>S/ {saldo_neto_mes:,.2f}</span> ({rentabilidad:.1f}% rentabilidad)"
+            f"SALDO NETO (Sin Tickets): <span style='color:{color_saldo};'>S/ {saldo_neto_mes:,.2f}</span> ({rentabilidad:.1f}% rentabilidad)"
         )
 
     def _on_guardar_todo(self):

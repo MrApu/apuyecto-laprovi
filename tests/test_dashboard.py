@@ -37,6 +37,7 @@ def test_dashboard_calculations():
     svc = DashboardService()
     data = svc.get_dashboard_data(2026, 9, LOCAL_CONSOLIDADO)
     k = data["kpis"]
-    # Saldo neto = Venta total - Egresos
-    expected_saldo = round(k["venta_total"] - k["total_egresos"], 2)
+    # Saldo neto = Venta Local (Efectivo + Yape, sin tickets) - Egresos
+    venta_local = round(k["efectivo"] + k["yape"], 2) if (k["efectivo"] > 0 or k["yape"] > 0) else k["venta_sin_tickets"]
+    expected_saldo = round(venta_local - k["total_egresos"], 2)
     assert k["saldo_neto"] == expected_saldo

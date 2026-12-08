@@ -135,6 +135,7 @@ class DashboardView(QWidget):
         self.current_mes = hoy.month
         self.cached_data = {}
         self.all_expanded = True
+        self._last_chart_sig = None
         self._init_ui()
 
     def set_local(self, local_id: str):
@@ -294,8 +295,8 @@ class DashboardView(QWidget):
         cards_data = [
             ("venta_total", "VENTA TOTAL DEL MES", "S/ 0.00", "Ingresos Totales", "#10B981", "#064E3B"),
             ("total_egresos", "TOTAL EGRESOS ACUMULADOS", "S/ 0.00", "Compras + Personal", "#DC2626", "#271214"),
-            ("saldo_neto", "UTILIDAD NETA DISPONIBLE", "S/ 0.00", "Saldo Final Neto", "#FFFFFF", "#1E1E22"),
-            ("rentabilidad", "MARGEN DE RENTABILIDAD", "0.0%", "Sobre Venta Total", "#F59E0B", "#381E08"),
+            ("saldo_neto", "SALDO NETO (SIN TICKETS)", "S/ 0.00", "Venta Local - Egresos", "#FFFFFF", "#1E1E22"),
+            ("rentabilidad", "MARGEN DE RENTABILIDAD", "0.0%", "Sobre Venta Local", "#F59E0B", "#381E08"),
         ]
 
         for key, title, val_def, badge_text, color_accent, color_bg in cards_data:
@@ -463,8 +464,11 @@ class DashboardView(QWidget):
         tot_personal = k.get("total_personal", 0.0)
         tot_egresos_real = round(tot_compras + tot_personal, 2)
         total_ventas = k.get("venta_total", 0.0)
-        saldo_real = round(total_ventas - tot_egresos_real, 2)
-        rent_real = round((saldo_real / total_ventas * 100.0), 1) if total_ventas > 0 else 0.0
+        tot_ef = k.get("efectivo", 0.0)
+        tot_yp = k.get("yape", 0.0)
+        venta_local = round(tot_ef + tot_yp, 2) if (tot_ef > 0 or tot_yp > 0) else k.get("venta_sin_tickets", 0.0)
+        saldo_real = round(venta_local - tot_egresos_real, 2)
+        rent_real = round((saldo_real / venta_local * 100.0), 1) if venta_local > 0 else 0.0
 
         # Update KPI labels
         self._update_label(self.kpi_ejecutivo, "venta_total", f"S/ {total_ventas:,.2f}")
@@ -485,7 +489,16 @@ class DashboardView(QWidget):
         self._update_label(self.kpi_egresos, "total_egresos_tab3", f"S/ {tot_egresos_real:,.2f}")
         self.sec_egresos.set_badge(f"Egresos Totales: S/ {tot_egresos_real:,.0f}")
 
-        self._render_all_charts()
+        import json
+        chart_sig = (
+            self.current_anio,
+            self.current_mes,
+            self.current_local,
+            json.dumps(self.cached_data, sort_keys=True, default=str)
+        )
+        if chart_sig != self._last_chart_sig:
+            self._last_chart_sig = chart_sig
+            self._render_all_charts()
 
     def _update_label(self, card_dict: dict, key: str, text: str, color: Optional[str] = None):
         if not card_dict:
@@ -512,15 +525,17 @@ class DashboardView(QWidget):
     def _render_charts_ejecutivo(self, x, dias, s, k):
         self.ax_ejecutivo.clear()
         v_tot = np.array(s.get("ventas_total", []))
+        ef_arr = np.array(s.get("efectivo", []))
+        yp_arr = np.array(s.get("yape", []))
         c_dia = np.array(s.get("compras", []))
         p_dia = np.array(s.get("personal", []))
-        # Total egresos reales sin gastos operativos
+        # Total egresos reales sin gastos operativos; Saldo neto sin suma de tickets
         egr = c_dia + p_dia
-        saldos = v_tot - egr
+        saldos = (ef_arr + yp_arr) - egr
 
         self.ax_ejecutivo.plot(x, v_tot, label="Venta Total", color="#10B981", marker='o', linewidth=2.5, markersize=4)
         self.ax_ejecutivo.plot(x, egr, label="Egresos (Compras+Personal)", color="#DC2626", marker='s', linewidth=2.5, markersize=4)
-        self.ax_ejecutivo.plot(x, saldos, label="Utilidad Neta Diaria", color="#FFFFFF", linestyle="--", linewidth=1.8)
+        self.ax_ejecutivo.plot(x, saldos, label="Saldo Neto (Sin Tickets)", color="#FFFFFF", linestyle="--", linewidth=1.8)
         self.ax_ejecutivo.fill_between(x, saldos, 0, where=(saldos >= 0), color="#10B981", alpha=0.15, interpolate=True)
         self.ax_ejecutivo.fill_between(x, saldos, 0, where=(saldos < 0), color="#DC2626", alpha=0.20, interpolate=True)
 
@@ -636,24 +651,27 @@ class DashboardView(QWidget):
         tot_compras = k.get("total_compras", 0.0)
         tot_personal = k.get("total_personal", 0.0)
         tot_egresos = round(tot_compras + tot_personal, 2)
-        saldo_neto = round(total_ventas - tot_egresos, 2)
+        tot_ef = k.get("efectivo", 0.0)
+        tot_yp = k.get("yape", 0.0)
+        venta_local = round(tot_ef + tot_yp, 2) if (tot_ef > 0 or tot_yp > 0) else k.get("venta_sin_tickets", 0.0)
+        saldo_neto = round(venta_local - tot_egresos, 2)
         signo = "+" if saldo_neto > 0 else ""
-        rent = round((saldo_neto / total_ventas * 100.0), 1) if total_ventas > 0 else 0.0
+        rent = round((saldo_neto / venta_local * 100.0), 1) if venta_local > 0 else 0.0
 
         texto = (
             f"📊 *RESUMEN EJECUTIVO BI — {sede_name.upper()}*\n"
             f"📅 *Período:* {self.current_mes:02d}/{self.current_anio}\n"
             f"───────────────────────────\n"
             f"💰 *Venta Total:* S/ {total_ventas:,.2f}\n"
-            f"  • Efectivo: S/ {k.get('efectivo', 0.0):,.2f}\n"
-            f"  • Yape / Digital: S/ {k.get('yape', 0.0):,.2f}\n"
+            f"  • Efectivo: S/ {tot_ef:,.2f}\n"
+            f"  • Yape / Digital: S/ {tot_yp:,.2f}\n"
             f"  • Tickets PNP: S/ {k.get('venta_policial_calculada', 0.0):,.2f}\n"
             f"───────────────────────────\n"
             f"💸 *Total Egresos:* S/ {tot_egresos:,.2f}\n"
             f"  • Compras / Insumos: S/ {tot_compras:,.2f}\n"
             f"  • Pagos Personal: S/ {tot_personal:,.2f}\n"
             f"───────────────────────────\n"
-            f"⚖️ *SALDO NETO:* {signo}S/ {saldo_neto:,.2f}  (Margen: {rent:.1f}%)\n"
+            f"⚖️ *SALDO NETO (Sin Tickets):* {signo}S/ {saldo_neto:,.2f}  (Margen: {rent:.1f}%)\n"
             f"👮 *Tickets Policiales:* {k.get('total_tickets_policiales', 0)} emitidos\n"
             f"🌟 *LA PROVINCIAL* — Sistema de Gestión Comercial"
         )

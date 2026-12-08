@@ -196,18 +196,20 @@ class CobranzasPanel(QWidget):
         btn_box.addWidget(self.btn_pago_tickets)
         l.addLayout(btn_box)
 
-        lbl_hist = QLabel("🔒 Movimientos del Policía (No se pueden borrar):")
+        lbl_hist = QLabel("📝 Movimientos del Policía (Usa ✏️ si hubo un error; el Historial general permanece intacto):")
         lbl_hist.setStyleSheet("color: #E4E4E7; font-size: 11px; font-weight: 700; margin-top: 4px;")
         l.addWidget(lbl_hist)
 
         self.tbl_historial = QTableWidget()
-        self.tbl_historial.setColumnCount(5)
-        self.tbl_historial.setHorizontalHeaderLabels(["Fecha", "Tipo", "Tickets", "Monto", "Detalle"])
+        self.tbl_historial.setColumnCount(6)
+        self.tbl_historial.setHorizontalHeaderLabels(["Fecha", "Tipo", "Tickets", "Monto", "Detalle", "Editar"])
         self.tbl_historial.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.tbl_historial.horizontalHeader().setSectionResizeMode(5, QHeaderView.Fixed)
+        self.tbl_historial.setColumnWidth(5, 58)
         self.tbl_historial.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tbl_historial.setSelectionBehavior(QTableWidget.SelectRows)
         l.addWidget(self.tbl_historial)
@@ -255,6 +257,7 @@ class CobranzasPanel(QWidget):
         self._render_tabla()
 
     def _render_tabla(self):
+        prev_policia_id = self.selected_policia.policia_id if self.selected_policia else None
         busqueda = self.txt_busqueda.text().strip().upper()
         filtrados: List[ResumenCuentaPolicia] = []
 
@@ -281,10 +284,15 @@ class CobranzasPanel(QWidget):
         if "DEUDA" in self.chip_buttons:
             self.chip_buttons["DEUDA"].setText(f"🔴 Deudores Pendientes ({len(deudores)})")
 
+        self.tbl_policias.setUpdatesEnabled(False)
+        self.tbl_policias.blockSignals(True)
         self.tbl_policias.setRowCount(len(filtrados))
         self.visible_policias = filtrados
 
+        selected_row = 0
         for r, p in enumerate(filtrados):
+            if prev_policia_id is not None and p.policia_id == prev_policia_id:
+                selected_row = r
             self.tbl_policias.setItem(r, 0, QTableWidgetItem(p.codigo))
             it_nom = QTableWidgetItem(f"{p.apellidos}, {p.nombres}")
             it_nom.setFont(QFont("Segoe UI", 9, QFont.Bold))
@@ -320,9 +328,12 @@ class CobranzasPanel(QWidget):
             it_est.setForeground(QColor("#EF4444") if p.estado == "DEBE" else QColor("#10B981"))
             self.tbl_policias.setItem(r, 7, it_est)
 
+        self.tbl_policias.blockSignals(False)
+        self.tbl_policias.setUpdatesEnabled(True)
+
         if filtrados:
-            self.tbl_policias.selectRow(0)
-            self._actualizar_ficha(filtrados[0])
+            self.tbl_policias.selectRow(selected_row)
+            self._actualizar_ficha(filtrados[selected_row])
         else:
             self._limpiar_ficha()
 
@@ -343,6 +354,7 @@ class CobranzasPanel(QWidget):
         self._set_mini(self.card_saldo, f"{p.saldo_tickets_debe} tk", f"S/ {p.saldo_monto_debe:.2f}")
 
         movs = self.cuenta_service.get_movimientos_by_policia(p.policia_id)
+        self.tbl_historial.setUpdatesEnabled(False)
         self.tbl_historial.setRowCount(len(movs))
         for r, m in enumerate(movs):
             self.tbl_historial.setItem(r, 0, QTableWidgetItem(m.fecha))
@@ -360,6 +372,28 @@ class CobranzasPanel(QWidget):
 
             det = m.observacion or (f"Vía {m.medio_pago}" if m.tipo_movimiento == "PAGO" else "-")
             self.tbl_historial.setItem(r, 4, QTableWidgetItem(det))
+
+            btn_edit = QPushButton("✏️")
+            btn_edit.setToolTip("Editar este movimiento de cobranza por si hubo un error")
+            btn_edit.setCursor(Qt.PointingHandCursor)
+            btn_edit.setStyleSheet("""
+                QPushButton {
+                    background-color: #18181B;
+                    color: #E4E4E7;
+                    border: 1px solid #3F3F46;
+                    border-radius: 4px;
+                    font-size: 11px;
+                    padding: 2px 6px;
+                }
+                QPushButton:hover {
+                    background-color: #27272A;
+                    border: 1px solid #38BDF8;
+                    color: #FFFFFF;
+                }
+            """)
+            btn_edit.clicked.connect(lambda _, mov=m: self._on_editar_movimiento(mov))
+            self.tbl_historial.setCellWidget(r, 5, btn_edit)
+        self.tbl_historial.setUpdatesEnabled(True)
 
     def _set_mini(self, card: QFrame, m_txt: str, s_txt: str):
         lm = card.findChild(QLabel, "main_val")
@@ -404,6 +438,58 @@ class CobranzasPanel(QWidget):
             else:
                 ToastManager.show_warning(msg, self)
 
+    def _on_editar_movimiento(self, mov):
+        if not self.selected_policia or not mov or not mov.id:
+            return
+
+        if mov.tipo_movimiento == "DEBE":
+            dlg = RegistrarDeudaTicketDialog(
+                self.selected_policia,
+                precio_defecto=self.precio_menu,
+                parent=self,
+                movimiento=mov
+            )
+            if dlg.exec():
+                data = dlg.get_data()
+                ok, msg = self.cuenta_service.actualizar_movimiento(
+                    mov_id=mov.id,
+                    fecha=data["fecha"],
+                    cantidad_tickets=data["cantidad_tickets"],
+                    precio_unitario=data["precio_unitario"],
+                    monto_total=data["monto_total"],
+                    observacion=data["observacion"]
+                )
+                if ok:
+                    ToastManager.show_success(msg, self)
+                    self.cargar_datos()
+                    self.cobranza_actualizada.emit()
+                else:
+                    ToastManager.show_warning(msg, self)
+        else:
+            dlg = RegistrarPagoCuentaDialog(
+                self.selected_policia,
+                precio_defecto=self.precio_menu,
+                parent=self,
+                movimiento=mov
+            )
+            if dlg.exec():
+                data = dlg.get_data()
+                ok, msg = self.cuenta_service.actualizar_movimiento(
+                    mov_id=mov.id,
+                    fecha=data["fecha"],
+                    cantidad_tickets=data["cantidad_tickets"],
+                    precio_unitario=self.precio_menu,
+                    monto_total=data["monto_total"],
+                    medio_pago=data["medio_pago"],
+                    observacion=data["observacion"]
+                )
+                if ok:
+                    ToastManager.show_success(msg, self)
+                    self.cargar_datos()
+                    self.cobranza_actualizada.emit()
+                else:
+                    ToastManager.show_warning(msg, self)
+
     def _on_registrar_pago(self):
         if not self.selected_policia:
             QMessageBox.information(self, "Aviso", "Seleccione un policía en la lista primero.")
@@ -426,3 +512,55 @@ class CobranzasPanel(QWidget):
                 self.cobranza_actualizada.emit()
             else:
                 ToastManager.show_warning(msg, self)
+
+    def _on_editar_movimiento(self, mov):
+        if not self.selected_policia or not mov or not mov.id:
+            return
+
+        if mov.tipo_movimiento == "DEBE":
+            dlg = RegistrarDeudaTicketDialog(
+                self.selected_policia,
+                precio_defecto=self.precio_menu,
+                parent=self,
+                movimiento=mov
+            )
+            if dlg.exec():
+                data = dlg.get_data()
+                ok, msg = self.cuenta_service.actualizar_movimiento(
+                    mov_id=mov.id,
+                    fecha=data["fecha"],
+                    cantidad_tickets=data["cantidad_tickets"],
+                    precio_unitario=data["precio_unitario"],
+                    monto_total=data["monto_total"],
+                    observacion=data["observacion"]
+                )
+                if ok:
+                    ToastManager.show_success(msg, self)
+                    self.cargar_datos()
+                    self.cobranza_actualizada.emit()
+                else:
+                    ToastManager.show_warning(msg, self)
+        else:
+            dlg = RegistrarPagoCuentaDialog(
+                self.selected_policia,
+                precio_defecto=self.precio_menu,
+                parent=self,
+                movimiento=mov
+            )
+            if dlg.exec():
+                data = dlg.get_data()
+                ok, msg = self.cuenta_service.actualizar_movimiento(
+                    mov_id=mov.id,
+                    fecha=data["fecha"],
+                    cantidad_tickets=data["cantidad_tickets"],
+                    precio_unitario=self.precio_menu,
+                    monto_total=data["monto_total"],
+                    medio_pago=data["medio_pago"],
+                    observacion=data["observacion"]
+                )
+                if ok:
+                    ToastManager.show_success(msg, self)
+                    self.cargar_datos()
+                    self.cobranza_actualizada.emit()
+                else:
+                    ToastManager.show_warning(msg, self)

@@ -30,6 +30,8 @@ from views.dialogs.import_summary_dialog import ImportSummaryDialog
 from views.dialogs.spotlight_search_dialog import SpotlightSearchDialog
 from views.dialogs.historial_policia_dialog import HistorialPoliciaDialog
 from views.components.toast import ToastManager
+from views.components.scroll_helper import GlobalScrollHelper
+from database.connection import DatabaseManager
 from services.mes_service import MesService
 from imports.excel_importer import ExcelImporter
 from models.mes import NOMBRES_MESES
@@ -146,15 +148,26 @@ class MainWindow(QMainWindow):
             self.resize(1366, 768)
 
         self.mes_service = MesService()
+        self.db = DatabaseManager.get_instance()
         self.excel_importer = ExcelImporter()
 
         hoy = datetime.now()
         self.current_local = LOCAL_RESTAURANTE
         self.current_anio = hoy.year
         self.current_mes = hoy.month
+        self._view_loaded_state: Dict[int, tuple] = {}
 
-        self._init_ui()
+        if QApplication.instance():
+            GlobalScrollHelper.install(QApplication.instance())
+
         self._cargar_meses()
+        self._init_ui()
+        # Views built inside _init_ui() already default to current month/year/local;
+        # mark period views (except Dashboard, which defers initial load) as synced to initial DB version.
+        init_ver = self.db.get_state_version()
+        for idx in range(self.stacked.count()):
+            if idx != 0:
+                self._view_loaded_state[idx] = (self.current_anio, self.current_mes, self.current_local, init_ver)
         self._sincronizar_periodo()
 
     def _init_ui(self):
@@ -485,14 +498,18 @@ class MainWindow(QMainWindow):
             self.nav_buttons[0].setChecked(True)
 
     def _sync_desde_vales(self):
-        self.view_calendario.cargar_datos()
-        self.view_cal_financiero.refresh_data()
-        self.view_dashboard.cargar_datos()
+        for idx in (0, 2, 8):
+            self._view_loaded_state.pop(idx, None)
+        cur_idx = self.stacked.currentIndex()
+        if cur_idx in (0, 2, 8):
+            self._refresh_single_view(cur_idx)
 
     def _sync_desde_calendario(self):
-        self.view_vales.cargar_datos()
-        self.view_cal_financiero.refresh_data()
-        self.view_dashboard.cargar_datos()
+        for idx in (0, 4, 8):
+            self._view_loaded_state.pop(idx, None)
+        cur_idx = self.stacked.currentIndex()
+        if cur_idx in (0, 4, 8):
+            self._refresh_single_view(cur_idx)
 
     def toggle_fullscreen(self):
         if self.isFullScreen():
@@ -534,19 +551,9 @@ class MainWindow(QMainWindow):
         self._broadcast_local()
 
     def _broadcast_local(self):
-        self.view_dashboard.set_local(self.current_local)
-        self.view_ventas.set_local(self.current_local)
-        self.view_egresos.set_local(self.current_local)
-        self.view_cal_financiero.set_local(self.current_local)
-        self.view_reportes.set_local(self.current_local)
-        if hasattr(self.view_calendario, "set_local"):
-            self.view_calendario.set_local(self.current_local)
-        if hasattr(self.view_tickets, "set_local"):
-            self.view_tickets.set_local(self.current_local)
-        if hasattr(self.view_vales, "set_local"):
-            self.view_vales.set_local(self.current_local)
-        if hasattr(self.view_pagos, "set_local"):
-            self.view_pagos.set_local(self.current_local)
+        self._view_loaded_state.clear()
+        cur_idx = self.stacked.currentIndex()
+        self._sync_view_to_current_context(cur_idx, force=True)
 
     def _on_periodo_changed(self):
         self.current_anio = int(self.cmb_anio.currentText())
@@ -564,16 +571,43 @@ class MainWindow(QMainWindow):
             self.lbl_estado_mes.setText("● NO CREADO")
             self.lbl_estado_mes.setStyleSheet("color: #F59E0B; font-weight: bold; padding-left: 4px; font-size: 11px;")
 
-        self.view_dashboard.set_periodo(self.current_anio, self.current_mes)
-        self.view_calendario.set_periodo(self.current_anio, self.current_mes)
-        self.view_tickets.set_periodo(self.current_anio, self.current_mes)
-        self.view_vales.set_periodo(self.current_anio, self.current_mes)
-        self.view_pagos.set_periodo(self.current_anio, self.current_mes)
-        self.view_ventas.set_periodo(self.current_anio, self.current_mes)
-        self.view_egresos.set_periodo(self.current_anio, self.current_mes)
-        self.view_cal_financiero.set_periodo(self.current_anio, self.current_mes)
-        self.view_fast_food.set_periodo(self.current_anio, self.current_mes)
-        self.view_reportes.set_periodo(self.current_anio, self.current_mes)
+        cur_idx = self.stacked.currentIndex()
+        self._sync_view_to_current_context(cur_idx, force=False)
+
+    def _sync_view_to_current_context(self, index: int, force: bool = False):
+        cur_ver = self.db.get_state_version()
+        cur_state = (self.current_anio, self.current_mes, self.current_local, cur_ver)
+        prev_state = self._view_loaded_state.get(index)
+        if not force and prev_state == cur_state:
+            return
+
+        w = self.stacked.widget(index)
+        local_changed = (prev_state is None or prev_state[2] != self.current_local or force)
+        period_changed = (prev_state is None or prev_state[:2] != (self.current_anio, self.current_mes) or force)
+
+        did_load = False
+        if local_changed and hasattr(w, "set_local"):
+            w.set_local(self.current_local)
+            did_load = True
+        if period_changed and hasattr(w, "set_periodo"):
+            w.set_periodo(self.current_anio, self.current_mes)
+            did_load = True
+
+        if not did_load:
+            self._refresh_single_view(index)
+            return
+
+        post_ver = self.db.get_state_version()
+        self._view_loaded_state[index] = (self.current_anio, self.current_mes, self.current_local, post_ver)
+
+    def _refresh_single_view(self, index: int):
+        w = self.stacked.widget(index)
+        if hasattr(w, "refresh_data"):
+            w.refresh_data()
+        elif hasattr(w, "cargar_datos"):
+            w.cargar_datos()
+        post_ver = self.db.get_state_version()
+        self._view_loaded_state[index] = (self.current_anio, self.current_mes, self.current_local, post_ver)
 
     def _cambiar_vista(self, index: int):
         self.stacked.setCurrentIndex(index)
@@ -581,12 +615,7 @@ class MainWindow(QMainWindow):
         self.lbl_breadcrumb.setText(f"📌 {b_text}")
         if index in self.nav_buttons:
             self.nav_buttons[index].setChecked(True)
-        # Recargar datos de la vista seleccionada para asegurar cuadratura instantánea
-        current_w = self.stacked.currentWidget()
-        if hasattr(current_w, "refresh_data"):
-            current_w.refresh_data()
-        elif hasattr(current_w, "cargar_datos"):
-            current_w.cargar_datos()
+        self._sync_view_to_current_context(index, force=False)
 
     def _abrir_spotlight(self):
         dlg = SpotlightSearchDialog(self)

@@ -52,9 +52,11 @@ class DashboardService:
         tot_yape = res_ventas.get("yape", 0.0)
         tot_venta_sin_t = res_ventas.get("venta_sin_tickets", 0.0)
         tot_venta_tickets = res_ventas.get("venta_tickets", 0.0)
+        tot_venta_local = round(tot_efectivo + tot_yape, 2) if (tot_efectivo > 0 or tot_yape > 0) else tot_venta_sin_t
 
-        saldo_neto = round(total_ventas - tot_egresos, 2)
-        rentabilidad = round((saldo_neto / total_ventas * 100.0), 2) if total_ventas > 0 else 0.0
+        # Saldo neto excluye los tickets policiales (se pagan mensualmente)
+        saldo_neto = round(tot_venta_local - tot_egresos, 2)
+        rentabilidad = round((saldo_neto / tot_venta_local * 100.0), 2) if tot_venta_local > 0 else 0.0
 
         tot_unidad = sum(t.para_unidad for t in res_tickets)
         tot_local = sum(t.local for t in res_tickets)
@@ -133,7 +135,8 @@ class DashboardService:
             g_dia = gastos_map.get(td.fecha, 0.0)
             p_dia = personal_map.get(td.fecha, 0.0)
             egr_dia = round(c_dia + g_dia + p_dia, 2)
-            saldo_dia = round(vt - egr_dia, 2)
+            v_local_dia = round(ef + yp, 2) if (ef > 0 or yp > 0) else st
+            saldo_dia = round(v_local_dia - egr_dia, 2)
 
             serie_compras.append(c_dia)
             serie_gastos.append(g_dia)

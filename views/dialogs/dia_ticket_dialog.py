@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (
     QScrollArea
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtGui import QFont, QColor, QGuiApplication
 from typing import Optional, Callable, Tuple
 from models.ticket import TicketDiario, DIAS_SEMANA_ES
 from models.vale import Vale
@@ -34,7 +34,15 @@ class DiaTicketDialog(QDialog):
         self.on_save_callback = on_save_callback
         self.tiene_siguiente = tiene_siguiente
         self.setWindowTitle(f"Control Diario de Tickets y Vales — {ticket_diario.fecha}")
-        self.resize(540, 680)
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen:
+            avail = screen.availableGeometry()
+            max_w = max(420, avail.width() - 32)
+            max_h = max(380, avail.height() - 40)
+            self.setMaximumSize(max_w, max_h)
+            self.resize(min(560, max_w), min(680, int(avail.height() * 0.88)))
+        else:
+            self.resize(540, 620)
         self.setModal(True)
         self._init_ui()
         self._cargar_datos()
@@ -165,13 +173,13 @@ class DiaTicketDialog(QDialog):
         """)
 
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(20, 20, 20, 20)
-        main_layout.setSpacing(14)
+        main_layout.setContentsMargins(16, 14, 16, 14)
+        main_layout.setSpacing(10)
 
-        # Header with Date and Badge
+        # Header with Date and Badge (Fixed Top)
         header_layout = QHBoxLayout()
         icon_lbl = QLabel("📅")
-        icon_lbl.setFont(QFont("Segoe UI Emoji", 24))
+        icon_lbl.setFont(QFont("Segoe UI Emoji", 22))
         header_layout.addWidget(icon_lbl)
 
         title_vbox = QVBoxLayout()
@@ -189,6 +197,19 @@ class DiaTicketDialog(QDialog):
         header_layout.addWidget(self.lbl_sede_badge)
         main_layout.addLayout(header_layout)
 
+        # Scrollable Body Container (so small laptop screens never cut off content)
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        scroll_content = QWidget()
+        scroll_content.setStyleSheet("background: transparent;")
+        body_layout = QVBoxLayout(scroll_content)
+        body_layout.setContentsMargins(0, 0, 6, 4)
+        body_layout.setSpacing(12)
+
         # Live Total Banner
         self.total_card = QFrame()
         self.total_card.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E1B4B, stop:1 #0F172A); border: 1px solid #4338CA; border-radius: 8px; padding: 10px;")
@@ -203,7 +224,7 @@ class DiaTicketDialog(QDialog):
         tot_layout.addWidget(lbl_tot_text)
         tot_layout.addStretch()
         tot_layout.addWidget(self.lbl_total_value)
-        main_layout.addWidget(self.total_card)
+        body_layout.addWidget(self.total_card)
 
         # Content Card
         card = QFrame()
@@ -352,10 +373,16 @@ class DiaTicketDialog(QDialog):
         sec5_layout.addWidget(self.txt_motivo)
         card_layout.addLayout(sec5_layout)
 
-        main_layout.addWidget(card)
+        body_layout.addWidget(card)
+        body_layout.addStretch()
+        self.scroll_area.setWidget(scroll_content)
+        main_layout.addWidget(self.scroll_area, 1)
 
-        # Footer Buttons
-        btn_layout = QHBoxLayout()
+        # Fixed Footer Buttons (Always visible at bottom regardless of screen height)
+        self.footer_frame = QFrame()
+        self.footer_frame.setStyleSheet("background-color: #0B0F19; border-top: 1px solid #1F2937; padding-top: 8px;")
+        btn_layout = QHBoxLayout(self.footer_frame)
+        btn_layout.setContentsMargins(0, 6, 0, 0)
         self.btn_cancelar = QPushButton("Cancelar")
         self.btn_cancelar.setProperty("class", "CancelBtn")
         self.btn_cancelar.clicked.connect(self.reject)
@@ -374,7 +401,7 @@ class DiaTicketDialog(QDialog):
         self.btn_guardar.clicked.connect(self._on_guardar_y_cerrar)
         btn_layout.addWidget(self.btn_guardar)
 
-        main_layout.addLayout(btn_layout)
+        main_layout.addWidget(self.footer_frame)
 
     def _cargar_datos(self):
         td = self.ticket_diario
@@ -443,7 +470,14 @@ class DiaTicketDialog(QDialog):
             self.lbl_saldo_vales_value.setText(f"⚠️ Sobrecange: {abs(saldo_vales)} canjeados de más")
             self.lbl_saldo_vales_value.setStyleSheet("color: #F43F5E; font-size: 13px; font-weight: 900;")
 
+    def _commit_spinboxes(self):
+        self.spn_unidad.interpretText()
+        self.spn_local.interpretText()
+        self.spn_vales_entregados.interpretText()
+        self.spn_vales_canjeados.interpretText()
+
     def _obtener_ticket_modificado(self) -> TicketDiario:
+        self._commit_spinboxes()
         td = self.ticket_diario
         u = self.spn_unidad.value()
         l = self.spn_local.value()
@@ -464,6 +498,7 @@ class DiaTicketDialog(QDialog):
         return self._obtener_ticket_modificado()
 
     def get_vales_data(self) -> Tuple[int, int, int]:
+        self._commit_spinboxes()
         ent = self.spn_vales_entregados.value()
         canj = self.spn_vales_canjeados.value()
         return ent, canj, ent - canj

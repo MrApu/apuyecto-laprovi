@@ -142,7 +142,8 @@ class FinancieroService:
             gasto_dia = gastos_map.get(fecha_str, 0.0)
             personal_dia = pagos_pers_map.get(fecha_str, 0.0)
             total_egresos = round(compra_dia + gasto_dia + personal_dia, 2)
-            saldo_dia = round(venta_total - total_egresos, 2)
+            # El saldo neto excluye los tickets policiales porque estos se liquidan mensualmente
+            saldo_dia = round(venta_local - total_egresos, 2)
 
             dias.append({
                 "fecha": fecha_str,
@@ -192,8 +193,9 @@ class FinancieroService:
             total_ventas = round(venta_local + tot_venta_tk_repo, 2)
 
         total_egresos = round(tot_compras + tot_gastos + tot_personal, 2)
-        saldo_neto = round(total_ventas - total_egresos, 2)
-        rentabilidad_pct = round((saldo_neto / total_ventas * 100.0), 2) if total_ventas > 0 else 0.0
+        # El saldo neto excluye los tickets policiales (pago mensual)
+        saldo_neto = round(venta_local - total_egresos, 2)
+        rentabilidad_pct = round((saldo_neto / venta_local * 100.0), 2) if venta_local > 0 else 0.0
 
         return {
             "total_ventas": total_ventas,

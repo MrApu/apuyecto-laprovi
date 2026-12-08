@@ -2,6 +2,7 @@ import sqlite3
 import os
 import sys
 import shutil
+import threading
 from datetime import datetime
 from typing import Optional, List, Dict, Any, Tuple
 
@@ -43,22 +44,64 @@ class DatabaseManager:
     _instance: Optional['DatabaseManager'] = None
 
     def __init__(self, db_path: Optional[str] = None):
-        self.db_path = db_path or os.environ.get("CONTROL_POLICIAL_DB", _resolve_default_db_path())
-        os.makedirs(os.path.dirname(os.path.abspath(self.db_path)), exist_ok=True)
+        self.db_path = os.path.abspath(db_path or os.environ.get("CONTROL_POLICIAL_DB", _resolve_default_db_path()))
+        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        self._local = threading.local()
+        self._all_conns: List[sqlite3.Connection] = []
+        self._lock = threading.Lock()
+        self._mutation_seq = 0
         DatabaseManager._instance = self
         self._init_db()
 
     @classmethod
     def get_instance(cls, db_path: Optional[str] = None) -> 'DatabaseManager':
-        if cls._instance is None or (db_path and cls._instance.db_path != db_path):
+        resolved = os.path.abspath(db_path) if db_path else None
+        if cls._instance is None or (resolved and cls._instance.db_path != resolved):
+            if cls._instance is not None:
+                cls._instance.close_connections()
             cls._instance = DatabaseManager(db_path)
         return cls._instance
 
+    def close_connections(self):
+        with self._lock:
+            for c in self._all_conns:
+                try:
+                    c.close()
+                except Exception:
+                    pass
+            self._all_conns.clear()
+        self._local = threading.local()
+
+    def get_state_version(self) -> Tuple[int, int]:
+        conn = self.get_connection()
+        return (self._mutation_seq, conn.total_changes)
+
+    def bump_version(self):
+        self._mutation_seq += 1
+
     def get_connection(self) -> sqlite3.Connection:
+        conns = getattr(self._local, "conns", None)
+        if conns is None:
+            conns = {}
+            self._local.conns = conns
+
+        conn = conns.get(self.db_path)
+        if conn is not None:
+            try:
+                _ = conn.in_transaction
+                return conn
+            except sqlite3.ProgrammingError:
+                conns.pop(self.db_path, None)
+
         conn = sqlite3.connect(self.db_path, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        conn.execute("PRAGMA cache_size = -16000")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conns[self.db_path] = conn
+        with self._lock:
+            self._all_conns.append(conn)
         return conn
 
     def _init_db(self):
@@ -70,6 +113,7 @@ class DatabaseManager:
             raise FileNotFoundError(f"schema.sql not found (buscado en {schema_path})")
 
         with self.get_connection() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(schema_sql)
             # Insert default configs if not present
             configs = [
@@ -88,16 +132,17 @@ class DatabaseManager:
             conn.commit()
 
     def execute_query(self, query: str, params: Tuple = ()) -> List[sqlite3.Row]:
-        with self.get_connection() as conn:
-            cursor = conn.cursor()
-            cursor.execute(query, params)
-            return cursor.fetchall()
+        conn = self.get_connection()
+        cursor = conn.cursor()
+        cursor.execute(query, params)
+        return cursor.fetchall()
 
     def execute_non_query(self, query: str, params: Tuple = ()) -> int:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(query, params)
             conn.commit()
+            self._mutation_seq += 1
             return cursor.lastrowid or cursor.rowcount
 
     def execute_transaction(self, operations: List[Tuple[str, Tuple]]) -> bool:
@@ -107,6 +152,7 @@ class DatabaseManager:
                 for query, params in operations:
                     cursor.execute(query, params)
                 conn.commit()
+                self._mutation_seq += 1
                 return True
             except Exception as e:
                 conn.rollback()

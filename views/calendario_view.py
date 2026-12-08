@@ -148,18 +148,22 @@ class FloatingTicketHoverPopup(QFrame):
         self.lbl_vales.setText(f"  📤 Entregados: {v_ent}  |  📥 Canjeados: {v_canj}  |  ⚖️ Restantes: {signo_v}{saldo_v}")
 
         if deben_dia:
+            tot_tk_deb = sum(int(d.get("tickets", 0) or 0) for d in deben_dia)
+            pol_deb_cnt = len({d.get("policia_id") for d in deben_dia if d.get("policia_id") is not None}) or len(deben_dia)
             txt_deb = ", ".join([f"{d['nombre']} ({d['tickets']} tk - S/{d['monto']:.0f})" for d in deben_dia[:5]])
             if len(deben_dia) > 5:
                 txt_deb += f" y {len(deben_dia) - 5} más..."
-            self.lbl_deben_dia.setText(f"  🔴 Deben este día ({len(deben_dia)}): {txt_deb}")
+            self.lbl_deben_dia.setText(f"  🔴 Deben este día ({tot_tk_deb} tk / {pol_deb_cnt} pol.): {txt_deb}")
         else:
             self.lbl_deben_dia.setText("  🟢 Deben este día: Ningún deudor pendiente")
 
         if pagaron_dia:
+            tot_tk_pag = sum(int(p.get("tickets", 0) or 0) for p in pagaron_dia)
+            pol_pag_cnt = len({p.get("policia_id") for p in pagaron_dia if p.get("policia_id") is not None}) or len(pagaron_dia)
             txt_pag = ", ".join([f"{p['nombre']} ({p['tickets']} tk - S/{p['monto']:.0f})" for p in pagaron_dia[:5]])
             if len(pagaron_dia) > 5:
                 txt_pag += f" y {len(pagaron_dia) - 5} más..."
-            self.lbl_pagaron_dia.setText(f"  💵 Pagaron este día ({len(pagaron_dia)}): {txt_pag}")
+            self.lbl_pagaron_dia.setText(f"  💵 Pagaron este día ({tot_tk_pag} tk / {pol_pag_cnt} pol.): {txt_pag}")
         else:
             self.lbl_pagaron_dia.setText("  💵 Pagaron este día: Ninguno")
 
@@ -309,7 +313,10 @@ class DiaTicketGridCell(QFrame):
         header_l.addStretch()
 
         if self.deben_dia:
-            lbl_deb = QLabel(f"🔴 {len(self.deben_dia)} debe")
+            tot_tk_deb = sum(int(d.get("tickets", 0) or 0) for d in self.deben_dia)
+            pol_deb_cnt = len({d.get("policia_id") for d in self.deben_dia if d.get("policia_id") is not None}) or len(self.deben_dia)
+            lbl_deb = QLabel(f"🔴 {tot_tk_deb} tk debe")
+            lbl_deb.setToolTip(f"{pol_deb_cnt} policía(s) deben {tot_tk_deb} ticket(s) pendiente(s)")
             lbl_deb.setStyleSheet("background-color: #7F1D1D; color: #FCA5A5; font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 4px;")
             header_l.addWidget(lbl_deb)
 
@@ -351,7 +358,8 @@ class DiaTicketGridCell(QFrame):
             h_tot.addStretch()
             layout.addLayout(h_tot)
         elif self.pagaron_dia:
-            lbl_pg = QLabel(f"💵 {len(self.pagaron_dia)} pago(s)")
+            tot_tk_pag = sum(int(p.get("tickets", 0) or 0) for p in self.pagaron_dia)
+            lbl_pg = QLabel(f"💵 {tot_tk_pag} tk pag.")
             lbl_pg.setStyleSheet("color: #34D399; font-size: 10px; font-weight: 700;")
             layout.addWidget(lbl_pg)
         else:
@@ -451,6 +459,8 @@ class CalendarioView(QWidget):
         self.deben_por_fecha: Dict[str, List[Dict[str, Any]]] = {}
         self.pagaron_por_fecha: Dict[str, List[Dict[str, Any]]] = {}
         self.deudores_activos: List[Any] = []
+        self._subtab_dirty = {0: True, 1: True, 2: True, 3: True}
+        self._loaded_tarifa = 12.0
 
         self.popup_hover = FloatingTicketHoverPopup(self)
 
@@ -812,9 +822,20 @@ class CalendarioView(QWidget):
         self.btn_view_list.setChecked(mode == 1)
         self.btn_view_vales.setChecked(mode == 2)
         self.btn_view_cobranzas.setChecked(mode == 3)
-        if mode == 2:
+        self._ensure_subtab_rendered(mode)
+
+    def _ensure_subtab_rendered(self, mode: int):
+        if not self._subtab_dirty.get(mode, False):
+            return
+        self._subtab_dirty[mode] = False
+        if mode == 0:
+            self._render_grid_view()
+        elif mode == 1:
+            self._render_list_view()
+        elif mode == 2:
             self._render_vales_view()
         elif mode == 3:
+            self.cobranzas_panel.set_precio_menu(self._loaded_tarifa)
             self.cobranzas_panel.cargar_datos()
 
     def _cargar_combo_periodos(self):
@@ -937,18 +958,18 @@ class CalendarioView(QWidget):
 
         tot_tk_debe = sum(d.saldo_tickets_debe for d in self.deudores_activos)
         self._update_kpi(self.card_deudores, f"{len(self.deudores_activos)} ({tot_tk_debe} tk)")
-        self.btn_view_cobranzas.setText(f"💰 Cobranzas ({len(self.deudores_activos)} deben)")
+        self.btn_view_cobranzas.setText(f"💰 Cobranzas ({tot_tk_debe} tk / {len(self.deudores_activos)} pol.)")
         self._update_kpi(self.card_tarifa, f"S/ {tarifa_actual:.2f}")
 
-        # 2. Render views
-        self._render_grid_view()
-        self._render_list_view()
-        self._render_vales_view()
+        self._loaded_tarifa = tarifa_actual
 
-        self.cobranzas_panel.set_precio_menu(tarifa_actual)
-        self.cobranzas_panel.cargar_datos()
+        # 2. Render only the active subview immediately; defer hidden subtabs until clicked
+        self._subtab_dirty = {0: True, 1: True, 2: True, 3: True}
+        active_mode = self.stack.currentIndex() if hasattr(self, "stack") else 0
+        self._ensure_subtab_rendered(active_mode)
 
     def _render_grid_view(self):
+        self.grid_container.setUpdatesEnabled(False)
         while self.grid_layout.count():
             item = self.grid_layout.takeAt(0)
             if item.widget():
@@ -995,8 +1016,11 @@ class CalendarioView(QWidget):
                     cell.doubleClicked.connect(self._abrir_dialogo_edicion)
 
                 self.grid_layout.addWidget(cell, r, c)
+        self.grid_container.setUpdatesEnabled(True)
 
     def _render_list_view(self):
+        self.table.setUpdatesEnabled(False)
+        self.table.blockSignals(True)
         self.table.setRowCount(len(self.diarios))
         self.spin_widgets = {}
         hoy_str = date.today().strftime("%Y-%m-%d")
@@ -1072,6 +1096,9 @@ class CalendarioView(QWidget):
                 "vales_entregados": vl.vales_entregados if vl else 0,
                 "obs": txt_obs
             }
+
+        self.table.blockSignals(False)
+        self.table.setUpdatesEnabled(True)
 
         if row_hoy >= 0:
             item_hoy = self.table.item(row_hoy, 0)
@@ -1149,6 +1176,7 @@ class CalendarioView(QWidget):
             return
 
         con_vales = self.con_vales
+        self.table_vales.setUpdatesEnabled(False)
         self.table_vales.setRowCount(len(con_vales))
         hoy_str = date.today().strftime("%Y-%m-%d")
         row_hoy = -1
@@ -1262,6 +1290,7 @@ class CalendarioView(QWidget):
             btn_edit.clicked.connect(lambda _, fecha_target=d["fecha"]: self._abrir_dialogo_edicion(fecha_target))
             self.table_vales.setCellWidget(r, 10, btn_edit)
 
+        self.table_vales.setUpdatesEnabled(True)
         if row_hoy >= 0:
             item_hoy = self.table_vales.item(row_hoy, 0)
             if item_hoy:

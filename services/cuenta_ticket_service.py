@@ -111,6 +111,66 @@ class CuentaTicketService:
         )
         return True, "Registro eliminado correctamente."
 
+    def actualizar_movimiento(
+        self,
+        mov_id: int,
+        fecha: str,
+        cantidad_tickets: int,
+        precio_unitario: float = 12.0,
+        monto_total: Optional[float] = None,
+        medio_pago: Optional[str] = None,
+        observacion: Optional[str] = None,
+        usuario: str = "USUARIO"
+    ) -> Tuple[bool, str]:
+        mov_actual = self.repo.get_by_id(mov_id)
+        if not mov_actual:
+            return False, "El registro de movimiento no existe."
+
+        if mov_actual.tipo_movimiento == "DEBE":
+            if cantidad_tickets <= 0:
+                return False, "La cantidad de tickets debe ser mayor a 0."
+            if monto_total is None or monto_total <= 0:
+                monto_calc = round(cantidad_tickets * precio_unitario, 2)
+            else:
+                monto_calc = round(monto_total, 2)
+            precio_eff = precio_unitario if precio_unitario > 0 else round(monto_calc / cantidad_tickets, 2)
+            medio_eff = None
+        else:
+            if cantidad_tickets <= 0 and (monto_total is None or monto_total <= 0):
+                return False, "Debe ingresar al menos tickets pagados o monto."
+            if monto_total is None or monto_total <= 0:
+                monto_calc = round(cantidad_tickets * precio_unitario, 2)
+            else:
+                monto_calc = round(monto_total, 2)
+            precio_eff = round(monto_calc / cantidad_tickets, 2) if cantidad_tickets > 0 else precio_unitario
+            medio_eff = medio_pago or mov_actual.medio_pago or "EFECTIVO"
+
+        mov_editado = MovimientoTicket(
+            id=mov_actual.id,
+            policia_id=mov_actual.policia_id,
+            fecha=fecha,
+            tipo_movimiento=mov_actual.tipo_movimiento,
+            cantidad_tickets=cantidad_tickets,
+            precio_unitario=precio_eff,
+            monto_total=monto_calc,
+            medio_pago=medio_eff,
+            observacion=observacion
+        )
+        self.repo.actualizar_movimiento(mov_editado)
+
+        self.audit_repo.registrar(
+            accion="EDITAR_MOVIMIENTO_TICKETS",
+            entidad="policias_cuentas_tickets",
+            entidad_id=str(mov_id),
+            detalles=(
+                f"Editado movimiento {mov_actual.tipo_movimiento} #{mov_id} (Policía ID {mov_actual.policia_id}): "
+                f"antes {mov_actual.cantidad_tickets} tk (S/ {mov_actual.monto_total:.2f}) en {mov_actual.fecha}; "
+                f"ahora {cantidad_tickets} tk (S/ {monto_calc:.2f}) en {fecha}."
+            ),
+            usuario=usuario
+        )
+        return True, f"Registro {mov_actual.tipo_movimiento} actualizado a {cantidad_tickets} tickets (S/ {monto_calc:.2f})."
+
     def get_resumen_cuentas(self, busqueda: Optional[str] = None, solo_deudores: bool = False) -> List[ResumenCuentaPolicia]:
         return self.repo.get_resumen_cuentas(busqueda=busqueda, solo_deudores=solo_deudores)
 

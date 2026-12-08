@@ -203,18 +203,22 @@ class FloatingMiniReportPopup(QFrame):
         deben_list = data.get("policias_deben", [])
 
         if pagaron_list:
+            tot_tk_pag = sum(int(p.get("tickets", 0) or 0) for p in pagaron_list)
+            pol_pag_cnt = len({p.get("policia_id") for p in pagaron_list if p.get("policia_id") is not None}) or len(pagaron_list)
             nombres_pag = ", ".join([f"{p.get('nombre') or p.get('policia', 'Policía')} ({p.get('tickets', 0)} tk - S/{p.get('monto', 0):.0f})" for p in pagaron_list[:4]])
             if len(pagaron_list) > 4:
                 nombres_pag += f" y {len(pagaron_list) - 4} más..."
-            self.lbl_pagaron.setText(f"  🟢 Pagaron ({len(pagaron_list)}): {nombres_pag}")
+            self.lbl_pagaron.setText(f"  🟢 Pagaron ({tot_tk_pag} tk / {pol_pag_cnt} pol.): {nombres_pag}")
         else:
             self.lbl_pagaron.setText("  🟢 Pagaron: Ninguno registrado hoy")
 
         if deben_list:
+            tot_tk_deb = sum(int(p.get("tickets", 0) or 0) for p in deben_list)
+            pol_deb_cnt = len({p.get("policia_id") for p in deben_list if p.get("policia_id") is not None}) or len(deben_list)
             nombres_deb = ", ".join([f"{p.get('nombre') or p.get('policia', 'Policía')} ({p.get('tickets', 0)} tk - S/{p.get('monto', 0):.0f})" for p in deben_list[:4]])
             if len(deben_list) > 4:
                 nombres_deb += f" y {len(deben_list) - 4} más..."
-            self.lbl_deben.setText(f"  🔴 Deben ({len(deben_list)}): {nombres_deb}")
+            self.lbl_deben.setText(f"  🔴 Deben ({tot_tk_deb} tk / {pol_deb_cnt} pol.): {nombres_deb}")
         else:
             self.lbl_deben.setText("  🔴 Deben: Ninguno registrado hoy")
 
@@ -511,6 +515,8 @@ class CalendarioFinancieroView(QWidget):
         self.current_month = hoy.month
         self.cached_dias: List[Dict[str, Any]] = []
         self.cached_resumen: Dict[str, Any] = {}
+        self._grid_dirty = True
+        self._table_dirty = True
 
         # Floating Mini-Report Popup Singleton
         self.popup_report = FloatingMiniReportPopup(self)
@@ -682,7 +688,7 @@ class CalendarioFinancieroView(QWidget):
         self.card_local = self._create_kpi_card("Venta Solo Local", "S/ 0.00", "#38BDF8")
         self.card_tickets = self._create_kpi_card("Solo Tickets PNP", "0 tk (S/ 0.00)", "#FBBF24")
         self.card_egresos = self._create_kpi_card("Total Egresos", "S/ 0.00", "#F43F5E")
-        self.card_saldo = self._create_kpi_card("Saldo Neto", "S/ 0.00", "#FFFFFF")
+        self.card_saldo = self._create_kpi_card("Saldo Neto (Sin Tickets)", "S/ 0.00", "#FFFFFF")
 
         kpi_layout.addWidget(self.card_ventas)
         kpi_layout.addWidget(self.card_local)
@@ -757,6 +763,10 @@ class CalendarioFinancieroView(QWidget):
         is_grid = self.btn_grid_mode.isChecked()
         self.calendar_scroll.setVisible(is_grid)
         self.table.setVisible(not is_grid)
+        if is_grid and self._grid_dirty:
+            self._render_grid()
+        elif not is_grid and self._table_dirty:
+            self._render_table()
 
     def _mostrar_grafica(self):
         sede_name = LOCAL_NAMES.get(self.current_local, self.current_local.upper())
@@ -816,7 +826,7 @@ class CalendarioFinancieroView(QWidget):
             f"  • Gastos Generales: S/ {gastos:,.2f}\n"
             f"  • Pago Personal: S/ {personal:,.2f}\n"
             f"───────────────────────────\n"
-            f"⚖️ *SALDO NETO DEL DÍA:* {signo}S/ {saldo:,.2f}\n"
+            f"⚖️ *SALDO NETO DEL DÍA (Sin Tickets):* {signo}S/ {saldo:,.2f}\n"
             f"───────────────────────────\n"
             f"👮 *COBRANZAS DEL DÍA:*\n"
             f"  🟢 *Pagaron Tickets:*\n{texto_pagaron}\n"
@@ -853,7 +863,7 @@ class CalendarioFinancieroView(QWidget):
             f"  • Gastos Generales: S/ {res.get('total_gastos', 0):,.2f}\n"
             f"  • Planilla / Personal: S/ {res.get('total_personal', 0):,.2f}\n"
             f"───────────────────────────\n"
-            f"⚖️ *SALDO NETO:* {signo}S/ {res.get('saldo_neto', 0):,.2f}\n"
+            f"⚖️ *SALDO NETO (Sin Tickets):* {signo}S/ {res.get('saldo_neto', 0):,.2f}\n"
             f"📊 *Rentabilidad Neta:* {res.get('rentabilidad_pct', 0):.1f}%\n"
             f"🌟 *LA PROVINCIAL* — Sistema de Control"
         )
@@ -908,9 +918,23 @@ class CalendarioFinancieroView(QWidget):
         # 2. Get Data Rows
         dias = self.financiero_service.get_calendario_financiero_mes(anio, mes, local)
         self.cached_dias = dias
-        dias_by_num = {d["dia"]: d for d in dias}
+        self._grid_dirty = True
+        self._table_dirty = True
+
+        if self.btn_grid_mode.isChecked():
+            self._render_grid()
+        else:
+            self._render_table()
+
+    def _render_grid(self):
+        self._grid_dirty = False
+        anio, mes = self.current_year, self.current_month
+        local = self.current_local
+        sede_name = LOCAL_NAMES.get(local, local.upper())
+        dias_by_num = {d["dia"]: d for d in self.cached_dias}
 
         # 3. Rebuild Calendar Grid
+        self.grid_widget.setUpdatesEnabled(False)
         while self.grid_layout.count():
             item = self.grid_layout.takeAt(0)
             widget = item.widget()
@@ -944,8 +968,13 @@ class CalendarioFinancieroView(QWidget):
                 day_data = dias_by_num.get(day_num) if day_num > 0 else None
                 tile = DayTileWidget(anio, mes, day_num, local, day_data, sede_name, self.popup_report, self, on_updated=self.refresh_data)
                 self.grid_layout.addWidget(tile, row_idx, col_idx)
+        self.grid_widget.setUpdatesEnabled(True)
 
+    def _render_table(self):
+        self._table_dirty = False
+        dias = self.cached_dias
         # 4. Populate Table
+        self.table.setUpdatesEnabled(False)
         self.table.setRowCount(len(dias))
         hoy_str = date.today().strftime("%Y-%m-%d")
         row_hoy = -1
@@ -1006,6 +1035,7 @@ class CalendarioFinancieroView(QWidget):
             btn_wa_dia.clicked.connect(lambda _, row_data=d: self._copiar_whatsapp_dia(row_data))
             self.table.setCellWidget(r, 12, btn_wa_dia)
 
+        self.table.setUpdatesEnabled(True)
         if row_hoy >= 0:
             item_hoy = self.table.item(row_hoy, 0)
             if item_hoy:

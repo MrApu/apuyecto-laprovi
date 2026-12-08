@@ -167,8 +167,11 @@ class BackupView(QWidget):
             QMessageBox.Yes | QMessageBox.No
         )
         if resp == QMessageBox.Yes:
+            from database.connection import DatabaseManager
+            DatabaseManager.get_instance().close_connections()
             ok, msg = self.backup_mgr.restaurar_backup(backup_name, usuario="USUARIO")
             if ok:
+                DatabaseManager.get_instance().bump_version()
                 ToastManager.show_success("Restauración completada exitosamente", self)
                 self.cargar_datos()
             else:
