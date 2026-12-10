@@ -115,6 +115,13 @@ class RegistrarDeudaTicketDialog(QDialog):
         self.txt_obs.setPlaceholderText("Ej: Se entregaron 5 tickets fiados para almuerzo")
         layout.addWidget(self.txt_obs)
 
+        # Motivo obligatorio cuando se edita un registro existente
+        self.txt_motivo = QLineEdit()
+        self.txt_motivo.setPlaceholderText("Motivo obligatorio de la corrección (para auditoría)")
+        if self.movimiento:
+            layout.addWidget(QLabel("Motivo de Corrección (* obligatorio):"))
+            layout.addWidget(self.txt_motivo)
+
         # Botones
         btn_box = QHBoxLayout()
         btn_box.setSpacing(10)
@@ -167,6 +174,10 @@ class RegistrarDeudaTicketDialog(QDialog):
         if self.spn_tickets.value() <= 0:
             QMessageBox.warning(self, "Validación", "La cantidad de tickets debe ser al menos 1.")
             return
+        if self.movimiento and len(self.txt_motivo.text().strip()) < 3:
+            QMessageBox.warning(self, "Motivo Obligatorio", "Ingrese un motivo descriptivo (mínimo 3 caracteres) para modificar este movimiento.")
+            self.txt_motivo.setFocus()
+            return
         self.accept()
 
     def get_data(self) -> dict:
@@ -176,5 +187,6 @@ class RegistrarDeudaTicketDialog(QDialog):
             "cantidad_tickets": self.spn_tickets.value(),
             "precio_unitario": self.spn_precio.value(),
             "monto_total": self.spn_total.value(),
-            "observacion": self.txt_obs.text().strip() or None
+            "observacion": self.txt_obs.text().strip() or None,
+            "motivo": self.txt_motivo.text().strip() or None
         }

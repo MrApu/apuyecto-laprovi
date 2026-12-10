@@ -24,6 +24,10 @@ from views.observaciones_view import ObservacionesView
 from views.reportes_view import ReportesView
 from views.configuracion_view import ConfiguracionView
 from views.backup_view import BackupView
+from views.tapers_delivery_view import TapersDeliveryView
+from views.conciliacion_view import ConciliacionView
+from views.auditoria_view import AuditoriaView
+from views.usuarios_view import UsuariosView
 
 from views.dialogs.nuevo_mes_dialog import NuevoMesDialog
 from views.dialogs.import_summary_dialog import ImportSummaryDialog
@@ -32,10 +36,13 @@ from views.dialogs.historial_policia_dialog import HistorialPoliciaDialog
 from views.components.toast import ToastManager
 from views.components.scroll_helper import GlobalScrollHelper
 from database.connection import DatabaseManager
+from backups.backup_manager import BackupManager
+from services.auth_service import AuthService
 from services.mes_service import MesService
 from imports.excel_importer import ExcelImporter
 from models.mes import NOMBRES_MESES
 from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, LOCAL_NAMES
+from models.usuario import ROL_LABELS, ROL_ADMIN, ROL_ENCARGADO
 
 class CollapsibleCategory(QWidget):
     """Grupo de navegación deslizable / colapsable para el Sidebar."""
@@ -149,6 +156,9 @@ class MainWindow(QMainWindow):
 
         self.mes_service = MesService()
         self.db = DatabaseManager.get_instance()
+        self.auth_service = AuthService(db=self.db)
+        self.backup_manager = BackupManager(db=self.db)
+        self._estado_sesion_protegida = self.backup_manager.iniciar_sesion_protegida()
         self.excel_importer = ExcelImporter()
 
         hoy = datetime.now()
@@ -169,6 +179,12 @@ class MainWindow(QMainWindow):
             if idx != 0:
                 self._view_loaded_state[idx] = (self.current_anio, self.current_mes, self.current_local, init_ver)
         self._sincronizar_periodo()
+        self._actualizar_badge_sesion()
+        if self._estado_sesion_protegida.get("cierre_inesperado"):
+            ToastManager.show_warning(
+                "⚠️ Recuperación de cierre inesperado: integridad SQLite verificada y respaldo creado.",
+                self
+            )
 
     def _init_ui(self):
         self.setStyleSheet(QSS_STYLE)
@@ -280,6 +296,7 @@ class MainWindow(QMainWindow):
         self._add_nav_item(sec_ventas, "📈 Ventas Diarias (EF/YP)", 6, "Ventas & Gastos > Registro Diario de Ventas")
         self._add_nav_item(sec_ventas, "💸 Egresos (Compras/Gastos)", 7, "Ventas & Gastos > Compras, Gastos y Personal")
         self._add_nav_item(sec_ventas, "🍔 Consumo Fast Food", 9, "Ventas & Gastos > Control Consumo Fast Food")
+        self._add_nav_item(sec_ventas, "📦 Tapers y Delivery", 14, "Ventas & Gastos > Tapers y Delivery")
         nav_layout.addWidget(sec_ventas)
 
         # ==========================================
@@ -291,6 +308,15 @@ class MainWindow(QMainWindow):
         self._add_nav_item(sec_admin, "⚙️ Configuración Precios", 12, "Reportes & Ajustes > Configuración del Sistema")
         self._add_nav_item(sec_admin, "💾 Copias de Seguridad", 13, "Reportes & Ajustes > Respaldo y Backups")
         nav_layout.addWidget(sec_admin)
+
+        # ==========================================
+        # GRUPO 5: CONTROL & SEGURIDAD (V2.0)
+        # ==========================================
+        sec_seguridad = CollapsibleCategory("Control & Seguridad", "🛡️", "5", is_expanded=True)
+        self._add_nav_item(sec_seguridad, "⚖️ Conciliación Operativa", 15, "Control & Seguridad > Conciliación de Operaciones")
+        self._add_nav_item(sec_seguridad, "📜 Auditoría de Cambios", 16, "Control & Seguridad > Auditoría Completa")
+        self._add_nav_item(sec_seguridad, "👥 Usuarios y Permisos PIN", 17, "Control & Seguridad > Usuarios y Roles PIN")
+        nav_layout.addWidget(sec_seguridad)
 
         nav_layout.addStretch()
         nav_scroll.setWidget(nav_content)
@@ -410,6 +436,25 @@ class MainWindow(QMainWindow):
         self.btn_importar_excel.clicked.connect(self._on_importar_excel)
         top_layout.addWidget(self.btn_importar_excel)
 
+        # Sesión Operador / Desbloqueo PIN (sin pantalla bloqueante al arranque)
+        self.btn_sesion_pin = QPushButton("👤 Personal Autorizado")
+        self.btn_sesion_pin.setToolTip("Elevar sesión con PIN de Encargado o Administrador")
+        self.btn_sesion_pin.setCursor(Qt.PointingHandCursor)
+        self.btn_sesion_pin.clicked.connect(self._on_toggle_sesion_pin)
+        top_layout.addWidget(self.btn_sesion_pin)
+
+        self.btn_lock_pin = QPushButton("🔒")
+        self.btn_lock_pin.setToolTip("Volver a sesión básica de Personal Autorizado")
+        self.btn_lock_pin.setCursor(Qt.PointingHandCursor)
+        self.btn_lock_pin.setStyleSheet(
+            "QPushButton { background: #18181B; color: #F59E0B; border: 1px solid #3F3F46; "
+            "padding: 6px 8px; border-radius: 6px; font-weight: 800; font-size: 11px; } "
+            "QPushButton:hover { border-color: #F59E0B; }"
+        )
+        self.btn_lock_pin.clicked.connect(self._on_lock_sesion_pin)
+        self.btn_lock_pin.setVisible(False)
+        top_layout.addWidget(self.btn_lock_pin)
+
         self.btn_fullscreen = QPushButton("🗗 Salir Fullscreen (F11)")
         self.btn_fullscreen.setToolTip("Alternar Pantalla Completa sin bordes / Ventana (F11)")
         self.btn_fullscreen.setCursor(Qt.PointingHandCursor)
@@ -470,6 +515,10 @@ class MainWindow(QMainWindow):
         self.view_reportes = ReportesView()
         self.view_configuracion = ConfiguracionView()
         self.view_backup = BackupView()
+        self.view_tapers_delivery = TapersDeliveryView()
+        self.view_conciliacion = ConciliacionView()
+        self.view_auditoria = AuditoriaView()
+        self.view_usuarios = UsuariosView()
 
         self.stacked.addWidget(self.view_dashboard)        # 0
         self.stacked.addWidget(self.view_policias)         # 1
@@ -485,6 +534,10 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.view_reportes)         # 11
         self.stacked.addWidget(self.view_configuracion)    # 12
         self.stacked.addWidget(self.view_backup)           # 13
+        self.stacked.addWidget(self.view_tapers_delivery)  # 14
+        self.stacked.addWidget(self.view_conciliacion)     # 15
+        self.stacked.addWidget(self.view_auditoria)        # 16
+        self.stacked.addWidget(self.view_usuarios)         # 17
 
         # Sincronización cruzada en tiempo real entre Vales, Calendario Tickets, Calendario Financiero y Dashboard
         self.view_vales.vales_actualizados.connect(self._sync_desde_vales)
@@ -609,13 +662,83 @@ class MainWindow(QMainWindow):
         post_ver = self.db.get_state_version()
         self._view_loaded_state[index] = (self.current_anio, self.current_mes, self.current_local, post_ver)
 
+    def _actualizar_badge_sesion(self):
+        user = AuthService.get_active_user(self.db)
+        rol_lbl = ROL_LABELS.get(user.rol, user.rol)
+        if user.rol == ROL_ADMIN:
+            bg, bd, txt_col = "#7F1D1D", "#DC2626", "#FFFFFF"
+            prefix = "👑"
+        elif user.rol == ROL_ENCARGADO:
+            bg, bd, txt_col = "#1E3A8A", "#3B82F6", "#DBEAFE"
+            prefix = "🔑"
+        else:
+            bg, bd, txt_col = "#18181B", "#3F3F46", "#D4D4D8"
+            prefix = "👤"
+
+        if hasattr(self, "btn_sesion_pin"):
+            self.btn_sesion_pin.setText(f"{prefix} {rol_lbl}")
+            self.btn_sesion_pin.setStyleSheet(
+                f"QPushButton {{ background-color: {bg}; color: {txt_col}; border: 1px solid {bd}; "
+                f"padding: 6px 10px; border-radius: 6px; font-weight: 800; font-size: 11px; }} "
+                f"QPushButton:hover {{ border-color: #FFFFFF; }}"
+            )
+        if hasattr(self, "btn_lock_pin"):
+            self.btn_lock_pin.setVisible(user.rol in (ROL_ADMIN, ROL_ENCARGADO))
+
+    def _on_toggle_sesion_pin(self):
+        from views.dialogs.pin_auth_dialog import PinAuthDialog
+        user = AuthService.get_active_user(self.db)
+        permiso_obj = "gestionar_usuarios" if user.rol == ROL_ENCARGADO else "editar_registros"
+        dlg = PinAuthDialog(
+            auth_service=self.auth_service,
+            required_permiso=permiso_obj,
+            action_label="Elevar nivel de autorización en sesión",
+            parent=self,
+        )
+        if dlg.exec() and dlg.authorized_user:
+            self.auth_service.set_active_user(dlg.authorized_user, self.db)
+            self._actualizar_badge_sesion()
+            ToastManager.show_success(
+                f"Sesión activa: {dlg.authorized_user.nombre_completo} ({ROL_LABELS.get(dlg.authorized_user.rol, dlg.authorized_user.rol)})",
+                self,
+            )
+
+    def _on_lock_sesion_pin(self):
+        AuthService.lock_to_personal(self.db)
+        self._actualizar_badge_sesion()
+        ToastManager.show_info("🔒 Sesión bloqueada a Personal Autorizado", self)
+
     def _cambiar_vista(self, index: int):
+        prev_idx = self.stacked.currentIndex()
+        if index == 16:
+            actor = self.auth_service.require_permission(self, "ver_auditoria", "Consultar auditoría de cambios")
+            if not actor:
+                if prev_idx in self.nav_buttons:
+                    self.nav_buttons[prev_idx].setChecked(True)
+                self._actualizar_badge_sesion()
+                return
+        elif index == 17:
+            actor = self.auth_service.require_permission(self, "gestionar_usuarios", "Gestionar usuarios y pines")
+            if not actor:
+                if prev_idx in self.nav_buttons:
+                    self.nav_buttons[prev_idx].setChecked(True)
+                self._actualizar_badge_sesion()
+                return
+
         self.stacked.setCurrentIndex(index)
         b_text = self.breadcrumbs.get(index, "Panel Principal")
         self.lbl_breadcrumb.setText(f"📌 {b_text}")
         if index in self.nav_buttons:
             self.nav_buttons[index].setChecked(True)
         self._sync_view_to_current_context(index, force=False)
+        self._actualizar_badge_sesion()
+
+    def closeEvent(self, event):
+        try:
+            self.backup_manager.cerrar_sesion_limpia()
+        except Exception:
+            pass
+        super().closeEvent(event)
 
     def _abrir_spotlight(self):
         dlg = SpotlightSearchDialog(self)

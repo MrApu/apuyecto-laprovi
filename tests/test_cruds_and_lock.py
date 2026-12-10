@@ -88,3 +88,26 @@ def test_all_views_have_no_edit_triggers():
     from views.calendario_financiero_view import CalendarioFinancieroView
     v_fin = CalendarioFinancieroView()
     assert v_fin.table.editTriggers() == QTableWidget.NoEditTriggers
+
+    # 14. TapersDeliveryView
+    from views.tapers_delivery_view import TapersDeliveryView
+    v_tp_del = TapersDeliveryView()
+    assert v_tp_del.table.editTriggers() == QTableWidget.NoEditTriggers
+
+    # 15. ConciliacionView
+    from views.conciliacion_view import ConciliacionView
+    v_conc = ConciliacionView()
+    assert v_conc.tbl_dias.editTriggers() == QTableWidget.NoEditTriggers
+    assert v_conc.tbl_medios.editTriggers() == QTableWidget.NoEditTriggers
+    assert v_conc.tbl_diferencias.editTriggers() == QTableWidget.NoEditTriggers
+    assert v_conc.tbl_deudores.editTriggers() == QTableWidget.NoEditTriggers
+
+    # 16. AuditoriaView
+    from views.auditoria_view import AuditoriaView
+    v_aud = AuditoriaView()
+    assert v_aud.table.editTriggers() == QTableWidget.NoEditTriggers
+
+    # 17. UsuariosView
+    from views.usuarios_view import UsuariosView
+    v_usr = UsuariosView()
+    assert v_usr.table.editTriggers() == QTableWidget.NoEditTriggers

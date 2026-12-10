@@ -83,7 +83,8 @@ class FinancieroService:
         movimientos_mes = self.cuenta_ticket_repo.get_movimientos_todos(
             tipo="PAGO",
             fecha_desde=f_desde,
-            fecha_hasta=f_hasta
+            fecha_hasta=f_hasta,
+            solo_activos=True
         )
         pagaron_map: Dict[str, List[Dict[str, Any]]] = {}
         for m in movimientos_mes:

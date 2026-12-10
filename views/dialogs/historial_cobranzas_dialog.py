@@ -163,7 +163,7 @@ class HistorialCobranzasDialog(QDialog):
         self.table = QTableWidget()
         headers = [
             "Fecha Mov.", "Tipo", "Código", "Policía / Efectivo", "Área",
-            "Tickets", "Monto (S/)", "Medio Pago", "Observación", "Registrado el"
+            "Tickets", "Monto (S/)", "Medio Pago", "Estado", "Observación / Motivo", "Registrado el"
         ]
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
@@ -175,8 +175,9 @@ class HistorialCobranzasDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(9, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(9, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(10, QHeaderView.ResizeToContents)
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -231,12 +232,14 @@ class HistorialCobranzasDialog(QDialog):
             self.table.setItem(r, 0, QTableWidgetItem(m.fecha))
 
             es_debe = (m.tipo_movimiento == "DEBE")
-            if es_debe:
-                debe_tk += m.cantidad_tickets
-                debe_m += m.monto_total
-            else:
-                pago_tk += m.cantidad_tickets
-                pago_m += m.monto_total
+            es_anulado = (getattr(m, "estado", "ACTIVO") == "ANULADO")
+            if not es_anulado:
+                if es_debe:
+                    debe_tk += m.cantidad_tickets
+                    debe_m += m.monto_total
+                else:
+                    pago_tk += m.cantidad_tickets
+                    pago_m += m.monto_total
 
             it_tipo = QTableWidgetItem("🔴 DEBE" if es_debe else "🟢 PAGÓ")
             it_tipo.setFont(QFont("Segoe UI", 9, QFont.Bold))
@@ -259,8 +262,19 @@ class HistorialCobranzasDialog(QDialog):
 
             medio = "-" if es_debe else (m.medio_pago or "EFECTIVO")
             self.table.setItem(r, 7, QTableWidgetItem(medio))
-            self.table.setItem(r, 8, QTableWidgetItem(m.observacion or "-"))
-            self.table.setItem(r, 9, QTableWidgetItem(m.fecha_registro or "-"))
+
+            it_est = QTableWidgetItem("⛔ ANULADO" if es_anulado else "✅ ACTIVO")
+            it_est.setTextAlignment(Qt.AlignCenter)
+            it_est.setForeground(QColor("#F87171") if es_anulado else QColor("#10B981"))
+            self.table.setItem(r, 8, it_est)
+
+            obs_parts = [m.observacion] if m.observacion else []
+            if es_anulado and m.motivo_anulacion:
+                obs_parts.append(f"Motivo anulación: {m.motivo_anulacion}")
+            elif m.motivo_modificacion:
+                obs_parts.append(f"Editado: {m.motivo_modificacion}")
+            self.table.setItem(r, 9, QTableWidgetItem(" | ".join(obs_parts) or "-"))
+            self.table.setItem(r, 10, QTableWidgetItem(m.fecha_registro or "-"))
 
         self.lbl_tot_reg.setText(f"{len(self.movimientos)} movimientos")
         self.lbl_tot_debe.setText(f"{debe_tk} tk (S/ {debe_m:,.2f})")

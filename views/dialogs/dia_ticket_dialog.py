@@ -428,6 +428,8 @@ class DiaTicketDialog(QDialog):
         self.spn_vales_canjeados.setValue(val_canj)
 
         self.txt_obs.setText(td.observacion or (vl.observacion if vl else "") or "")
+        self._orig_values = (td.para_unidad or 0, td.local or 0, val_ent, val_canj)
+        self._tenia_datos_previos = any(v > 0 for v in self._orig_values)
         self._on_values_changed()
 
     def _add_unidad(self, delta: int):
@@ -518,11 +520,55 @@ class DiaTicketDialog(QDialog):
                 self.on_save_callback(td, self.get_motivo_ajuste())
         self.guardado.emit(td)
 
+    def _autorizar_modificacion_si_corresponde(self) -> bool:
+        self._commit_spinboxes()
+        nuevos = (
+            self.spn_unidad.value(),
+            self.spn_local.value(),
+            self.spn_vales_entregados.value(),
+            self.spn_vales_canjeados.value(),
+        )
+        orig = getattr(self, "_orig_values", nuevos)
+        if not getattr(self, "_tenia_datos_previos", False) or nuevos == orig:
+            return True
+
+        from services.auth_service import AuthService
+        from views.dialogs.motivo_dialog import MotivoDialog
+        from backups.backup_manager import BackupManager
+
+        actor = AuthService().require_permission(
+            self, "editar_registros", f"Corregir tickets/vales del {self.ticket_diario.fecha}"
+        )
+        if not actor:
+            return False
+
+        motivo = self.txt_motivo.text().strip()
+        if len(motivo) < 3:
+            dlg_m = MotivoDialog(
+                titulo="Motivo de Corrección",
+                descripcion=(
+                    f"Está modificando un registro previo del día {self.ticket_diario.fecha}.\n"
+                    f"Ingrese el motivo obligatorio para auditoría:"
+                ),
+                parent=self,
+            )
+            if dlg_m.exec() != QDialog.Accepted:
+                return False
+            motivo = dlg_m.get_motivo()
+            self.txt_motivo.setText(motivo)
+
+        BackupManager().crear_backup_preventivo("editar_tickets_dia")
+        return True
+
     def _on_guardar_y_cerrar(self):
+        if not self._autorizar_modificacion_si_corresponde():
+            return
         self._ejecutar_guardado()
         self.accept()
 
     def _on_guardar_y_siguiente(self):
+        if not self._autorizar_modificacion_si_corresponde():
+            return
         td = self._obtener_ticket_modificado()
         self._ejecutar_guardado()
         self.siguiente_dia_solicitado.emit(td.fecha)

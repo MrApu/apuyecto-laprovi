@@ -196,20 +196,20 @@ class CobranzasPanel(QWidget):
         btn_box.addWidget(self.btn_pago_tickets)
         l.addLayout(btn_box)
 
-        lbl_hist = QLabel("📝 Movimientos del Policía (Usa ✏️ si hubo un error; el Historial general permanece intacto):")
+        lbl_hist = QLabel("📝 Movimientos del Policía (✏️ Editar o ⛔ Anular requiere PIN + Motivo; el Historial nunca se borra):")
         lbl_hist.setStyleSheet("color: #E4E4E7; font-size: 11px; font-weight: 700; margin-top: 4px;")
         l.addWidget(lbl_hist)
 
         self.tbl_historial = QTableWidget()
         self.tbl_historial.setColumnCount(6)
-        self.tbl_historial.setHorizontalHeaderLabels(["Fecha", "Tipo", "Tickets", "Monto", "Detalle", "Editar"])
+        self.tbl_historial.setHorizontalHeaderLabels(["Fecha", "Tipo", "Tickets", "Monto", "Detalle", "Acciones"])
         self.tbl_historial.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(5, QHeaderView.Fixed)
-        self.tbl_historial.setColumnWidth(5, 58)
+        self.tbl_historial.setColumnWidth(5, 92)
         self.tbl_historial.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tbl_historial.setSelectionBehavior(QTableWidget.SelectRows)
         l.addWidget(self.tbl_historial)
@@ -357,9 +357,14 @@ class CobranzasPanel(QWidget):
         self.tbl_historial.setUpdatesEnabled(False)
         self.tbl_historial.setRowCount(len(movs))
         for r, m in enumerate(movs):
+            es_anulado = (getattr(m, "estado", "ACTIVO") == "ANULADO")
             self.tbl_historial.setItem(r, 0, QTableWidgetItem(m.fecha))
-            it_t = QTableWidgetItem("🔴 DEBE" if m.tipo_movimiento == "DEBE" else "🟢 PAGÓ")
-            it_t.setForeground(QColor("#EF4444") if m.tipo_movimiento == "DEBE" else QColor("#10B981"))
+            tipo_txt = ("⛔ ANULADO" if es_anulado else ("🔴 DEBE" if m.tipo_movimiento == "DEBE" else "🟢 PAGÓ"))
+            it_t = QTableWidgetItem(tipo_txt)
+            if es_anulado:
+                it_t.setForeground(QColor("#94A3B8"))
+            else:
+                it_t.setForeground(QColor("#EF4444") if m.tipo_movimiento == "DEBE" else QColor("#10B981"))
             self.tbl_historial.setItem(r, 1, it_t)
 
             it_c = QTableWidgetItem(str(m.cantidad_tickets))
@@ -371,28 +376,51 @@ class CobranzasPanel(QWidget):
             self.tbl_historial.setItem(r, 3, it_mo)
 
             det = m.observacion or (f"Vía {m.medio_pago}" if m.tipo_movimiento == "PAGO" else "-")
+            if es_anulado and m.motivo_anulacion:
+                det = f"[ANULADO: {m.motivo_anulacion}] {det}"
+            elif m.motivo_modificacion:
+                det = f"{det} [Edit: {m.motivo_modificacion}]"
             self.tbl_historial.setItem(r, 4, QTableWidgetItem(det))
 
-            btn_edit = QPushButton("✏️")
-            btn_edit.setToolTip("Editar este movimiento de cobranza por si hubo un error")
-            btn_edit.setCursor(Qt.PointingHandCursor)
-            btn_edit.setStyleSheet("""
-                QPushButton {
-                    background-color: #18181B;
-                    color: #E4E4E7;
-                    border: 1px solid #3F3F46;
-                    border-radius: 4px;
-                    font-size: 11px;
-                    padding: 2px 6px;
-                }
-                QPushButton:hover {
-                    background-color: #27272A;
-                    border: 1px solid #38BDF8;
-                    color: #FFFFFF;
-                }
-            """)
-            btn_edit.clicked.connect(lambda _, mov=m: self._on_editar_movimiento(mov))
-            self.tbl_historial.setCellWidget(r, 5, btn_edit)
+            if es_anulado:
+                it_st = QTableWidgetItem("⛔ Anulado")
+                it_st.setTextAlignment(Qt.AlignCenter)
+                it_st.setForeground(QColor("#94A3B8"))
+                self.tbl_historial.setItem(r, 5, it_st)
+            else:
+                act_w = QWidget()
+                act_l = QHBoxLayout(act_w)
+                act_l.setContentsMargins(2, 2, 2, 2)
+                act_l.setSpacing(4)
+
+                btn_edit = QPushButton("✏️")
+                btn_edit.setToolTip("Editar este movimiento (requiere PIN Encargado/Admin y motivo)")
+                btn_edit.setCursor(Qt.PointingHandCursor)
+                btn_edit.setStyleSheet("""
+                    QPushButton {
+                        background-color: #18181B; color: #E4E4E7;
+                        border: 1px solid #3F3F46; border-radius: 4px;
+                        font-size: 11px; padding: 2px 6px;
+                    }
+                    QPushButton:hover { background-color: #27272A; border: 1px solid #38BDF8; color: #FFFFFF; }
+                """)
+                btn_edit.clicked.connect(lambda _, mov=m: self._on_editar_movimiento(mov))
+                act_l.addWidget(btn_edit)
+
+                btn_anular = QPushButton("⛔")
+                btn_anular.setToolTip("Anular movimiento dejando constancia en historial y auditoría")
+                btn_anular.setCursor(Qt.PointingHandCursor)
+                btn_anular.setStyleSheet("""
+                    QPushButton {
+                        background-color: #271214; color: #FCA5A5;
+                        border: 1px solid #7F1D1D; border-radius: 4px;
+                        font-size: 11px; padding: 2px 6px;
+                    }
+                    QPushButton:hover { background-color: #DC2626; color: #FFFFFF; }
+                """)
+                btn_anular.clicked.connect(lambda _, mov=m: self._on_anular_movimiento(mov))
+                act_l.addWidget(btn_anular)
+                self.tbl_historial.setCellWidget(r, 5, act_w)
         self.tbl_historial.setUpdatesEnabled(True)
 
     def _set_mini(self, card: QFrame, m_txt: str, s_txt: str):
@@ -423,13 +451,17 @@ class CobranzasPanel(QWidget):
         dlg = RegistrarDeudaTicketDialog(self.selected_policia, precio_defecto=self.precio_menu, parent=self)
         if dlg.exec():
             data = dlg.get_data()
+            from services.auth_service import AuthService
+            actor = AuthService.get_active_user(self.cuenta_service.repo.db)
             ok, msg, _ = self.cuenta_service.registrar_deuda(
                 policia_id=self.selected_policia.policia_id,
                 fecha=data["fecha"],
                 cantidad_tickets=data["cantidad_tickets"],
                 precio_unitario=data["precio_unitario"],
                 monto_total=data["monto_total"],
-                observacion=data["observacion"]
+                observacion=data["observacion"],
+                usuario=actor.username,
+                rol=actor.rol
             )
             if ok:
                 ToastManager.show_success(msg, self)
@@ -437,58 +469,6 @@ class CobranzasPanel(QWidget):
                 self.cobranza_actualizada.emit()
             else:
                 ToastManager.show_warning(msg, self)
-
-    def _on_editar_movimiento(self, mov):
-        if not self.selected_policia or not mov or not mov.id:
-            return
-
-        if mov.tipo_movimiento == "DEBE":
-            dlg = RegistrarDeudaTicketDialog(
-                self.selected_policia,
-                precio_defecto=self.precio_menu,
-                parent=self,
-                movimiento=mov
-            )
-            if dlg.exec():
-                data = dlg.get_data()
-                ok, msg = self.cuenta_service.actualizar_movimiento(
-                    mov_id=mov.id,
-                    fecha=data["fecha"],
-                    cantidad_tickets=data["cantidad_tickets"],
-                    precio_unitario=data["precio_unitario"],
-                    monto_total=data["monto_total"],
-                    observacion=data["observacion"]
-                )
-                if ok:
-                    ToastManager.show_success(msg, self)
-                    self.cargar_datos()
-                    self.cobranza_actualizada.emit()
-                else:
-                    ToastManager.show_warning(msg, self)
-        else:
-            dlg = RegistrarPagoCuentaDialog(
-                self.selected_policia,
-                precio_defecto=self.precio_menu,
-                parent=self,
-                movimiento=mov
-            )
-            if dlg.exec():
-                data = dlg.get_data()
-                ok, msg = self.cuenta_service.actualizar_movimiento(
-                    mov_id=mov.id,
-                    fecha=data["fecha"],
-                    cantidad_tickets=data["cantidad_tickets"],
-                    precio_unitario=self.precio_menu,
-                    monto_total=data["monto_total"],
-                    medio_pago=data["medio_pago"],
-                    observacion=data["observacion"]
-                )
-                if ok:
-                    ToastManager.show_success(msg, self)
-                    self.cargar_datos()
-                    self.cobranza_actualizada.emit()
-                else:
-                    ToastManager.show_warning(msg, self)
 
     def _on_registrar_pago(self):
         if not self.selected_policia:
@@ -498,13 +478,17 @@ class CobranzasPanel(QWidget):
         dlg = RegistrarPagoCuentaDialog(self.selected_policia, precio_defecto=self.precio_menu, parent=self)
         if dlg.exec():
             data = dlg.get_data()
+            from services.auth_service import AuthService
+            actor = AuthService.get_active_user(self.cuenta_service.repo.db)
             ok, msg, _ = self.cuenta_service.registrar_pago(
                 policia_id=self.selected_policia.policia_id,
                 fecha=data["fecha"],
                 cantidad_tickets=data["cantidad_tickets"],
                 monto_total=data["monto_total"],
                 medio_pago=data["medio_pago"],
-                observacion=data["observacion"]
+                observacion=data["observacion"],
+                usuario=actor.username,
+                rol=actor.rol
             )
             if ok:
                 ToastManager.show_success(msg, self)
@@ -516,6 +500,12 @@ class CobranzasPanel(QWidget):
     def _on_editar_movimiento(self, mov):
         if not self.selected_policia or not mov or not mov.id:
             return
+        from services.auth_service import AuthService
+        from backups.backup_manager import BackupManager
+        auth = AuthService(db=self.cuenta_service.repo.db)
+        actor = auth.require_permission(self, "editar_registros", f"Editar {mov.tipo_movimiento} #{mov.id} de {self.selected_policia.apellidos}")
+        if not actor:
+            return
 
         if mov.tipo_movimiento == "DEBE":
             dlg = RegistrarDeudaTicketDialog(
@@ -526,13 +516,17 @@ class CobranzasPanel(QWidget):
             )
             if dlg.exec():
                 data = dlg.get_data()
+                BackupManager(db=self.cuenta_service.repo.db).crear_backup_preventivo("editar_cobranza", usuario=actor.username, rol=actor.rol)
                 ok, msg = self.cuenta_service.actualizar_movimiento(
                     mov_id=mov.id,
                     fecha=data["fecha"],
                     cantidad_tickets=data["cantidad_tickets"],
                     precio_unitario=data["precio_unitario"],
                     monto_total=data["monto_total"],
-                    observacion=data["observacion"]
+                    observacion=data["observacion"],
+                    usuario=actor.username,
+                    rol=actor.rol,
+                    motivo=data.get("motivo")
                 )
                 if ok:
                     ToastManager.show_success(msg, self)
@@ -549,6 +543,7 @@ class CobranzasPanel(QWidget):
             )
             if dlg.exec():
                 data = dlg.get_data()
+                BackupManager(db=self.cuenta_service.repo.db).crear_backup_preventivo("editar_cobranza", usuario=actor.username, rol=actor.rol)
                 ok, msg = self.cuenta_service.actualizar_movimiento(
                     mov_id=mov.id,
                     fecha=data["fecha"],
@@ -556,7 +551,10 @@ class CobranzasPanel(QWidget):
                     precio_unitario=self.precio_menu,
                     monto_total=data["monto_total"],
                     medio_pago=data["medio_pago"],
-                    observacion=data["observacion"]
+                    observacion=data["observacion"],
+                    usuario=actor.username,
+                    rol=actor.rol,
+                    motivo=data.get("motivo")
                 )
                 if ok:
                     ToastManager.show_success(msg, self)
@@ -564,3 +562,38 @@ class CobranzasPanel(QWidget):
                     self.cobranza_actualizada.emit()
                 else:
                     ToastManager.show_warning(msg, self)
+
+    def _on_anular_movimiento(self, mov):
+        if not self.selected_policia or not mov or not mov.id:
+            return
+        from services.auth_service import AuthService
+        from views.dialogs.motivo_dialog import MotivoDialog
+        auth = AuthService(db=self.cuenta_service.repo.db)
+        actor = auth.require_permission(self, "anular_registros", f"Anular {mov.tipo_movimiento} #{mov.id} de {self.selected_policia.apellidos}")
+        if not actor:
+            return
+
+        dlg = MotivoDialog(
+            titulo=f"⛔ Anular {mov.tipo_movimiento} #{mov.id}",
+            descripcion=(
+                f"¿Anular {mov.tipo_movimiento} de {mov.cantidad_tickets} ticket(s) (S/ {mov.monto_total:.2f}) "
+                f"para {self.selected_policia.apellidos}, {self.selected_policia.nombres}?\n\n"
+                "El movimiento dejará de sumar al saldo, pero permanecerá visible en el Historial y en Auditoría."
+            ),
+            color="#DC2626",
+            parent=self
+        )
+        if dlg.exec():
+            ok, msg = self.cuenta_service.anular_movimiento(
+                mov_id=mov.id,
+                motivo=dlg.get_motivo(),
+                usuario=actor.username,
+                rol=actor.rol,
+                crear_backup=True
+            )
+            if ok:
+                ToastManager.show_success(msg, self)
+                self.cargar_datos()
+                self.cobranza_actualizada.emit()
+            else:
+                ToastManager.show_warning(msg, self)

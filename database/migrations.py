@@ -1,0 +1,341 @@
+import hashlib
+import sqlite3
+from typing import Dict, List
+
+
+# Definiciones canonicas de tablas que referencian locales(id) para migracion segura
+_LOCAL_FK_TABLE_DDL: Dict[str, str] = {
+    "policias_mes": """
+        CREATE TABLE policias_mes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mes_id INTEGER NOT NULL,
+            policia_id INTEGER NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            area_historica TEXT NOT NULL,
+            estado_en_mes TEXT NOT NULL DEFAULT 'ACTIVO' CHECK (estado_en_mes IN ('ACTIVO', 'INACTIVO')),
+            FOREIGN KEY(mes_id) REFERENCES meses(id) ON DELETE CASCADE,
+            FOREIGN KEY(policia_id) REFERENCES policias(id) ON DELETE RESTRICT,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+            UNIQUE(mes_id, policia_id, local_id)
+        )
+    """,
+    "tickets_por_policia": """
+        CREATE TABLE tickets_por_policia (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mes_id INTEGER NOT NULL,
+            policia_id INTEGER NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            dia INTEGER NOT NULL CHECK (dia BETWEEN 1 AND 31),
+            valor INTEGER NOT NULL DEFAULT 1 CHECK (valor IN (0, 1)),
+            fecha_registro TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(mes_id) REFERENCES meses(id) ON DELETE CASCADE,
+            FOREIGN KEY(policia_id) REFERENCES policias(id) ON DELETE RESTRICT,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+            UNIQUE(mes_id, policia_id, local_id, dia)
+        )
+    """,
+    "tickets_diarios": """
+        CREATE TABLE tickets_diarios (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            anio INTEGER NOT NULL,
+            mes INTEGER NOT NULL,
+            dia INTEGER NOT NULL,
+            dia_semana TEXT NOT NULL,
+            para_unidad INTEGER NOT NULL DEFAULT 0 CHECK (para_unidad >= 0),
+            local INTEGER NOT NULL DEFAULT 0 CHECK (local >= 0),
+            total_policias INTEGER NOT NULL DEFAULT 0 CHECK (total_policias >= 0),
+            vales_policiales INTEGER NOT NULL DEFAULT 0 CHECK (vales_policiales >= 0),
+            observacion TEXT,
+            creado_por TEXT DEFAULT 'USUARIO',
+            modificado_por TEXT,
+            motivo_modificacion TEXT,
+            fecha_actualizacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+            UNIQUE(fecha, local_id)
+        )
+    """,
+    "vales": """
+        CREATE TABLE vales (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            vales_entregados INTEGER NOT NULL DEFAULT 0 CHECK (vales_entregados >= 0),
+            vales_consumidos INTEGER NOT NULL DEFAULT 0 CHECK (vales_consumidos >= 0),
+            saldo INTEGER NOT NULL DEFAULT 0,
+            observacion TEXT,
+            fecha_actualizacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+            UNIQUE(fecha, local_id)
+        )
+    """,
+    "pagos_tickets": """
+        CREATE TABLE pagos_tickets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            total_tickets INTEGER NOT NULL DEFAULT 0 CHECK (total_tickets >= 0),
+            tickets_pagados INTEGER NOT NULL DEFAULT 0 CHECK (tickets_pagados >= 0),
+            tickets_debidos INTEGER NOT NULL DEFAULT 0 CHECK (tickets_debidos >= 0),
+            estado TEXT NOT NULL DEFAULT 'PENDIENTE' CHECK (estado IN ('PAGADO', 'PENDIENTE', 'PARCIAL')),
+            monto_pagado REAL NOT NULL DEFAULT 0.0 CHECK (monto_pagado >= 0),
+            monto_pendiente REAL NOT NULL DEFAULT 0.0 CHECK (monto_pendiente >= 0),
+            observacion TEXT,
+            fecha_actualizacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+            UNIQUE(fecha, local_id)
+        )
+    """,
+    "ventas_diarias": """
+        CREATE TABLE ventas_diarias (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            efectivo REAL NOT NULL DEFAULT 0.0 CHECK (efectivo >= 0),
+            yape REAL NOT NULL DEFAULT 0.0 CHECK (yape >= 0),
+            venta_sin_tickets REAL NOT NULL DEFAULT 0.0 CHECK (venta_sin_tickets >= 0),
+            cantidad_tickets INTEGER NOT NULL DEFAULT 0 CHECK (cantidad_tickets >= 0),
+            precio_ticket_aplicado REAL NOT NULL DEFAULT 12.00 CHECK (precio_ticket_aplicado > 0),
+            venta_tickets REAL NOT NULL DEFAULT 0.0 CHECK (venta_tickets >= 0),
+            venta_total REAL NOT NULL DEFAULT 0.0 CHECK (venta_total >= 0),
+            venta_incluye_tickets INTEGER NOT NULL DEFAULT 0 CHECK (venta_incluye_tickets IN (0, 1)),
+            para_unidad INTEGER NOT NULL DEFAULT 0,
+            local INTEGER NOT NULL DEFAULT 0,
+            vales_consumidos INTEGER NOT NULL DEFAULT 0,
+            tickets_pagados INTEGER NOT NULL DEFAULT 0,
+            tickets_debidos INTEGER NOT NULL DEFAULT 0,
+            observaciones TEXT,
+            creado_por TEXT DEFAULT 'USUARIO',
+            modificado_por TEXT,
+            motivo_modificacion TEXT,
+            fecha_actualizacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+            UNIQUE(fecha, local_id)
+        )
+    """,
+    "compras": """
+        CREATE TABLE compras (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            proveedor TEXT NOT NULL,
+            categoria TEXT NOT NULL DEFAULT 'INSUMOS',
+            descripcion TEXT NOT NULL,
+            cantidad REAL NOT NULL DEFAULT 1.0 CHECK (cantidad > 0),
+            precio_unitario REAL NOT NULL DEFAULT 0.0 CHECK (precio_unitario >= 0),
+            total REAL NOT NULL DEFAULT 0.0 CHECK (total >= 0),
+            medio_pago TEXT NOT NULL DEFAULT 'EFECTIVO',
+            nro_documento TEXT,
+            observacion TEXT,
+            creado_por TEXT DEFAULT 'USUARIO',
+            modificado_por TEXT,
+            motivo_modificacion TEXT,
+            fecha_creacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            fecha_modificacion TEXT,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT
+        )
+    """,
+    "gastos": """
+        CREATE TABLE gastos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            categoria TEXT NOT NULL DEFAULT 'SERVICIOS',
+            descripcion TEXT NOT NULL,
+            monto REAL NOT NULL DEFAULT 0.0 CHECK (monto >= 0),
+            medio_pago TEXT NOT NULL DEFAULT 'EFECTIVO',
+            observacion TEXT,
+            creado_por TEXT DEFAULT 'USUARIO',
+            modificado_por TEXT,
+            motivo_modificacion TEXT,
+            fecha_creacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            fecha_modificacion TEXT,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT
+        )
+    """,
+    "pagos_personal": """
+        CREATE TABLE pagos_personal (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            trabajador TEXT NOT NULL,
+            cargo TEXT NOT NULL,
+            concepto TEXT NOT NULL DEFAULT 'SUELDO',
+            monto REAL NOT NULL DEFAULT 0.0 CHECK (monto >= 0),
+            medio_pago TEXT NOT NULL DEFAULT 'EFECTIVO',
+            observacion TEXT,
+            creado_por TEXT DEFAULT 'USUARIO',
+            modificado_por TEXT,
+            motivo_modificacion TEXT,
+            fecha_creacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            fecha_modificacion TEXT,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT
+        )
+    """,
+    "observaciones": """
+        CREATE TABLE observaciones (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            fecha TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            texto TEXT NOT NULL,
+            tipo TEXT DEFAULT 'GENERAL',
+            fecha_creacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT
+        )
+    """,
+    "vales_policias": """
+        CREATE TABLE vales_policias (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            policia_id INTEGER NOT NULL,
+            fecha TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            tipo_operacion TEXT NOT NULL DEFAULT 'ENTREGA',
+            cantidad_vales INTEGER NOT NULL DEFAULT 1,
+            tickets_equivalentes INTEGER NOT NULL DEFAULT 1,
+            observacion TEXT,
+            fecha_registro TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(policia_id) REFERENCES policias(id) ON DELETE CASCADE,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT
+        )
+    """,
+}
+
+_POST_MIGRATION_INDEXES: List[str] = [
+    "CREATE INDEX IF NOT EXISTS idx_tickets_diarios_fecha_local ON tickets_diarios(fecha, local_id)",
+    "CREATE INDEX IF NOT EXISTS idx_ventas_diarias_fecha_local ON ventas_diarias(fecha, local_id)",
+    "CREATE INDEX IF NOT EXISTS idx_compras_fecha_local ON compras(fecha, local_id)",
+    "CREATE INDEX IF NOT EXISTS idx_gastos_fecha_local ON gastos(fecha, local_id)",
+    "CREATE INDEX IF NOT EXISTS idx_pagos_personal_fecha_local ON pagos_personal(fecha, local_id)",
+    "CREATE INDEX IF NOT EXISTS idx_vales_policias_policia ON vales_policias(policia_id)",
+    "CREATE INDEX IF NOT EXISTS idx_vales_policias_fecha ON vales_policias(fecha)",
+]
+
+
+def hash_pin(pin: str) -> str:
+    """Hash determinista SHA-256 con sal fija de aplicación para validar PIN offline."""
+    salted = f"LaProvincial_PNP_2026::{pin.strip()}"
+    return hashlib.sha256(salted.encode("utf-8")).hexdigest()
+
+
+def _existing_columns(conn: sqlite3.Connection, table: str) -> set:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {r[1] for r in rows}
+
+
+def _has_fk_to_locales(conn: sqlite3.Connection, table: str) -> bool:
+    rows = conn.execute(f"PRAGMA foreign_key_list({table})").fetchall()
+    for r in rows:
+        # r[2] = referenced table ('locales'), r[3] = 'local_id'
+        if str(r[2]).lower() == "locales" and str(r[3]).lower() == "local_id":
+            return True
+    return False
+
+
+def _ensure_column(conn: sqlite3.Connection, table: str, col: str, col_def: str):
+    if col not in _existing_columns(conn, table):
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_def}")
+
+
+def run_v2_migrations(conn: sqlite3.Connection):
+    """
+    Aplica migraciones idempotentes hacia v2.0 sobre bases de datos existentes:
+    1. Garantiza existencia de locales canonicos y usuarios por defecto.
+    2. Añade columnas de auditoria completa, anulacion logica y autoria.
+    3. Reconstruye tablas con local_id que aun no tienen FOREIGN KEY a locales(id).
+    """
+    conn.execute("""
+        INSERT OR IGNORE INTO locales (id, nombre, activo) VALUES
+        ('restaurante', 'LA PROVINCIAL RESTAURANTE', 1),
+        ('fast_food', 'LA PROVINCIAL FAST FOOD', 1)
+    """)
+
+    # 1. Columnas nuevas en tablas existentes antes de chequear FKs
+    alter_specs = [
+        ("auditoria", "rol", "TEXT DEFAULT 'SISTEMA'"),
+        ("auditoria", "motivo", "TEXT"),
+        ("auditoria", "datos_anteriores", "TEXT"),
+        ("auditoria", "datos_nuevos", "TEXT"),
+        ("policias_cuentas_tickets", "estado", "TEXT NOT NULL DEFAULT 'ACTIVO'"),
+        ("policias_cuentas_tickets", "motivo_anulacion", "TEXT"),
+        ("policias_cuentas_tickets", "creado_por", "TEXT DEFAULT 'USUARIO'"),
+        ("policias_cuentas_tickets", "modificado_por", "TEXT"),
+        ("policias_cuentas_tickets", "motivo_modificacion", "TEXT"),
+        ("policias_cuentas_tickets", "fecha_modificacion", "TEXT"),
+        ("tickets_diarios", "creado_por", "TEXT DEFAULT 'USUARIO'"),
+        ("tickets_diarios", "modificado_por", "TEXT"),
+        ("tickets_diarios", "motivo_modificacion", "TEXT"),
+        ("ventas_diarias", "creado_por", "TEXT DEFAULT 'USUARIO'"),
+        ("ventas_diarias", "modificado_por", "TEXT"),
+        ("ventas_diarias", "motivo_modificacion", "TEXT"),
+        ("compras", "creado_por", "TEXT DEFAULT 'USUARIO'"),
+        ("compras", "modificado_por", "TEXT"),
+        ("compras", "motivo_modificacion", "TEXT"),
+        ("compras", "fecha_modificacion", "TEXT"),
+        ("gastos", "creado_por", "TEXT DEFAULT 'USUARIO'"),
+        ("gastos", "modificado_por", "TEXT"),
+        ("gastos", "motivo_modificacion", "TEXT"),
+        ("gastos", "fecha_modificacion", "TEXT"),
+        ("pagos_personal", "creado_por", "TEXT DEFAULT 'USUARIO'"),
+        ("pagos_personal", "modificado_por", "TEXT"),
+        ("pagos_personal", "motivo_modificacion", "TEXT"),
+        ("pagos_personal", "fecha_modificacion", "TEXT"),
+    ]
+    for tbl, col, cdef in alter_specs:
+        _ensure_column(conn, tbl, col, cdef)
+
+    # 2. Reconstruir tablas que carecen de FOREIGN KEY(local_id) REFERENCES locales(id)
+    tables_to_rebuild = [t for t in _LOCAL_FK_TABLE_DDL if not _has_fk_to_locales(conn, t)]
+    if tables_to_rebuild:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            for tbl in tables_to_rebuild:
+                # Normalizar posibles local_id huerfanos (ej. antiguos registros 'consolidado')
+                conn.execute(
+                    f"UPDATE {tbl} SET local_id = 'restaurante' "
+                    f"WHERE local_id IS NULL OR local_id NOT IN (SELECT id FROM locales)"
+                )
+                old_cols = _existing_columns(conn, tbl)
+                tmp_name = f"__old_{tbl}"
+                conn.execute(f"DROP TABLE IF EXISTS {tmp_name}")
+                conn.execute(f"ALTER TABLE {tbl} RENAME TO {tmp_name}")
+                conn.execute(_LOCAL_FK_TABLE_DDL[tbl])
+                new_info = conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+                insert_cols = []
+                select_exprs = []
+                for row in new_info:
+                    cname, ctype, notnull, dflt = row[1], str(row[2] or "").upper(), row[3], row[4]
+                    if cname not in old_cols:
+                        continue
+                    insert_cols.append(cname)
+                    if notnull:
+                        if dflt is not None:
+                            select_exprs.append(f"COALESCE({cname}, {dflt})")
+                        elif "INT" in ctype or "REAL" in ctype or "NUM" in ctype:
+                            select_exprs.append(f"COALESCE({cname}, 0)")
+                        else:
+                            select_exprs.append(f"COALESCE({cname}, '')")
+                    else:
+                        select_exprs.append(cname)
+                cols_sql = ", ".join(insert_cols)
+                sel_sql = ", ".join(select_exprs)
+                conn.execute(f"INSERT INTO {tbl} ({cols_sql}) SELECT {sel_sql} FROM {tmp_name}")
+                conn.execute(f"DROP TABLE {tmp_name}")
+
+            for idx_sql in _POST_MIGRATION_INDEXES:
+                conn.execute(idx_sql)
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+
+    # 3. Sembrar usuarios por defecto si la tabla esta vacia
+    cnt_users = conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]
+    if cnt_users == 0:
+        defaults = [
+            ("admin", "Administrador Principal", "ADMINISTRADOR", hash_pin("1234")),
+            ("encargado", "Encargado de Turno", "ENCARGADO", hash_pin("2026")),
+            ("personal", "Personal Autorizado", "PERSONAL", hash_pin("0000")),
+        ]
+        conn.executemany(
+            "INSERT INTO usuarios (username, nombre_completo, rol, pin_hash, activo) VALUES (?, ?, ?, ?, 1)",
+            defaults
+        )

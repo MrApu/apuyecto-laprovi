@@ -927,7 +927,7 @@ class CalendarioView(QWidget):
         self.deudores_activos = self.cuenta_service.get_deudores_activos()
 
         pagos_mes = self.cuenta_service.repo.get_movimientos_todos(
-            tipo="PAGO", fecha_desde=f_desde, fecha_hasta=f_hasta
+            tipo="PAGO", fecha_desde=f_desde, fecha_hasta=f_hasta, solo_activos=True
         )
         self.pagaron_por_fecha = {}
         for p in pagos_mes:
@@ -1131,6 +1131,8 @@ class CalendarioView(QWidget):
         tiene_siguiente = dt.day < num_dias
 
         def _guardar_callback(ticket_mod: TicketDiario, val_ent: int = 0, val_canj: int = 0, motivo_ajuste: Optional[str] = None):
+            from services.auth_service import AuthService
+            actor = AuthService(db=self.ticket_service.repo.db).get_active_user()
             ok, msg = self.ticket_service.guardar_ticket_y_vales(
                 fecha=ticket_mod.fecha,
                 para_unidad=ticket_mod.para_unidad,
@@ -1139,7 +1141,9 @@ class CalendarioView(QWidget):
                 vales_canjeados=val_canj,
                 local_id=self.current_local,
                 observacion=ticket_mod.observacion,
-                motivo_ajuste=motivo_ajuste
+                usuario=actor.username,
+                motivo_ajuste=motivo_ajuste,
+                rol=actor.rol
             )
             if ok:
                 self.venta_service.sincronizar_desde_calendario(ticket_mod.fecha)

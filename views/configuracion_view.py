@@ -333,17 +333,31 @@ class ConfiguracionView(QWidget):
             self.table_audit.setItem(r, 4, QTableWidgetItem(a.detalles or ""))
 
     def _on_editar_parametro(self, clave: str, valor_actual: str, descripcion: str = ""):
+        from services.auth_service import AuthService
+        from backups.backup_manager import BackupManager
+        actor = AuthService(db=self.config_repo.db).require_permission(
+            self, "configurar_sistema", f"Modificar parámetro '{clave}'"
+        )
+        if not actor:
+            return
         dlg = EditarParametroDialog(clave=clave, valor_actual=valor_actual, descripcion=descripcion, es_nuevo=False, parent=self)
         if dlg.exec() == QDialog.Accepted:
             k, v, m = dlg.get_data()
-            self.config_repo.set_valor(k, v, usuario="ADMIN", motivo=m)
-            ToastManager.show_success(f"Parámetro {k} actualizado a '{v}'", self)
+            BackupManager(db=self.config_repo.db).crear_backup_preventivo("configurar_parametro")
+            self.config_repo.set_valor(k, v, usuario=actor.username, motivo=m)
+            ToastManager.show_success(f"Parámetro {k} actualizado a '{v}' por {actor.username}", self)
             self.cargar_datos()
 
     def _on_agregar_parametro(self):
+        from services.auth_service import AuthService
+        actor = AuthService(db=self.config_repo.db).require_permission(
+            self, "configurar_sistema", "Crear nuevo parámetro del sistema"
+        )
+        if not actor:
+            return
         dlg = EditarParametroDialog(clave="", valor_actual="", descripcion="", es_nuevo=True, parent=self)
         if dlg.exec() == QDialog.Accepted:
             k, v, m = dlg.get_data()
-            self.config_repo.set_valor(k, v, usuario="ADMIN", motivo=m)
-            ToastManager.show_success(f"Parámetro {k} creado correctamente", self)
+            self.config_repo.set_valor(k, v, usuario=actor.username, motivo=m)
+            ToastManager.show_success(f"Parámetro {k} creado correctamente por {actor.username}", self)
             self.cargar_datos()

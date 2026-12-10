@@ -221,6 +221,9 @@ class VentasView(QWidget):
                 "personal_dia": personal_dia,
                 "total_egresos": total_egresos,
                 "observaciones": obs,
+                "orig_efectivo": efectivo_val,
+                "orig_yape": yape_val,
+                "tiene_venta_previa": bool(v is not None and (efectivo_val > 0 or yape_val > 0)),
                 "para_unidad": td.para_unidad,
                 "local": td.local,
                 "vales_consumidos": vl.vales_consumidos if vl else 0,
@@ -316,18 +319,62 @@ class VentasView(QWidget):
         )
 
     def _on_guardar_todo(self):
-        guardados = 0
+        from services.auth_service import AuthService
+        from views.dialogs.motivo_dialog import MotivoDialog
+        from backups.backup_manager import BackupManager
+
+        filas_editadas_previas = []
+        filas_para_guardar = []
+
         for r in range(self.table.rowCount()):
             w = self.widgets.get(r)
             if not w:
                 continue
 
             fecha = w["fecha"]
-            ef = w["efectivo_spn"].value()
-            yp = w["yape_spn"].value()
+            ef = round(w["efectivo_spn"].value(), 2)
+            yp = round(w["yape_spn"].value(), 2)
             item_obs = self.table.item(r, 12)
             obs = item_obs.text().strip() if item_obs else ""
 
+            orig_ef = round(w.get("orig_efectivo", 0.0), 2)
+            orig_yp = round(w.get("orig_yape", 0.0), 2)
+            orig_obs = (w.get("observaciones") or "").strip()
+            modificado = (abs(ef - orig_ef) > 0.005 or abs(yp - orig_yp) > 0.005 or obs != orig_obs)
+
+            if w.get("tiene_venta_previa") and (abs(ef - orig_ef) > 0.005 or abs(yp - orig_yp) > 0.005):
+                filas_editadas_previas.append(fecha)
+
+            if modificado or not w.get("tiene_venta_previa"):
+                filas_para_guardar.append((r, w, fecha, ef, yp, obs))
+
+        auth = AuthService(db=self.venta_service.repo.db)
+        actor = auth.get_active_user()
+        motivo_edicion = None
+
+        if filas_editadas_previas:
+            actor = auth.require_permission(
+                self,
+                "editar_registros",
+                f"Corregir ventas ya registradas ({len(filas_editadas_previas)} fecha(s))"
+            )
+            if not actor:
+                return
+            dlg_m = MotivoDialog(
+                titulo="Motivo de Corrección de Ventas",
+                descripcion=(
+                    f"Está modificando ventas registradas previamente ({', '.join(filas_editadas_previas[:4])}).\n"
+                    f"Ingrese el motivo obligatorio para auditoría:"
+                ),
+                parent=self,
+            )
+            if dlg_m.exec() != dlg_m.Accepted:
+                return
+            motivo_edicion = dlg_m.get_motivo()
+            BackupManager(db=self.venta_service.repo.db).crear_backup_preventivo("editar_ventas")
+
+        guardados = 0
+        for _r, w, fecha, ef, yp, obs in filas_para_guardar:
             cant_t = w["cant_tickets"]
             v_tickets = w["v_tickets"]
             v_sin_t = round(ef + yp, 2)
@@ -350,8 +397,17 @@ class VentasView(QWidget):
                 tickets_debidos=w["tickets_debidos"],
                 observaciones=obs or None
             )
-            self.venta_service.repo.save(vd)
+            self.venta_service.guardar_venta_auditada(
+                vd,
+                usuario=actor.username,
+                rol=actor.rol,
+                motivo=motivo_edicion if fecha in filas_editadas_previas else None,
+            )
             guardados += 1
 
-        QMessageBox.information(self, "Ventas Guardadas", f"Se guardaron correctamente {guardados} registros diarios para {LOCAL_NAMES.get(self.current_local, self.current_local.upper())}.")
+        QMessageBox.information(
+            self,
+            "Ventas Guardadas",
+            f"Se guardaron correctamente {guardados} registros diarios para {LOCAL_NAMES.get(self.current_local, self.current_local.upper())}."
+        )
         self.cargar_datos()

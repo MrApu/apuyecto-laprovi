@@ -73,9 +73,10 @@ class EgresoService:
     def get_compra_by_id(self, compra_id: int) -> Optional[Compra]:
         return self.compra_repo.get_by_id(compra_id)
 
-    def actualizar_compra(self, compra: Compra, usuario: str = "USUARIO") -> Tuple[bool, str]:
+    def actualizar_compra(self, compra: Compra, usuario: str = "USUARIO", rol: str = "ENCARGADO", motivo: Optional[str] = None) -> Tuple[bool, str]:
         if not compra.id:
             return False, "ID de compra no especificado."
+        anterior = self.compra_repo.get_by_id(compra.id)
         if not compra.proveedor or not compra.proveedor.strip():
             compra.proveedor = "GENERAL"
         if not compra.descripcion or not compra.descripcion.strip():
@@ -93,12 +94,16 @@ class EgresoService:
             entidad="compras",
             entidad_id=str(compra.id),
             local_id=compra.local_id,
+            rol=rol,
+            motivo=motivo or "Corrección de compra",
+            datos_anteriores={"fecha": anterior.fecha, "descripcion": anterior.descripcion, "total": anterior.total, "medio_pago": anterior.medio_pago} if anterior else None,
+            datos_nuevos={"fecha": compra.fecha, "descripcion": compra.descripcion, "total": compra.total, "medio_pago": compra.medio_pago},
             detalles=f"Actualizada compra ID {compra.id} - Total: S/ {compra.total:.2f}",
             usuario=usuario
         )
         return True, "Compra actualizada exitosamente."
 
-    def eliminar_compra(self, compra_id: int, usuario: str = "USUARIO") -> Tuple[bool, str]:
+    def eliminar_compra(self, compra_id: int, usuario: str = "USUARIO", rol: str = "ENCARGADO", motivo: Optional[str] = None) -> Tuple[bool, str]:
         c = self.compra_repo.get_by_id(compra_id)
         if not c:
             return False, "Compra no encontrada."
@@ -108,7 +113,10 @@ class EgresoService:
             entidad="compras",
             entidad_id=str(compra_id),
             local_id=c.local_id,
-            detalles=f"Eliminada compra ID {compra_id}",
+            rol=rol,
+            motivo=motivo or "Eliminación de compra",
+            datos_anteriores={"fecha": c.fecha, "descripcion": c.descripcion, "total": c.total, "medio_pago": c.medio_pago},
+            detalles=f"Eliminada compra ID {compra_id} ({c.descripcion} - S/ {c.total:.2f})",
             usuario=usuario
         )
         return True, "Compra eliminada."
@@ -131,7 +139,7 @@ class EgresoService:
         )
         return True, "Gasto registrado exitosamente.", new_id
 
-    def eliminar_gasto(self, gasto_id: int, usuario: str = "USUARIO") -> Tuple[bool, str]:
+    def eliminar_gasto(self, gasto_id: int, usuario: str = "USUARIO", rol: str = "ENCARGADO", motivo: Optional[str] = None) -> Tuple[bool, str]:
         g = self.gasto_repo.get_by_id(gasto_id)
         if not g:
             return False, "Gasto no encontrado."
@@ -141,7 +149,10 @@ class EgresoService:
             entidad="gastos",
             entidad_id=str(gasto_id),
             local_id=g.local_id,
-            detalles=f"Eliminado gasto ID {gasto_id}",
+            rol=rol,
+            motivo=motivo or "Eliminación de gasto",
+            datos_anteriores={"fecha": g.fecha, "categoria": g.categoria, "descripcion": g.descripcion, "monto": g.monto, "medio_pago": g.medio_pago},
+            detalles=f"Eliminado gasto ID {gasto_id} ({g.descripcion} - S/ {g.monto:.2f})",
             usuario=usuario
         )
         return True, "Gasto eliminado."
@@ -149,7 +160,7 @@ class EgresoService:
     def get_gasto_by_id(self, gasto_id: int) -> Optional[Gasto]:
         return self.gasto_repo.get_by_id(gasto_id)
 
-    def actualizar_gasto(self, gasto: Gasto, usuario: str = "USUARIO") -> Tuple[bool, str]:
+    def actualizar_gasto(self, gasto: Gasto, usuario: str = "USUARIO", rol: str = "ENCARGADO", motivo: Optional[str] = None) -> Tuple[bool, str]:
         if not gasto.id:
             return False, "ID de gasto no especificado."
         if gasto.monto < 0:
@@ -157,12 +168,17 @@ class EgresoService:
         if not gasto.descripcion.strip():
             return False, "La descripción del gasto es obligatoria."
 
+        anterior = self.gasto_repo.get_by_id(gasto.id)
         self.gasto_repo.update(gasto)
         self.audit_repo.registrar(
             accion="ACTUALIZAR_GASTO",
             entidad="gastos",
             entidad_id=str(gasto.id),
             local_id=gasto.local_id,
+            rol=rol,
+            motivo=motivo or "Corrección de gasto",
+            datos_anteriores={"fecha": anterior.fecha, "categoria": anterior.categoria, "descripcion": anterior.descripcion, "monto": anterior.monto, "medio_pago": anterior.medio_pago} if anterior else None,
+            datos_nuevos={"fecha": gasto.fecha, "categoria": gasto.categoria, "descripcion": gasto.descripcion, "monto": gasto.monto, "medio_pago": gasto.medio_pago},
             detalles=f"Actualizado gasto ID {gasto.id} [{gasto.categoria}] {gasto.descripcion}: S/ {gasto.monto:.2f}",
             usuario=usuario
         )
@@ -172,7 +188,7 @@ class EgresoService:
     def get_pago_personal_by_id(self, pago_id: int) -> Optional[PagoPersonal]:
         return self.personal_repo.get_by_id(pago_id)
 
-    def actualizar_pago_personal(self, pago: PagoPersonal, usuario: str = "USUARIO") -> Tuple[bool, str]:
+    def actualizar_pago_personal(self, pago: PagoPersonal, usuario: str = "USUARIO", rol: str = "ENCARGADO", motivo: Optional[str] = None) -> Tuple[bool, str]:
         if not pago.id:
             return False, "ID de pago de personal no especificado."
         if pago.monto < 0:
@@ -180,12 +196,17 @@ class EgresoService:
         if not pago.trabajador.strip():
             return False, "El nombre del trabajador es obligatorio."
 
+        anterior = self.personal_repo.get_by_id(pago.id)
         self.personal_repo.update(pago)
         self.audit_repo.registrar(
             accion="ACTUALIZAR_PAGO_PERSONAL",
             entidad="pagos_personal",
             entidad_id=str(pago.id),
             local_id=pago.local_id,
+            rol=rol,
+            motivo=motivo or "Corrección de pago a personal",
+            datos_anteriores={"fecha": anterior.fecha, "trabajador": anterior.trabajador, "concepto": anterior.concepto, "monto": anterior.monto, "medio_pago": anterior.medio_pago} if anterior else None,
+            datos_nuevos={"fecha": pago.fecha, "trabajador": pago.trabajador, "concepto": pago.concepto, "monto": pago.monto, "medio_pago": pago.medio_pago},
             detalles=f"Actualizado pago personal ID {pago.id} a {pago.trabajador} [{pago.concepto}]: S/ {pago.monto:.2f}",
             usuario=usuario
         )
@@ -208,7 +229,7 @@ class EgresoService:
         )
         return True, "Pago a personal registrado exitosamente.", new_id
 
-    def eliminar_pago_personal(self, pago_id: int, usuario: str = "USUARIO") -> Tuple[bool, str]:
+    def eliminar_pago_personal(self, pago_id: int, usuario: str = "USUARIO", rol: str = "ENCARGADO", motivo: Optional[str] = None) -> Tuple[bool, str]:
         p = self.personal_repo.get_by_id(pago_id)
         if not p:
             return False, "Registro no encontrado."
@@ -218,7 +239,10 @@ class EgresoService:
             entidad="pagos_personal",
             entidad_id=str(pago_id),
             local_id=p.local_id,
-            detalles=f"Eliminado pago personal ID {pago_id}",
+            rol=rol,
+            motivo=motivo or "Eliminación de pago a personal",
+            datos_anteriores={"fecha": p.fecha, "trabajador": p.trabajador, "monto": p.monto, "medio_pago": p.medio_pago},
+            detalles=f"Eliminado pago personal ID {pago_id} ({p.trabajador} - S/ {p.monto:.2f})",
             usuario=usuario
         )
         return True, "Pago de personal eliminado."

@@ -17,6 +17,9 @@ from models.pago_personal import PagoPersonal
 from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, LOCAL_NAMES
 from views.components.toast import ToastManager
 from views.dialogs.compra_dialog import CompraSimpleDialog
+from views.dialogs.motivo_dialog import MotivoDialog
+from services.auth_service import AuthService
+from backups.backup_manager import BackupManager
 
 class EgresosView(QWidget):
     def __init__(self, egreso_service: Optional[EgresoService] = None, mes_service: Optional[MesService] = None, parent=None):
@@ -298,12 +301,25 @@ class EgresosView(QWidget):
         compra = self.egreso_service.get_compra_by_id(cid)
         if not compra:
             return
+        auth = AuthService(db=self.egreso_service.compra_repo.db)
+        actor = auth.require_permission(self, "editar_registros", f"Editar compra #{compra.id}")
+        if not actor:
+            return
         dlg = CompraSimpleDialog(self, compra=compra, mostrar_fecha=True)
         if dlg.exec() == QDialog.Accepted:
+            dlg_m = MotivoDialog(
+                titulo="Motivo de Modificación de Compra",
+                descripcion=f"Editando compra #{compra.id} ({compra.descripcion} - S/ {compra.total:,.2f}).\nIndique el motivo:",
+                parent=self,
+            )
+            if dlg_m.exec() != QDialog.Accepted:
+                return
+            motivo = dlg_m.get_motivo()
+            BackupManager(db=self.egreso_service.compra_repo.db).crear_backup_preventivo("editar_compra")
             compra_mod = dlg.get_compra()
-            ok, msg = self.egreso_service.actualizar_compra(compra_mod)
+            ok, msg = self.egreso_service.actualizar_compra(compra_mod, usuario=actor.username, rol=actor.rol, motivo=motivo)
             if ok:
-                ToastManager.show_success(f"Compra #{compra_mod.id} actualizada", self)
+                ToastManager.show_success(f"Compra #{compra_mod.id} actualizada por {actor.username}", self)
             else:
                 QMessageBox.warning(self, "Error", msg)
             self.refresh_data()
@@ -321,11 +337,23 @@ class EgresosView(QWidget):
             QMessageBox.warning(self, "Atención", "Seleccione una compra para eliminar.")
             return
         cid = int(self.tbl_compras.item(row, 0).text())
-        if QMessageBox.question(self, "Confirmar", "¿Eliminar compra seleccionada?") == QMessageBox.Yes:
-            ok, msg = self.egreso_service.eliminar_compra(cid)
-            if ok:
-                ToastManager.show_info("Compra eliminada.", self)
-            self.refresh_data()
+        auth = AuthService(db=self.egreso_service.compra_repo.db)
+        actor = auth.require_permission(self, "eliminar_registros", f"Eliminar compra #{cid}")
+        if not actor:
+            return
+        dlg_m = MotivoDialog(
+            titulo="Motivo de Eliminación de Compra",
+            descripcion=f"Se eliminará la compra #{cid}. Indique el motivo obligatorio:",
+            parent=self,
+        )
+        if dlg_m.exec() != QDialog.Accepted:
+            return
+        motivo = dlg_m.get_motivo()
+        BackupManager(db=self.egreso_service.compra_repo.db).crear_backup_preventivo("eliminar_compra")
+        ok, msg = self.egreso_service.eliminar_compra(cid, usuario=actor.username, rol=actor.rol, motivo=motivo)
+        if ok:
+            ToastManager.show_info("Compra eliminada con registro en auditoría.", self)
+        self.refresh_data()
 
     def _add_gasto(self):
         dlg = QDialog(self)
@@ -389,6 +417,11 @@ class EgresosView(QWidget):
         if not gasto:
             return
 
+        auth = AuthService(db=self.egreso_service.gasto_repo.db)
+        actor = auth.require_permission(self, "editar_registros", f"Editar gasto #{gasto.id}")
+        if not actor:
+            return
+
         dlg = QDialog(self)
         dlg.setWindowTitle(f"✏️ Editar Gasto #{gasto.id}")
         layout = QFormLayout(dlg)
@@ -436,15 +469,24 @@ class EgresosView(QWidget):
         layout.addRow(btns)
 
         if dlg.exec() == QDialog.Accepted:
+            dlg_m = MotivoDialog(
+                titulo="Motivo de Modificación de Gasto",
+                descripcion=f"Editando gasto #{gasto.id} ({gasto.descripcion}). Indique el motivo:",
+                parent=self,
+            )
+            if dlg_m.exec() != QDialog.Accepted:
+                return
+            motivo = dlg_m.get_motivo()
+            BackupManager(db=self.egreso_service.gasto_repo.db).crear_backup_preventivo("editar_gasto")
             gasto.fecha = dt_edit.date().toString("yyyy-MM-dd")
             gasto.local_id = combo_loc.currentData()
             gasto.categoria = txt_cat.currentText()
             gasto.descripcion = txt_desc.text().strip() or "Gasto"
             gasto.monto = spn_monto.value()
             gasto.medio_pago = combo_pago.currentText()
-            ok, msg = self.egreso_service.actualizar_gasto(gasto)
+            ok, msg = self.egreso_service.actualizar_gasto(gasto, usuario=actor.username, rol=actor.rol, motivo=motivo)
             if ok:
-                ToastManager.show_success(f"Gasto #{gasto.id} actualizado", self)
+                ToastManager.show_success(f"Gasto #{gasto.id} actualizado por {actor.username}", self)
             else:
                 QMessageBox.warning(self, "Error", msg)
             self.refresh_data()
@@ -455,9 +497,22 @@ class EgresosView(QWidget):
             QMessageBox.warning(self, "Atención", "Seleccione un gasto para eliminar.")
             return
         gid = int(self.tbl_gastos.item(row, 0).text())
-        if QMessageBox.question(self, "Confirmar", "¿Eliminar gasto seleccionado?") == QMessageBox.Yes:
-            self.egreso_service.eliminar_gasto(gid)
-            self.refresh_data()
+        auth = AuthService(db=self.egreso_service.gasto_repo.db)
+        actor = auth.require_permission(self, "eliminar_registros", f"Eliminar gasto #{gid}")
+        if not actor:
+            return
+        dlg_m = MotivoDialog(
+            titulo="Motivo de Eliminación de Gasto",
+            descripcion=f"Se eliminará el gasto #{gid}. Indique el motivo obligatorio:",
+            parent=self,
+        )
+        if dlg_m.exec() != QDialog.Accepted:
+            return
+        motivo = dlg_m.get_motivo()
+        BackupManager(db=self.egreso_service.gasto_repo.db).crear_backup_preventivo("eliminar_gasto")
+        self.egreso_service.eliminar_gasto(gid, usuario=actor.username, rol=actor.rol, motivo=motivo)
+        ToastManager.show_info("Gasto eliminado con constancia en auditoría.", self)
+        self.refresh_data()
 
     def _add_personal(self):
         dlg = QDialog(self)
@@ -525,6 +580,11 @@ class EgresosView(QWidget):
         if not pago:
             return
 
+        auth = AuthService(db=self.egreso_service.personal_repo.db)
+        actor = auth.require_permission(self, "editar_registros", f"Editar pago a personal #{pago.id}")
+        if not actor:
+            return
+
         dlg = QDialog(self)
         dlg.setWindowTitle(f"✏️ Editar Pago Personal #{pago.id}")
         layout = QFormLayout(dlg)
@@ -577,6 +637,15 @@ class EgresosView(QWidget):
         layout.addRow(btns)
 
         if dlg.exec() == QDialog.Accepted:
+            dlg_m = MotivoDialog(
+                titulo="Motivo de Modificación de Pago",
+                descripcion=f"Editando pago #{pago.id} a {pago.trabajador}. Indique el motivo:",
+                parent=self,
+            )
+            if dlg_m.exec() != QDialog.Accepted:
+                return
+            motivo = dlg_m.get_motivo()
+            BackupManager(db=self.egreso_service.personal_repo.db).crear_backup_preventivo("editar_pago_personal")
             pago.fecha = dt_edit.date().toString("yyyy-MM-dd")
             pago.local_id = combo_loc.currentData()
             pago.trabajador = txt_trab.text().strip() or "Personal"
@@ -584,9 +653,9 @@ class EgresosView(QWidget):
             pago.concepto = txt_conc.currentText()
             pago.monto = spn_monto.value()
             pago.medio_pago = combo_pago.currentText()
-            ok, msg = self.egreso_service.actualizar_pago_personal(pago)
+            ok, msg = self.egreso_service.actualizar_pago_personal(pago, usuario=actor.username, rol=actor.rol, motivo=motivo)
             if ok:
-                ToastManager.show_success(f"Pago #{pago.id} actualizado", self)
+                ToastManager.show_success(f"Pago #{pago.id} actualizado por {actor.username}", self)
             else:
                 QMessageBox.warning(self, "Error", msg)
             self.refresh_data()
@@ -597,6 +666,19 @@ class EgresosView(QWidget):
             QMessageBox.warning(self, "Atención", "Seleccione un pago para eliminar.")
             return
         pid = int(self.tbl_personal.item(row, 0).text())
-        if QMessageBox.question(self, "Confirmar", "¿Eliminar pago de personal seleccionado?") == QMessageBox.Yes:
-            self.egreso_service.eliminar_pago_personal(pid)
-            self.refresh_data()
+        auth = AuthService(db=self.egreso_service.personal_repo.db)
+        actor = auth.require_permission(self, "eliminar_registros", f"Eliminar pago a personal #{pid}")
+        if not actor:
+            return
+        dlg_m = MotivoDialog(
+            titulo="Motivo de Eliminación de Pago",
+            descripcion=f"Se eliminará el pago #{pid}. Indique el motivo obligatorio:",
+            parent=self,
+        )
+        if dlg_m.exec() != QDialog.Accepted:
+            return
+        motivo = dlg_m.get_motivo()
+        BackupManager(db=self.egreso_service.personal_repo.db).crear_backup_preventivo("eliminar_pago_personal")
+        self.egreso_service.eliminar_pago_personal(pid, usuario=actor.username, rol=actor.rol, motivo=motivo)
+        ToastManager.show_info("Pago eliminado con constancia en auditoría.", self)
+        self.refresh_data()

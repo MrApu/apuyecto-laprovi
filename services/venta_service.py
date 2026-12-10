@@ -141,3 +141,74 @@ class VentaService:
         venta.recalcular()
         self.repo.save(venta)
         return venta
+
+    def guardar_venta_auditada(
+        self,
+        venta: VentaDiaria,
+        usuario: str = "USUARIO",
+        rol: str = "USUARIO",
+        motivo: Optional[str] = None
+    ) -> Tuple[bool, str]:
+        if (venta.efectivo or 0.0) < 0 or (venta.yape or 0.0) < 0:
+            return False, "Los montos de efectivo y Yape no pueden ser negativos."
+
+        local_id = venta.local_id or "restaurante"
+        existente = self.repo.get_by_fecha(venta.fecha, local_id=local_id)
+        venta.recalcular()
+
+        tenia_valores = bool(existente and (
+            (existente.efectivo or 0.0) > 0
+            or (existente.yape or 0.0) > 0
+            or (existente.venta_total or 0.0) > 0
+            or (existente.observaciones or "")
+        ))
+        hubo_cambio = bool(existente and (
+            round(existente.efectivo or 0.0, 2) != round(venta.efectivo or 0.0, 2)
+            or round(existente.yape or 0.0, 2) != round(venta.yape or 0.0, 2)
+            or (existente.observaciones or "") != (venta.observaciones or "")
+        ))
+
+        self.repo.save(venta)
+
+        if tenia_valores and hubo_cambio:
+            antes = {
+                "efectivo": existente.efectivo, "yape": existente.yape,
+                "venta_sin_tickets": existente.venta_sin_tickets,
+                "venta_tickets": existente.venta_tickets, "venta_total": existente.venta_total,
+                "observaciones": existente.observaciones
+            }
+            despues = {
+                "efectivo": venta.efectivo, "yape": venta.yape,
+                "venta_sin_tickets": venta.venta_sin_tickets,
+                "venta_tickets": venta.venta_tickets, "venta_total": venta.venta_total,
+                "observaciones": venta.observaciones
+            }
+            self.audit_repo.registrar(
+                accion="EDITAR_VENTA_DIARIA",
+                entidad="ventas_diarias",
+                entidad_id=venta.fecha,
+                local_id=local_id,
+                rol=rol,
+                motivo=motivo or "Corrección de venta diaria",
+                datos_anteriores=antes,
+                datos_nuevos=despues,
+                detalles=f"Venta {venta.fecha} ({local_id}): Efectivo S/ {existente.efectivo:.2f} -> S/ {venta.efectivo:.2f}, Yape S/ {existente.yape:.2f} -> S/ {venta.yape:.2f}",
+                usuario=usuario
+            )
+        elif (venta.efectivo or 0.0) > 0 or (venta.yape or 0.0) > 0:
+            self.audit_repo.registrar(
+                accion="REGISTRAR_VENTA_DIARIA",
+                entidad="ventas_diarias",
+                entidad_id=venta.fecha,
+                local_id=local_id,
+                rol=rol,
+                motivo=motivo,
+                datos_nuevos={
+                    "efectivo": venta.efectivo, "yape": venta.yape,
+                    "venta_total": venta.venta_total, "cantidad_tickets": venta.cantidad_tickets
+                },
+                detalles=f"Registro venta {venta.fecha} ({local_id}): Efectivo S/ {venta.efectivo:.2f}, Yape S/ {venta.yape:.2f}, Total S/ {venta.venta_total:.2f}",
+                usuario=usuario
+            )
+
+        return True, "Venta guardada y auditada correctamente."

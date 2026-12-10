@@ -22,16 +22,16 @@ class ConsistencyChecker:
         self.venta_repo = venta_repo or VentaRepository()
         self.mes_repo = mes_repo or MesRepository()
 
-    def verificar_mes(self, anio: int, mes: int) -> List[Dict[str, Any]]:
+    def verificar_mes(self, anio: int, mes: int, local_id: str = "restaurante") -> List[Dict[str, Any]]:
         inconsistencias: List[Dict[str, Any]] = []
 
         m = self.mes_repo.get_by_anio_mes(anio, mes)
-        precio_periodo = m.precio_menu_policial if m else 15.0
+        precio_periodo = (getattr(m, "precio_ticket_policial", None) or 12.0) if m else 12.0
 
-        tickets_diarios = self.ticket_repo.get_tickets_diarios_mes(anio, mes)
-        vales = {v.fecha: v for v in self.vale_repo.get_by_mes(anio, mes)}
-        pagos = {p.fecha: p for p in self.pago_repo.get_by_mes(anio, mes)}
-        ventas = {v.fecha: v for v in self.venta_repo.get_by_mes(anio, mes)}
+        tickets_diarios = self.ticket_repo.get_tickets_diarios_mes(anio, mes, local_id=local_id)
+        vales = {v.fecha: v for v in self.vale_repo.get_by_mes(anio, mes, local_id=local_id)}
+        pagos = {p.fecha: p for p in self.pago_repo.get_by_mes(anio, mes, local_id=local_id)}
+        ventas = {v.fecha: v for v in self.venta_repo.get_by_mes(anio, mes, local_id=local_id)}
 
         for td in tickets_diarios:
             fecha = td.fecha

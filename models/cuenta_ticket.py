@@ -12,7 +12,13 @@ class MovimientoTicket:
     monto_total: float = 0.0
     medio_pago: Optional[str] = "EFECTIVO"
     observacion: Optional[str] = None
+    estado: str = "ACTIVO"  # 'ACTIVO' o 'ANULADO'
+    motivo_anulacion: Optional[str] = None
+    creado_por: Optional[str] = "USUARIO"
+    modificado_por: Optional[str] = None
+    motivo_modificacion: Optional[str] = None
     fecha_registro: Optional[str] = None
+    fecha_modificacion: Optional[str] = None
     policia_codigo: Optional[str] = None
     policia_apellidos: Optional[str] = None
     policia_nombres: Optional[str] = None

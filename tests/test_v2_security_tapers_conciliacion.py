@@ -1,0 +1,410 @@
+import json
+import os
+import sqlite3
+import shutil
+
+import pytest
+from PySide6.QtWidgets import QApplication
+
+from backups.backup_manager import BackupManager
+from database.connection import DatabaseManager
+from database.migrations import run_v2_migrations
+from models.policia import Policia
+from models.taper_delivery import TaperDelivery
+from models.usuario import ROL_ADMIN, ROL_ENCARGADO, ROL_PERSONAL
+from models.venta import VentaDiaria
+from models.vale import Vale
+from models.ticket import TicketDiario
+from models.compra import Compra
+from repositories.auditoria_repository import AuditoriaRepository
+from repositories.policia_repository import PoliciaRepository
+from services.auth_service import AuthService
+from services.conciliacion_service import ConciliacionService
+from services.cuenta_ticket_service import CuentaTicketService
+from services.egreso_service import EgresoService
+from services.taper_delivery_service import TaperDeliveryService
+from services.ticket_service import TicketService
+from services.venta_service import VentaService
+from services.vale_service import ValeService
+
+
+def _ensure_qapp():
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    return QApplication.instance() or QApplication([])
+
+
+def test_locales_foreign_keys_and_legacy_migration(tmp_path, monkeypatch):
+    db = DatabaseManager.get_instance()
+
+    # Verificar FKs activas en todas las tablas operativas principales
+    for tbl, sql in [
+        (
+            "ventas_diarias",
+            "INSERT INTO ventas_diarias (fecha, local_id, efectivo) VALUES ('2026-12-01', 'local_inexistente', 100.0)",
+        ),
+        (
+            "compras",
+            "INSERT INTO compras (fecha, local_id, proveedor, categoria, descripcion, total) VALUES ('2026-12-01', 'local_inexistente', 'P', 'C', 'D', 50.0)",
+        ),
+        (
+            "gastos",
+            "INSERT INTO gastos (fecha, local_id, categoria, descripcion, monto) VALUES ('2026-12-01', 'local_inexistente', 'C', 'D', 20.0)",
+        ),
+        (
+            "pagos_personal",
+            "INSERT INTO pagos_personal (fecha, local_id, trabajador, cargo, concepto, monto) VALUES ('2026-12-01', 'local_inexistente', 'Juan', 'Mozo', 'Turno', 50.0)",
+        ),
+        (
+            "tickets_diarios",
+            "INSERT INTO tickets_diarios (fecha, local_id, anio, mes, dia, dia_semana) VALUES ('2026-12-01', 'local_inexistente', 2026, 12, 1, 'Martes')",
+        ),
+        (
+            "vales",
+            "INSERT INTO vales (fecha, local_id, vales_entregados, vales_consumidos, saldo) VALUES ('2026-12-01', 'local_inexistente', 1, 1, 0)",
+        ),
+        (
+            "tapers_delivery",
+            "INSERT INTO tapers_delivery (fecha, local_id, cantidad_tapers, pago_efectivo) VALUES ('2026-12-01', 'local_inexistente', 5, 10.0)",
+        ),
+    ]:
+        with pytest.raises(sqlite3.IntegrityError, match=r"FOREIGN KEY|constraint"):
+            db.execute_non_query(sql)
+
+    # Simular migración de una BD pre-v2 sin FK en ventas_diarias/compras y con local huérfano
+    legacy_path = str(tmp_path / "legacy_pre_v2.db")
+    conn = sqlite3.connect(legacy_path)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        """
+        CREATE TABLE locales (id TEXT PRIMARY KEY, nombre TEXT NOT NULL, activo INTEGER NOT NULL DEFAULT 1);
+        INSERT INTO locales (id, nombre, activo) VALUES ('restaurante', 'LA PROVINCIAL RESTAURANTE', 1), ('fast_food', 'LA PROVINCIAL FAST FOOD', 1);
+        CREATE TABLE policias (id INTEGER PRIMARY KEY AUTOINCREMENT, codigo TEXT UNIQUE, apellidos TEXT NOT NULL, nombres TEXT NOT NULL, sa_pnp TEXT, area TEXT NOT NULL, estado TEXT DEFAULT 'ACTIVO', observaciones TEXT, fecha_creacion TEXT, fecha_actualizacion TEXT);
+        INSERT INTO policias (codigo, apellidos, nombres, area) VALUES ('PNP-001', 'PEREZ', 'LUIS', 'COMISARIA');
+        CREATE TABLE meses (id INTEGER PRIMARY KEY AUTOINCREMENT, anio INTEGER NOT NULL, mes INTEGER NOT NULL, nombre_mes TEXT NOT NULL, estado TEXT DEFAULT 'ABIERTO', precio_ticket_policial REAL DEFAULT 12.0, fecha_creacion TEXT);
+        CREATE TABLE ventas_diarias (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, fecha TEXT NOT NULL, local_id TEXT NOT NULL DEFAULT 'restaurante',
+            efectivo REAL DEFAULT 0.0, yape REAL DEFAULT 0.0, venta_sin_tickets REAL DEFAULT 0.0,
+            cantidad_tickets INTEGER DEFAULT 0, precio_ticket_aplicado REAL DEFAULT 12.0,
+            venta_tickets REAL DEFAULT 0.0, venta_total REAL DEFAULT 0.0, venta_incluye_tickets INTEGER DEFAULT 0,
+            para_unidad INTEGER DEFAULT 0, local INTEGER DEFAULT 0, vales_consumidos INTEGER DEFAULT 0,
+            tickets_pagados INTEGER DEFAULT 0, tickets_debidos INTEGER DEFAULT 0, observaciones TEXT, fecha_actualizacion TEXT,
+            UNIQUE(fecha, local_id)
+        );
+        INSERT INTO ventas_diarias (fecha, local_id, efectivo) VALUES ('2026-12-05', 'sede_fantasma', 250.0);
+        CREATE TABLE auditoria (id INTEGER PRIMARY KEY AUTOINCREMENT, fecha TEXT, usuario TEXT, accion TEXT, entidad TEXT, entidad_id TEXT, local_id TEXT, detalles TEXT);
+        CREATE TABLE configuracion (clave TEXT PRIMARY KEY, valor TEXT NOT NULL, tipo_dato TEXT DEFAULT 'STRING', descripcion TEXT, fecha_actualizacion TEXT);
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    # Abrir vía DatabaseManager en ruta aislada para disparar run_v2_migrations
+    DatabaseManager._instance = None
+    monkeypatch.setenv("CONTROL_POLICIAL_DB", legacy_path)
+    migrated_db = DatabaseManager.get_instance(legacy_path)
+    bm = BackupManager(db=migrated_db)
+    ok, msg, det = bm.verificar_integridad_completa()
+    assert ok, msg
+    assert det["fk_count"] == 0
+
+    # Verificar que policia sobrevivió y el local huérfano fue normalizado a 'restaurante'
+    rows_pol = migrated_db.execute_query("SELECT COUNT(*) as c FROM policias")
+    assert rows_pol[0]["c"] == 1
+    rows_vta = migrated_db.execute_query("SELECT local_id, efectivo FROM ventas_diarias WHERE fecha='2026-12-05'")
+    assert rows_vta[0]["local_id"] == "restaurante"
+    assert rows_vta[0]["efectivo"] == 250.0
+    # Ahora rechaza FK inexistente
+    with pytest.raises(sqlite3.IntegrityError):
+        migrated_db.execute_non_query("INSERT INTO ventas_diarias (fecha, local_id, efectivo) VALUES ('2026-12-06', 'otra_inexistente', 10)")
+    migrated_db.close_connections()
+
+
+def test_backup_protection_integrity_and_crash_recovery():
+    db = DatabaseManager.get_instance()
+    bm = BackupManager(db=db)
+
+    ok_int, msg_int, det = bm.verificar_integridad_completa()
+    assert ok_int is True
+    assert det["integrity"] == ["ok"]
+    assert det["fk_count"] == 0
+
+    # Simular sesión previa que quedó ABIERTA (corte de luz / cierre inesperado)
+    db.execute_non_query(
+        "INSERT INTO configuracion (clave, valor) VALUES ('sesion_activa_estado', 'ABIERTA') "
+        "ON CONFLICT(clave) DO UPDATE SET valor = 'ABIERTA'"
+    )
+    res_inicio = bm.iniciar_sesion_protegida()
+    assert res_inicio["cierre_inesperado"] is True
+    assert res_inicio["integridad_ok"] is True
+    assert os.path.exists(res_inicio["backup_generado"])
+
+    # Verificar registro en auditoría
+    audit_repo = AuditoriaRepository(db)
+    recs = audit_repo.get_recientes(limit=10, accion="RECUPERACION_CIERRE_INESPERADO")
+    assert len(recs) >= 1
+
+    # Modificar dato y probar backup preventivo + restauración segura
+    db.execute_non_query("INSERT INTO configuracion (clave, valor) VALUES ('test_key', 'ANTES')")
+    ok_bk, _, bk_path = bm.crear_backup_preventivo("antes_de_cambio", usuario="admin", rol=ROL_ADMIN)
+    assert ok_bk and os.path.exists(bk_path)
+
+    db.execute_non_query("UPDATE configuracion SET valor = 'DESPUES' WHERE clave = 'test_key'")
+    assert db.execute_query("SELECT valor FROM configuracion WHERE clave='test_key'")[0]["valor"] == "DESPUES"
+
+    ok_rest, msg_rest = bm.restaurar_backup(os.path.basename(bk_path), usuario="admin", rol=ROL_ADMIN, motivo="Rollback de prueba")
+    assert ok_rest, msg_rest
+    assert db.execute_query("SELECT valor FROM configuracion WHERE clave='test_key'")[0]["valor"] == "ANTES"
+
+    bm.cerrar_sesion_limpia()
+    st_rows = db.execute_query("SELECT valor FROM configuracion WHERE clave = 'sesion_activa_estado'")
+    assert st_rows[0]["valor"] == "CERRADA"
+
+
+def test_auth_roles_pin_and_no_startup_login_gate():
+    AuthService.reset_session()
+    db = DatabaseManager.get_instance()
+    auth = AuthService(db=db)
+
+    # Al abrir no exige login y arranca en PERSONAL
+    active = AuthService.get_active_user(db)
+    assert active.rol == ROL_PERSONAL
+    assert auth.has_permission("operar_diario") is True
+    assert auth.has_permission("ver_conciliacion") is True
+    assert auth.has_permission("editar_registros") is False
+    assert auth.has_permission("anular_registros") is False
+    assert auth.has_permission("ver_auditoria") is False
+    assert auth.has_permission("configurar_sistema") is False
+    assert auth.has_permission("gestionar_usuarios") is False
+
+    # PIN inválido registrado en auditoría
+    ok_bad, msg_bad, usr_bad = auth.authenticate_pin("encargado", "9999", required_permiso="editar_registros")
+    assert ok_bad is False and usr_bad is None
+    intentos = AuditoriaRepository(db).get_recientes(limit=5, accion="INTENTO_PIN_INVALIDO")
+    assert len(intentos) >= 1
+
+    # ENCARGADO puede editar/anular/ver auditoría/crear backup, pero NO gestionar usuarios ni restaurar backup
+    ok_enc, _, enc = auth.authenticate_pin("encargado", "2026", required_permiso="editar_registros")
+    assert ok_enc and enc is not None
+    assert enc.tiene_permiso("anular_registros") is True
+    assert enc.tiene_permiso("ver_auditoria") is True
+    assert enc.tiene_permiso("crear_backup") is True
+    assert enc.tiene_permiso("restaurar_backup") is False
+    assert enc.tiene_permiso("gestionar_usuarios") is False
+    assert enc.tiene_permiso("configurar_sistema") is False
+
+    # ADMINISTRADOR tiene control total
+    ok_adm, _, adm = auth.authenticate_pin("admin", "1234", required_permiso="gestionar_usuarios")
+    assert ok_adm and adm is not None
+    assert adm.tiene_permiso("restaurar_backup") is True
+    assert adm.tiene_permiso("configurar_sistema") is True
+
+    # Crear nuevo usuario operador
+    ok_new, msg_new, _ = auth.crear_usuario("cajero2", "Luis Cajero", ROL_ENCARGADO, "4321", actor=adm)
+    assert ok_new, msg_new
+    ok_login_new, _, u_new = auth.authenticate_pin("cajero2", "4321", required_permiso="anular_registros")
+    assert ok_login_new and u_new.username == "cajero2"
+
+
+def test_audit_diff_mandatory_reason_and_logical_cancellation():
+    _ensure_qapp()
+    db = DatabaseManager.get_instance()
+    pol_repo = PoliciaRepository(db)
+    pid = pol_repo.create(Policia(codigo="P-888", apellidos="QUISPE", nombres="CARLOS", area="TRANSITO"))
+
+    cuenta_srv = CuentaTicketService(
+        audit_repo=AuditoriaRepository(db)
+    )
+    ok1, _, mid = cuenta_srv.registrar_deuda(
+        policia_id=pid, fecha="2026-12-03", cantidad_tickets=3,
+        precio_unitario=12.0, usuario="personal", rol=ROL_PERSONAL
+    )
+    assert ok1 and mid
+
+    # Anular sin motivo válido debe fallar
+    ok_fail, msg_fail = cuenta_srv.anular_movimiento(mid, motivo="ab", usuario="encargado", rol=ROL_ENCARGADO, crear_backup=False)
+    assert ok_fail is False
+
+    # Editar primero con motivo obligatorio y validar JSON antes/después en auditoría
+    ok_ed, msg_ed = cuenta_srv.actualizar_movimiento(
+        mov_id=mid, fecha="2026-12-03", cantidad_tickets=2,
+        precio_unitario=12.0, monto_total=24.0, observacion="Corregido",
+        usuario="encargado", rol=ROL_ENCARGADO, motivo="Error de conteo en boleta"
+    )
+    assert ok_ed, msg_ed
+
+    # Luego anular lógicamente (nunca borrado físico)
+    ok_an, msg_an = cuenta_srv.anular_movimiento(
+        mov_id=mid, motivo="Ticket duplicado por sistema",
+        usuario="encargado", rol=ROL_ENCARGADO, crear_backup=False
+    )
+    assert ok_an, msg_an
+
+    # El deudor ya NO debe aparecer en pendientes activos
+    assert len(cuenta_srv.get_deudores_activos()) == 0
+
+    # El historial inmutable SÍ conserva la fila marcada como ANULADO
+    hist = cuenta_srv.get_historial_completo()
+    assert len(hist) == 1
+    assert hist[0].estado == "ANULADO"
+    assert "duplicado" in (hist[0].motivo_anulacion or "")
+
+    from views.dialogs.historial_cobranzas_dialog import HistorialCobranzasDialog
+    dlg = HistorialCobranzasDialog(cuenta_service=cuenta_srv)
+    assert dlg.table.rowCount() == 1
+    assert "ANULADO" in dlg.table.item(0, 8).text()
+
+    # Validar Auditoria antes/después
+    auds = AuditoriaRepository(db).get_recientes(limit=10, entidad="policias_cuentas_tickets")
+    ed_logs = [a for a in auds if a.accion == "EDITAR_MOVIMIENTO_TICKETS"]
+    assert len(ed_logs) == 1
+    antes = json.loads(ed_logs[0].datos_anteriores)
+    despues = json.loads(ed_logs[0].datos_nuevos)
+    assert antes["cantidad_tickets"] == 3
+    assert despues["cantidad_tickets"] == 2
+    assert ed_logs[0].motivo == "Error de conteo en boleta"
+    assert ed_logs[0].rol == ROL_ENCARGADO
+
+    # Venta auditada
+    vta_srv = VentaService()
+    v1 = VentaDiaria(fecha="2026-12-03", local_id="restaurante", efectivo=400.0, yape=200.0)
+    ok_v1, _ = vta_srv.guardar_venta_auditada(v1, usuario="personal", rol=ROL_PERSONAL)
+    assert ok_v1
+    v2 = VentaDiaria(fecha="2026-12-03", local_id="restaurante", efectivo=450.0, yape=200.0)
+    ok_v2, _ = vta_srv.guardar_venta_auditada(v2, usuario="admin", rol=ROL_ADMIN, motivo="Faltaba ingreso caja tarde")
+    assert ok_v2
+    vta_auds = AuditoriaRepository(db).get_recientes(limit=5, entidad="ventas_diarias", accion="EDITAR_VENTA_DIARIA")
+    assert len(vta_auds) == 1
+    assert json.loads(vta_auds[0].datos_anteriores)["efectivo"] == 400.0
+    assert json.loads(vta_auds[0].datos_nuevos)["efectivo"] == 450.0
+    assert vta_auds[0].motivo == "Faltaba ingreso caja tarde"
+
+
+def test_tapers_delivery_y_conciliacion_operativa():
+    _ensure_qapp()
+    db = DatabaseManager.get_instance()
+    pol_repo = PoliciaRepository(db)
+    pid = pol_repo.create(Policia(codigo="P-700", apellidos="LOPEZ", nombres="ANA", area="DIVINCRI"))
+
+    # 1. Tapers y Delivery separados por local + anulación lógica
+    td_srv = TaperDeliveryService()
+    ok1, _, tid1 = td_srv.registrar_envio(
+        TaperDelivery(
+            fecha="2026-12-05", local_id="restaurante",
+            cantidad_tapers=20, precio_taper=15.0,
+            pago_efectivo=180.0, pago_yape=120.0,
+            gasto_delivery=25.0, medio_pago_gasto="EFECTIVO",
+            descripcion="Almuerzo turno día"
+        ),
+        usuario="personal", rol=ROL_PERSONAL
+    )
+    assert ok1 and tid1
+
+    ok2, _, tid2 = td_srv.registrar_envio(
+        TaperDelivery(
+            fecha="2026-12-05", local_id="fast_food",
+            cantidad_tapers=8, precio_taper=18.0,
+            pago_efectivo=44.0, pago_yape=100.0,
+            gasto_delivery=15.0, medio_pago_gasto="YAPE",
+            descripcion="Hamburguesas delivery"
+        ),
+        usuario="personal", rol=ROL_PERSONAL
+    )
+    assert ok2 and tid2
+
+    res_rest = td_srv.get_resumen_mes(2026, 12, "restaurante")
+    assert res_rest["total_tapers"] == 20
+    assert res_rest["pago_efectivo"] == 180.0
+    assert res_rest["pago_yape"] == 120.0
+    assert res_rest["gasto_delivery_efectivo"] == 25.0
+
+    res_cons = td_srv.get_resumen_mes(2026, 12, "consolidado")
+    assert res_cons["total_tapers"] == 28
+    assert res_cons["total_cobrado"] == 444.0
+    assert res_cons["gasto_delivery"] == 40.0
+    assert res_cons["gasto_delivery_efectivo"] == 25.0
+    assert res_cons["gasto_delivery_yape"] == 15.0
+
+    # Anular registro de Fast Food y verificar exclusión de resumen activo
+    ok_an, _ = td_srv.anular_envio(tid2, motivo="Pedido cancelado antes de despacho", usuario="encargado", rol=ROL_ENCARGADO, crear_backup=False)
+    assert ok_an
+    res_cons_post = td_srv.get_resumen_mes(2026, 12, "consolidado")
+    assert res_cons_post["total_tapers"] == 20
+    assert res_cons_post["gasto_delivery"] == 25.0
+
+    # 2. Conciliación Operativa: Ventas + Tapers + Cobranzas + Egresos + Diferencias
+    tk_srv = TicketService()
+    tk_srv.guardar_ticket_diario("2026-12-05", para_unidad=4, local=2, vales_policiales=1, local_id="restaurante")
+
+    # Venta diaria guarda solo 5 tickets (vs 6 en calendario -> debe detectar diferencia!)
+    vta_srv = VentaService()
+    vta_srv.guardar_venta_auditada(
+        VentaDiaria(fecha="2026-12-05", local_id="restaurante", efectivo=500.0, yape=300.0, cantidad_tickets=5, para_unidad=3, local=2)
+    )
+
+    egr_srv = EgresoService()
+    egr_srv.registrar_compra(Compra(
+        fecha="2026-12-05", local_id="restaurante", proveedor="MERCADO", categoria="INSUMOS",
+        descripcion="Pollo y verduras", total=150.0, medio_pago="EFECTIVO"
+    ))
+
+    cta_srv = CuentaTicketService()
+    cta_srv.registrar_deuda(pid, "2026-12-05", cantidad_tickets=4, precio_unitario=12.0)
+    cta_srv.registrar_pago(pid, "2026-12-05", cantidad_tickets=1, monto_total=12.0, medio_pago="YAPE")
+
+    conc_srv = ConciliacionService(db=db)
+    rep = conc_srv.get_conciliacion_mensual(2026, 12, local_id="restaurante")
+    rm = rep["resumen_medios"]
+    rt = rep["resumen_tickets"]
+
+    # Efectivo: Ventas (500) + Tapers (180) = 680 ingresados; Egresos EF: Compra (150) + Delivery EF (25) = 175 => Esperado 505
+    assert rm["ingresos_efectivo_total"] == 680.0
+    assert rm["egresos_efectivo_total"] == 175.0
+    assert rm["caja_efectivo_esperada"] == 505.0
+
+    # Yape: Ventas (300) + Cobro tickets Yape (12) + Tapers Yape (120) = 432 ingresados; Egresos YP: 0 => Esperado 432
+    assert rm["ingresos_yape_total"] == 432.0
+    assert rm["egresos_yape_total"] == 0.0
+    assert rm["caja_yape_esperada"] == 432.0
+
+    # Tickets y deudas pendientes activas (4 debe - 1 pago = 3 pendientes)
+    assert rt["tickets_calendario"] == 6
+    assert rt["tickets_ventas"] == 5
+    assert rt["diferencia_cal_vs_ventas"] == 1
+    assert rt["deudores_pendientes_tickets"] == 3
+    assert any(df["tipo"] == "TICKETS_CAL_VS_VENTAS" for df in rep["diferencias"])
+
+    # Verificar vistas UI de TapersDeliveryView y ConciliacionView cargando datos sin errores
+    from views.tapers_delivery_view import TapersDeliveryView
+    from views.conciliacion_view import ConciliacionView
+    vt = TapersDeliveryView()
+    vt.set_periodo(2026, 12)
+    vt.set_local("restaurante")
+    assert vt.table.rowCount() == 1
+
+    vc = ConciliacionView()
+    vc.set_periodo(2026, 12)
+    vc.set_local("restaurante")
+    assert vc.tbl_dias.rowCount() == 31
+    assert vc.tbl_deudores.rowCount() == 1
+
+
+def test_main_window_v2_boots_directly_without_login_gate():
+    _ensure_qapp()
+    AuthService.reset_session()
+    from views.main_window import MainWindow
+
+    win = MainWindow()
+    try:
+        # Sesión arranca en Personal Autorizado sin pedir login modal al abrir
+        assert AuthService.get_active_user(win.db).rol == ROL_PERSONAL
+        assert 0 in win.nav_buttons
+        assert 2 in win.nav_buttons
+        assert 5 not in win.nav_buttons
+        assert 8 in win.nav_buttons
+        assert 14 in win.nav_buttons  # Tapers y Delivery
+        assert 15 in win.nav_buttons  # Conciliación Operativa
+        assert 16 in win.nav_buttons  # Auditoría Completa
+        assert 17 in win.nav_buttons  # Usuarios y Permisos PIN
+        assert win.stacked.count() == 18
+    finally:
+        win.close()

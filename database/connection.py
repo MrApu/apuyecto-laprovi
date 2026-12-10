@@ -72,6 +72,15 @@ class DatabaseManager:
             self._all_conns.clear()
         self._local = threading.local()
 
+    def wal_checkpoint(self, mode: str = "TRUNCATE") -> bool:
+        try:
+            conn = self.get_connection()
+            conn.execute(f"PRAGMA wal_checkpoint({mode})")
+            conn.commit()
+            return True
+        except Exception:
+            return False
+
     def get_state_version(self) -> Tuple[int, int]:
         conn = self.get_connection()
         return (self._mutation_seq, conn.total_changes)
@@ -122,13 +131,18 @@ class DatabaseManager:
                 ('precio_ticket_policial', '12.00', 'FLOAT', 'Precio unitario estándar por ticket policial en soles'),
                 ('venta_incluye_tickets', 'NO', 'STRING', 'Indica si la venta en efectivo/yape ya incluye tickets (SI/NO)'),
                 ('moneda', 'S/', 'STRING', 'Símbolo de moneda oficial'),
-                ('empresa_ruc', '20600000000', 'STRING', 'RUC o identificación tributaria')
+                ('empresa_ruc', '20600000000', 'STRING', 'RUC o identificación tributaria'),
+                ('backup_automatico', 'SI', 'STRING', 'Generar respaldo automático diario y pre-operaciones críticas'),
+                ('sesion_activa_estado', 'CERRADA', 'STRING', 'Control de cierre limpio de sesión ante apagones')
             ]
             for clave, valor, tipo_dato, desc in configs:
                 conn.execute("""
                     INSERT OR IGNORE INTO configuracion (clave, valor, tipo_dato, descripcion, fecha_actualizacion)
                     VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
                 """, (clave, valor, tipo_dato, desc))
+
+            from database.migrations import run_v2_migrations
+            run_v2_migrations(conn)
             conn.commit()
 
     def execute_query(self, query: str, params: Tuple = ()) -> List[sqlite3.Row]:

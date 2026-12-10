@@ -69,7 +69,8 @@ class TicketService:
         local_id: str = "restaurante",
         observacion: Optional[str] = None,
         usuario: str = "USUARIO",
-        motivo_ajuste: Optional[str] = None
+        motivo_ajuste: Optional[str] = None,
+        rol: str = "USUARIO"
     ) -> Tuple[bool, str, TicketDiario]:
         if para_unidad < 0 or local < 0 or vales_policiales < 0:
             return False, "Las cantidades no pueden ser negativas.", None
@@ -96,15 +97,28 @@ class TicketService:
 
         self.repo.save_ticket_diario(td)
 
-        # Audit if modified
+        # Audit if modified or created with non-zero counts
         if actual and (actual.para_unidad != para_unidad or actual.local != local or actual.vales_policiales != vales_policiales):
-            det = f"Ajuste en {fecha}: Anterior (Unidad: {actual.para_unidad}, Local: {actual.local}, Total: {actual.total_policias}, Vales: {actual.vales_policiales}) -> Nuevo (Unidad: {para_unidad}, Local: {local}, Total: {total}, Vales: {vales_policiales})."
+            es_nuevo = (actual.para_unidad == 0 and actual.local == 0 and actual.vales_policiales == 0)
+            accion = "REGISTRAR_TICKET_DIARIO" if es_nuevo else "MODIFICAR_TICKET_DIARIO"
+            det = f"{'Registro' if es_nuevo else 'Ajuste'} en {fecha} ({local_id}): Anterior (Unidad: {actual.para_unidad}, Local: {actual.local}, Total: {actual.total_policias}, Vales: {actual.vales_policiales}) -> Nuevo (Unidad: {para_unidad}, Local: {local}, Total: {total}, Vales: {vales_policiales})."
             if motivo_ajuste:
                 det += f" Motivo: {motivo_ajuste}"
             self.audit_repo.registrar(
-                accion="MODIFICAR_TICKET_DIARIO",
+                accion=accion,
                 entidad="tickets_diarios",
                 entidad_id=fecha,
+                local_id=local_id,
+                rol=rol,
+                motivo=motivo_ajuste,
+                datos_anteriores={
+                    "para_unidad": actual.para_unidad, "local": actual.local,
+                    "total_policias": actual.total_policias, "vales_policiales": actual.vales_policiales
+                },
+                datos_nuevos={
+                    "para_unidad": para_unidad, "local": local,
+                    "total_policias": total, "vales_policiales": vales_policiales
+                },
                 detalles=det,
                 usuario=usuario
             )
@@ -203,7 +217,8 @@ class TicketService:
         local_id: str = "restaurante",
         observacion: Optional[str] = None,
         usuario: str = "USUARIO",
-        motivo_ajuste: Optional[str] = None
+        motivo_ajuste: Optional[str] = None,
+        rol: str = "PERSONAL"
     ) -> Tuple[bool, str]:
         """
         Guarda atómicamente los tickets para unidad, en local, y los vales entregados y canjeados,
@@ -221,7 +236,8 @@ class TicketService:
             local_id=local_id,
             observacion=observacion,
             usuario=usuario,
-            motivo_ajuste=motivo_ajuste
+            motivo_ajuste=motivo_ajuste,
+            rol=rol
         )
         if not ok:
             return False, msg
