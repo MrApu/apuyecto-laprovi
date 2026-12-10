@@ -1,11 +1,11 @@
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QSpinBox, QLineEdit, QFrame, QMessageBox, QWidget, QGridLayout,
-    QScrollArea
+    QSpinBox, QDoubleSpinBox, QComboBox, QLineEdit, QFrame, QMessageBox,
+    QWidget, QGridLayout, QScrollArea
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont, QColor, QGuiApplication
-from typing import Optional, Callable, Tuple
+from typing import Optional, Callable, Tuple, Dict, Any
 from models.ticket import TicketDiario, DIAS_SEMANA_ES
 from models.vale import Vale
 from datetime import datetime
@@ -26,14 +26,16 @@ class DiaTicketDialog(QDialog):
         vale: Optional[Vale] = None,
         parent=None,
         on_save_callback: Optional[Callable] = None,
-        tiene_siguiente: bool = False
+        tiene_siguiente: bool = False,
+        taper_info: Optional[Dict[str, Any]] = None
     ):
         super().__init__(parent)
         self.ticket_diario = ticket_diario
         self.vale = vale
+        self.taper_info = taper_info or {}
         self.on_save_callback = on_save_callback
         self.tiene_siguiente = tiene_siguiente
-        self.setWindowTitle(f"Control Diario de Tickets y Vales — {ticket_diario.fecha}")
+        self.setWindowTitle(f"Control Diario de Tickets, Vales y Tapers — {ticket_diario.fecha}")
         screen = self.screen() or QGuiApplication.primaryScreen()
         if screen:
             avail = screen.availableGeometry()
@@ -78,6 +80,20 @@ class DiaTicketDialog(QDialog):
             }
             QSpinBox:focus {
                 border: 1px solid #38BDF8;
+                background-color: #0F172A;
+            }
+            QDoubleSpinBox, QComboBox {
+                background-color: #1F2937;
+                border: 1px solid #374151;
+                border-radius: 6px;
+                color: #F8FAFC;
+                font-size: 13px;
+                font-weight: 700;
+                padding: 5px 8px;
+                min-height: 30px;
+            }
+            QDoubleSpinBox:focus, QComboBox:focus {
+                border: 1px solid #FBBF24;
                 background-color: #0F172A;
             }
             QSpinBox::up-button {
@@ -353,6 +369,88 @@ class DiaTicketDialog(QDialog):
 
         card_layout.addLayout(sec3_layout)
 
+        # Row 3.5: Cuadro de Tapers del Día (Conteo, Pagos Efectivo/Yape y Gasto Delivery)
+        tapers_card = QFrame()
+        tapers_card.setStyleSheet(
+            "QFrame { background-color: #0F172A; border: 1px solid #F59E0B; "
+            "border-radius: 8px; padding: 8px; }"
+        )
+        tapers_ly = QVBoxLayout(tapers_card)
+        tapers_ly.setContentsMargins(10, 8, 10, 8)
+        tapers_ly.setSpacing(6)
+
+        h_tap_hdr = QHBoxLayout()
+        lbl_tap_hdr = QLabel("📦 Cuadro de Tapers del Día (Conteo, Pagos y Delivery):")
+        lbl_tap_hdr.setStyleSheet("color: #FBBF24; font-size: 12px; font-weight: 900; border: none;")
+        h_tap_hdr.addWidget(lbl_tap_hdr)
+        h_tap_hdr.addStretch()
+
+        for inc in [1, 5, 10]:
+            btn_t = QPushButton(f"+{inc}")
+            btn_t.setProperty("class", "QuickBtn")
+            btn_t.clicked.connect(lambda _, delta=inc: self._add_tapers(delta))
+            h_tap_hdr.addWidget(btn_t)
+        btn_dec_t = QPushButton("-1")
+        btn_dec_t.setProperty("class", "QuickBtn")
+        btn_dec_t.clicked.connect(lambda: self._add_tapers(-1))
+        h_tap_hdr.addWidget(btn_dec_t)
+        tapers_ly.addLayout(h_tap_hdr)
+
+        self.spn_tapers = QSpinBox()
+        self.spn_tapers.setRange(0, 9999)
+        self.spn_tapers.setSuffix(" tapers")
+        self.spn_tapers.valueChanged.connect(self._on_values_changed)
+        tapers_ly.addWidget(self.spn_tapers)
+
+        grid_tap = QGridLayout()
+        grid_tap.setSpacing(6)
+
+        lbl_tef = QLabel("💵 Cobro Efectivo:")
+        lbl_tef.setStyleSheet("color: #34D399; font-size: 11px; font-weight: 700; border: none;")
+        self.spn_taper_efectivo = QDoubleSpinBox()
+        self.spn_taper_efectivo.setRange(0.0, 999999.0)
+        self.spn_taper_efectivo.setDecimals(2)
+        self.spn_taper_efectivo.setPrefix("S/ ")
+        self.spn_taper_efectivo.valueChanged.connect(self._on_values_changed)
+
+        lbl_typ = QLabel("📱 Cobro Yape:")
+        lbl_typ.setStyleSheet("color: #A78BFA; font-size: 11px; font-weight: 700; border: none;")
+        self.spn_taper_yape = QDoubleSpinBox()
+        self.spn_taper_yape.setRange(0.0, 999999.0)
+        self.spn_taper_yape.setDecimals(2)
+        self.spn_taper_yape.setPrefix("S/ ")
+        self.spn_taper_yape.valueChanged.connect(self._on_values_changed)
+
+        lbl_deliv = QLabel("🛵 Gasto Delivery:")
+        lbl_deliv.setStyleSheet("color: #FCA5A5; font-size: 11px; font-weight: 700; border: none;")
+        self.spn_gasto_delivery = QDoubleSpinBox()
+        self.spn_gasto_delivery.setRange(0.0, 999999.0)
+        self.spn_gasto_delivery.setDecimals(2)
+        self.spn_gasto_delivery.setPrefix("S/ ")
+        self.spn_gasto_delivery.valueChanged.connect(self._on_values_changed)
+
+        lbl_med = QLabel("💳 Medio Delivery:")
+        lbl_med.setStyleSheet("color: #94A3B8; font-size: 11px; font-weight: 700; border: none;")
+        self.cmb_medio_delivery = QComboBox()
+        self.cmb_medio_delivery.addItems(["EFECTIVO", "YAPE", "TRANSFERENCIA"])
+        self.cmb_medio_delivery.currentIndexChanged.connect(self._on_values_changed)
+
+        grid_tap.addWidget(lbl_tef, 0, 0)
+        grid_tap.addWidget(self.spn_taper_efectivo, 1, 0)
+        grid_tap.addWidget(lbl_typ, 0, 1)
+        grid_tap.addWidget(self.spn_taper_yape, 1, 1)
+        grid_tap.addWidget(lbl_deliv, 2, 0)
+        grid_tap.addWidget(self.spn_gasto_delivery, 3, 0)
+        grid_tap.addWidget(lbl_med, 2, 1)
+        grid_tap.addWidget(self.cmb_medio_delivery, 3, 1)
+        tapers_ly.addLayout(grid_tap)
+
+        self.lbl_tapers_resumen = QLabel("📦 0 tapers | Cobrado: S/ 0.00 | Delivery: S/ 0.00")
+        self.lbl_tapers_resumen.setStyleSheet("color: #FDE68A; font-size: 11px; font-weight: 800; border: none;")
+        tapers_ly.addWidget(self.lbl_tapers_resumen)
+
+        card_layout.addWidget(tapers_card)
+
         # Row 4: Observación
         sec4_layout = QVBoxLayout()
         lbl_obs = QLabel("📝 Observación / Novedad del día:")
@@ -427,9 +525,36 @@ class DiaTicketDialog(QDialog):
         self.spn_vales_entregados.setValue(val_ent)
         self.spn_vales_canjeados.setValue(val_canj)
 
+        # Cargar tapers del día
+        cant_tap = int(self.taper_info.get("cantidad_tapers", 0) or 0)
+        tap_ef = float(self.taper_info.get("pago_efectivo", 0.0) or 0.0)
+        tap_yp = float(self.taper_info.get("pago_yape", 0.0) or 0.0)
+        tap_del = float(self.taper_info.get("gasto_delivery", 0.0) or 0.0)
+        tap_med = str(self.taper_info.get("medio_pago_gasto", "EFECTIVO") or "EFECTIVO").upper()
+
+        self.spn_tapers.setValue(cant_tap)
+        self.spn_taper_efectivo.setValue(tap_ef)
+        self.spn_taper_yape.setValue(tap_yp)
+        self.spn_gasto_delivery.setValue(tap_del)
+        idx_med = self.cmb_medio_delivery.findText(tap_med)
+        if idx_med >= 0:
+            self.cmb_medio_delivery.setCurrentIndex(idx_med)
+
         self.txt_obs.setText(td.observacion or (vl.observacion if vl else "") or "")
-        self._orig_values = (td.para_unidad or 0, td.local or 0, val_ent, val_canj)
-        self._tenia_datos_previos = any(v > 0 for v in self._orig_values)
+        self._orig_values = (
+            td.para_unidad or 0,
+            td.local or 0,
+            val_ent,
+            val_canj,
+            cant_tap,
+            round(tap_ef, 2),
+            round(tap_yp, 2),
+            round(tap_del, 2),
+            tap_med,
+        )
+        self._tenia_datos_previos = any(
+            (v > 0 if isinstance(v, (int, float)) else False) for v in self._orig_values
+        )
         self._on_values_changed()
 
     def _add_unidad(self, delta: int):
@@ -450,6 +575,10 @@ class DiaTicketDialog(QDialog):
 
     def _add_vales(self, delta: int):
         self._add_vales_canjeados(delta)
+
+    def _add_tapers(self, delta: int):
+        val = max(0, self.spn_tapers.value() + delta)
+        self.spn_tapers.setValue(val)
 
     def _on_values_changed(self):
         u = self.spn_unidad.value()
@@ -472,11 +601,28 @@ class DiaTicketDialog(QDialog):
             self.lbl_saldo_vales_value.setText(f"⚠️ Sobrecange: {abs(saldo_vales)} canjeados de más")
             self.lbl_saldo_vales_value.setStyleSheet("color: #F43F5E; font-size: 13px; font-weight: 900;")
 
+        # Resumen tapers y delivery
+        c_tap = self.spn_tapers.value()
+        ef_tap = self.spn_taper_efectivo.value()
+        yp_tap = self.spn_taper_yape.value()
+        tot_tap_cob = round(ef_tap + yp_tap, 2)
+        deliv_tap = self.spn_gasto_delivery.value()
+        neto_tap = round(tot_tap_cob - deliv_tap, 2)
+        med_tap = self.cmb_medio_delivery.currentText()
+        self.lbl_tapers_resumen.setText(
+            f"📦 {c_tap} tapers | Cobrado: S/ {tot_tap_cob:,.2f} (EF {ef_tap:,.2f} / YP {yp_tap:,.2f}) | "
+            f"Delivery: S/ {deliv_tap:,.2f} ({med_tap}) | Neto: S/ {neto_tap:,.2f}"
+        )
+
     def _commit_spinboxes(self):
         self.spn_unidad.interpretText()
         self.spn_local.interpretText()
         self.spn_vales_entregados.interpretText()
         self.spn_vales_canjeados.interpretText()
+        self.spn_tapers.interpretText()
+        self.spn_taper_efectivo.interpretText()
+        self.spn_taper_yape.interpretText()
+        self.spn_gasto_delivery.interpretText()
 
     def _obtener_ticket_modificado(self) -> TicketDiario:
         self._commit_spinboxes()
@@ -505,11 +651,35 @@ class DiaTicketDialog(QDialog):
         canj = self.spn_vales_canjeados.value()
         return ent, canj, ent - canj
 
+    def get_tapers_data(self) -> Dict[str, Any]:
+        self._commit_spinboxes()
+        ef = round(self.spn_taper_efectivo.value(), 2)
+        yp = round(self.spn_taper_yape.value(), 2)
+        deliv = round(self.spn_gasto_delivery.value(), 2)
+        return {
+            "cantidad_tapers": self.spn_tapers.value(),
+            "pago_efectivo": ef,
+            "pago_yape": yp,
+            "total_cobrado": round(ef + yp, 2),
+            "gasto_delivery": deliv,
+            "medio_pago_gasto": self.cmb_medio_delivery.currentText(),
+        }
+
     def _ejecutar_guardado(self):
         td = self._obtener_ticket_modificado()
+        tapers_data = self.get_tapers_data()
         if self.on_save_callback:
             sig = inspect.signature(self.on_save_callback)
-            if len(sig.parameters) >= 4:
+            n_params = len(sig.parameters)
+            if n_params >= 5:
+                self.on_save_callback(
+                    td,
+                    self.spn_vales_entregados.value(),
+                    self.spn_vales_canjeados.value(),
+                    self.get_motivo_ajuste(),
+                    tapers_data,
+                )
+            elif n_params >= 4:
                 self.on_save_callback(
                     td,
                     self.spn_vales_entregados.value(),
@@ -527,6 +697,11 @@ class DiaTicketDialog(QDialog):
             self.spn_local.value(),
             self.spn_vales_entregados.value(),
             self.spn_vales_canjeados.value(),
+            self.spn_tapers.value(),
+            round(self.spn_taper_efectivo.value(), 2),
+            round(self.spn_taper_yape.value(), 2),
+            round(self.spn_gasto_delivery.value(), 2),
+            self.cmb_medio_delivery.currentText(),
         )
         orig = getattr(self, "_orig_values", nuevos)
         if not getattr(self, "_tenia_datos_previos", False) or nuevos == orig:

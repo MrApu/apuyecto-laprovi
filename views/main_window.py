@@ -24,7 +24,6 @@ from views.observaciones_view import ObservacionesView
 from views.reportes_view import ReportesView
 from views.configuracion_view import ConfiguracionView
 from views.backup_view import BackupView
-from views.tapers_delivery_view import TapersDeliveryView
 from views.conciliacion_view import ConciliacionView
 from views.auditoria_view import AuditoriaView
 from views.usuarios_view import UsuariosView
@@ -296,7 +295,6 @@ class MainWindow(QMainWindow):
         self._add_nav_item(sec_ventas, "📈 Ventas Diarias (EF/YP)", 6, "Ventas & Gastos > Registro Diario de Ventas")
         self._add_nav_item(sec_ventas, "💸 Egresos (Compras/Gastos)", 7, "Ventas & Gastos > Compras, Gastos y Personal")
         self._add_nav_item(sec_ventas, "🍔 Consumo Fast Food", 9, "Ventas & Gastos > Control Consumo Fast Food")
-        self._add_nav_item(sec_ventas, "📦 Tapers y Delivery", 14, "Ventas & Gastos > Tapers y Delivery")
         nav_layout.addWidget(sec_ventas)
 
         # ==========================================
@@ -313,9 +311,9 @@ class MainWindow(QMainWindow):
         # GRUPO 5: CONTROL & SEGURIDAD (V2.0)
         # ==========================================
         sec_seguridad = CollapsibleCategory("Control & Seguridad", "🛡️", "5", is_expanded=True)
-        self._add_nav_item(sec_seguridad, "⚖️ Conciliación Operativa", 15, "Control & Seguridad > Conciliación de Operaciones")
-        self._add_nav_item(sec_seguridad, "📜 Auditoría de Cambios", 16, "Control & Seguridad > Auditoría Completa")
-        self._add_nav_item(sec_seguridad, "👥 Usuarios y Permisos PIN", 17, "Control & Seguridad > Usuarios y Roles PIN")
+        self._add_nav_item(sec_seguridad, "⚖️ Conciliación Operativa", 14, "Control & Seguridad > Conciliación de Operaciones")
+        self._add_nav_item(sec_seguridad, "📜 Auditoría de Cambios", 15, "Control & Seguridad > Auditoría Completa")
+        self._add_nav_item(sec_seguridad, "👥 Usuarios y Permisos PIN", 16, "Control & Seguridad > Usuarios y Roles PIN")
         nav_layout.addWidget(sec_seguridad)
 
         nav_layout.addStretch()
@@ -515,7 +513,6 @@ class MainWindow(QMainWindow):
         self.view_reportes = ReportesView()
         self.view_configuracion = ConfiguracionView()
         self.view_backup = BackupView()
-        self.view_tapers_delivery = TapersDeliveryView()
         self.view_conciliacion = ConciliacionView()
         self.view_auditoria = AuditoriaView()
         self.view_usuarios = UsuariosView()
@@ -534,10 +531,9 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.view_reportes)         # 11
         self.stacked.addWidget(self.view_configuracion)    # 12
         self.stacked.addWidget(self.view_backup)           # 13
-        self.stacked.addWidget(self.view_tapers_delivery)  # 14
-        self.stacked.addWidget(self.view_conciliacion)     # 15
-        self.stacked.addWidget(self.view_auditoria)        # 16
-        self.stacked.addWidget(self.view_usuarios)         # 17
+        self.stacked.addWidget(self.view_conciliacion)     # 14
+        self.stacked.addWidget(self.view_auditoria)        # 15
+        self.stacked.addWidget(self.view_usuarios)         # 16
 
         # Sincronización cruzada en tiempo real entre Vales, Calendario Tickets, Calendario Financiero y Dashboard
         self.view_vales.vales_actualizados.connect(self._sync_desde_vales)
@@ -558,10 +554,10 @@ class MainWindow(QMainWindow):
             self._refresh_single_view(cur_idx)
 
     def _sync_desde_calendario(self):
-        for idx in (0, 4, 8):
+        for idx in (0, 4, 8, 14):
             self._view_loaded_state.pop(idx, None)
         cur_idx = self.stacked.currentIndex()
-        if cur_idx in (0, 4, 8):
+        if cur_idx in (0, 4, 8, 14):
             self._refresh_single_view(cur_idx)
 
     def toggle_fullscreen(self):
@@ -710,14 +706,14 @@ class MainWindow(QMainWindow):
 
     def _cambiar_vista(self, index: int):
         prev_idx = self.stacked.currentIndex()
-        if index == 16:
+        if index == 15:
             actor = self.auth_service.require_permission(self, "ver_auditoria", "Consultar auditoría de cambios")
             if not actor:
                 if prev_idx in self.nav_buttons:
                     self.nav_buttons[prev_idx].setChecked(True)
                 self._actualizar_badge_sesion()
                 return
-        elif index == 17:
+        elif index == 16:
             actor = self.auth_service.require_permission(self, "gestionar_usuarios", "Gestionar usuarios y pines")
             if not actor:
                 if prev_idx in self.nav_buttons:

@@ -18,6 +18,7 @@ from services.ticket_service import TicketService
 from services.venta_service import VentaService
 from services.mes_service import MesService
 from services.cuenta_ticket_service import CuentaTicketService
+from services.taper_delivery_service import TaperDeliveryService
 from repositories.configuracion_repository import ConfiguracionRepository
 from views.components.toast import ToastManager
 from views.components.cobranzas_panel import CobranzasPanel
@@ -83,6 +84,11 @@ class FloatingTicketHoverPopup(QFrame):
         self.lbl_vales = QLabel()
         self.lbl_vales.setStyleSheet("color: #E2E8F0; font-size: 11px; font-weight: 700;")
         self.layout.addWidget(self.lbl_vales)
+
+        self.lbl_tapers_dia = QLabel()
+        self.lbl_tapers_dia.setStyleSheet("color: #FBBF24; font-size: 11px; font-weight: 700;")
+        self.lbl_tapers_dia.setWordWrap(True)
+        self.layout.addWidget(self.lbl_tapers_dia)
         self.layout.addWidget(self._divider())
 
         lbl_deb_hdr = QLabel("💰 COBRANZAS Y DEUDAS ACTIVAS")
@@ -127,7 +133,8 @@ class FloatingTicketHoverPopup(QFrame):
         deben_dia: List[Dict[str, Any]],
         pagaron_dia: List[Dict[str, Any]],
         deudores_globales: List[Any],
-        es_hoy: bool = False
+        es_hoy: bool = False,
+        taper_info: Optional[Dict[str, Any]] = None
     ):
         hoy_tag = "  [HOY]" if es_hoy else ""
         try:
@@ -146,6 +153,20 @@ class FloatingTicketHoverPopup(QFrame):
         saldo_v = v_ent - v_canj
         signo_v = "+" if saldo_v > 0 else ""
         self.lbl_vales.setText(f"  📤 Entregados: {v_ent}  |  📥 Canjeados: {v_canj}  |  ⚖️ Restantes: {signo_v}{saldo_v}")
+
+        ti = taper_info or {}
+        c_tap = int(ti.get("cantidad_tapers", 0) or 0)
+        t_ef = float(ti.get("pago_efectivo", 0.0) or 0.0)
+        t_yp = float(ti.get("pago_yape", 0.0) or 0.0)
+        t_del = float(ti.get("gasto_delivery", 0.0) or 0.0)
+        t_med = ti.get("medio_pago_gasto", "EFECTIVO")
+        if c_tap > 0 or t_ef > 0 or t_yp > 0 or t_del > 0:
+            self.lbl_tapers_dia.setText(
+                f"  📦 Tapers: {c_tap} u. | EF S/ {t_ef:,.2f} · Yape S/ {t_yp:,.2f} | Deliv: S/ {t_del:,.2f} ({t_med})"
+            )
+            self.lbl_tapers_dia.setVisible(True)
+        else:
+            self.lbl_tapers_dia.setVisible(False)
 
         if deben_dia:
             tot_tk_deb = sum(int(d.get("tickets", 0) or 0) for d in deben_dia)
@@ -209,11 +230,13 @@ class DiaTicketGridCell(QFrame):
         pagaron_dia: Optional[List[Dict[str, Any]]] = None,
         deudores_globales: Optional[List[Any]] = None,
         popup: Optional[FloatingTicketHoverPopup] = None,
-        parent=None
+        parent=None,
+        taper_info: Optional[Dict[str, Any]] = None
     ):
         super().__init__(parent)
         self.ticket_diario = ticket_diario
         self.vale = vale
+        self.taper_info = taper_info or {}
         self.dia_num = dia_num
         self.es_otro_mes = es_otro_mes
         self.es_hoy = es_hoy
@@ -254,6 +277,9 @@ class DiaTicketGridCell(QFrame):
         v_ent = vl.vales_entregados if vl else 0
         v_canj = vl.vales_consumidos if vl else (td.vales_policiales if td else 0)
         has_vales = (v_ent > 0 or v_canj > 0)
+        c_tap = int(self.taper_info.get("cantidad_tapers", 0) or 0)
+        cob_tap = float(self.taper_info.get("total_cobrado", 0.0) or 0.0)
+        has_tapers = (c_tap > 0 or cob_tap > 0 or float(self.taper_info.get("gasto_delivery", 0.0) or 0.0) > 0)
         has_obs = bool(td.observacion and td.observacion.strip()) if td else False
 
         if self.es_hoy:
@@ -264,8 +290,8 @@ class DiaTicketGridCell(QFrame):
             border_color = "#EF4444"
             bg_color = "#170F14"
             border_width = "1px"
-        elif tot > 0:
-            border_color = "#38BDF8" if tot >= 20 else "#0284C7"
+        elif tot > 0 or has_tapers:
+            border_color = "#38BDF8" if tot >= 20 else ("#F59E0B" if has_tapers and tot == 0 else "#0284C7")
             bg_color = "#0F172A"
             border_width = "1px"
         else:
@@ -362,10 +388,15 @@ class DiaTicketGridCell(QFrame):
             lbl_pg = QLabel(f"💵 {tot_tk_pag} tk pag.")
             lbl_pg.setStyleSheet("color: #34D399; font-size: 10px; font-weight: 700;")
             layout.addWidget(lbl_pg)
-        else:
+        elif not has_tapers:
             lbl_vacio = QLabel("Sin tickets")
             lbl_vacio.setStyleSheet("color: #475569; font-size: 10px; font-style: italic;")
             layout.addWidget(lbl_vacio)
+
+        if has_tapers:
+            lbl_tap = QLabel(f"📦 {c_tap} tap" + (f" · S/{cob_tap:,.0f}" if cob_tap > 0 else ""))
+            lbl_tap.setStyleSheet("background-color: #451A03; color: #FDE68A; border: 1px solid #B45309; padding: 1px 5px; border-radius: 4px; font-size: 9px; font-weight: 800;")
+            layout.addWidget(lbl_tap)
 
         layout.addStretch()
 
@@ -404,7 +435,8 @@ class DiaTicketGridCell(QFrame):
                     self.deben_dia,
                     self.pagaron_dia,
                     self.deudores_globales,
-                    es_hoy=self.es_hoy
+                    es_hoy=self.es_hoy,
+                    taper_info=self.taper_info
                 )
                 self._position_popup_safe()
                 self.popup.show()
@@ -446,6 +478,7 @@ class CalendarioView(QWidget):
         self.venta_service = VentaService()
         self.mes_service = MesService()
         self.cuenta_service = CuentaTicketService()
+        self.taper_service = TaperDeliveryService()
         self.config_repo = ConfiguracionRepository()
 
         hoy = datetime.now()
@@ -456,6 +489,7 @@ class CalendarioView(QWidget):
         self.diarios_map: Dict[str, TicketDiario] = {}
         self.con_vales: List[Dict[str, Any]] = []
         self.vales_map: Dict[str, Vale] = {}
+        self.tapers_map: Dict[str, Dict[str, Any]] = {}
         self.deben_por_fecha: Dict[str, List[Dict[str, Any]]] = {}
         self.pagaron_por_fecha: Dict[str, List[Dict[str, Any]]] = {}
         self.deudores_activos: List[Any] = []
@@ -609,6 +643,62 @@ class CalendarioView(QWidget):
         kpi_layout.addWidget(self.card_tarifa)
         layout.addLayout(kpi_layout)
 
+        # 2.5 Cuadro de Datos de Tapers y Delivery del Mes (integrado en Calendario Tickets)
+        self.cuadro_tapers = QFrame()
+        self.cuadro_tapers.setStyleSheet(
+            "QFrame { background-color: #141414; border: 1px solid #3F3F46; "
+            "border-left: 4px solid #F59E0B; border-radius: 8px; }"
+        )
+        tap_box = QHBoxLayout(self.cuadro_tapers)
+        tap_box.setContentsMargins(12, 7, 12, 7)
+        tap_box.setSpacing(14)
+
+        lbl_tap_title = QLabel("📦 CUADRO TAPERS (MES):")
+        lbl_tap_title.setStyleSheet("color: #FBBF24; font-size: 11px; font-weight: 900; border: none;")
+        tap_box.addWidget(lbl_tap_title)
+
+        self.lbl_tap_total = QLabel("🍱 0 u.")
+        self.lbl_tap_total.setStyleSheet("color: #FDE68A; font-size: 12px; font-weight: 900; border: none;")
+        tap_box.addWidget(self.lbl_tap_total)
+
+        self.lbl_tap_ef = QLabel("💵 EF: S/ 0.00")
+        self.lbl_tap_ef.setStyleSheet("color: #34D399; font-size: 12px; font-weight: 800; border: none;")
+        tap_box.addWidget(self.lbl_tap_ef)
+
+        self.lbl_tap_yp = QLabel("📱 Yape: S/ 0.00")
+        self.lbl_tap_yp.setStyleSheet("color: #A78BFA; font-size: 12px; font-weight: 800; border: none;")
+        tap_box.addWidget(self.lbl_tap_yp)
+
+        self.lbl_tap_deliv = QLabel("🛵 Delivery: S/ 0.00")
+        self.lbl_tap_deliv.setStyleSheet("color: #FCA5A5; font-size: 12px; font-weight: 800; border: none;")
+        tap_box.addWidget(self.lbl_tap_deliv)
+
+        self.lbl_tap_neto = QLabel("⚖️ Neto: S/ 0.00")
+        self.lbl_tap_neto.setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: 900; border: none;")
+        tap_box.addWidget(self.lbl_tap_neto)
+
+        tap_box.addStretch()
+
+        self.btn_tapers_hoy = QPushButton("📦 Registrar Tapers (Día)")
+        self.btn_tapers_hoy.setCursor(Qt.PointingHandCursor)
+        self.btn_tapers_hoy.setStyleSheet(
+            "background-color: #B45309; color: #FFFFFF; font-weight: 800; "
+            "font-size: 11px; padding: 5px 10px; border-radius: 5px; border: none;"
+        )
+        self.btn_tapers_hoy.clicked.connect(self._abrir_dialogo_tapers_hoy)
+        tap_box.addWidget(self.btn_tapers_hoy)
+
+        btn_wa_tapers = QPushButton("📲 WhatsApp Tapers")
+        btn_wa_tapers.setCursor(Qt.PointingHandCursor)
+        btn_wa_tapers.setStyleSheet(
+            "background-color: #065F46; color: #FFFFFF; font-weight: 800; "
+            "font-size: 11px; padding: 5px 10px; border-radius: 5px; border: none;"
+        )
+        btn_wa_tapers.clicked.connect(self._copiar_whatsapp_tapers)
+        tap_box.addWidget(btn_wa_tapers)
+
+        layout.addWidget(self.cuadro_tapers)
+
         # 3. Stacked Area for Views (0: Grid, 1: List, 2: Vales, 3: Cobranzas)
         self.stack = QStackedWidget()
 
@@ -718,9 +808,10 @@ class CalendarioView(QWidget):
         l.addLayout(tb)
 
         self.table = QTableWidget()
-        self.table.setColumnCount(8)
+        self.table.setColumnCount(9)
         self.table.setHorizontalHeaderLabels([
-            "Fecha", "Día", "Para Unidad (*)", "Local (*)", "Total Policías (Calc)", "Vales Canjeados", "Observación", "Acción"
+            "Fecha", "Día", "Para Unidad (*)", "Local (*)", "Total Policías (Calc)",
+            "Vales Canjeados", "📦 Tapers", "Observación", "Acción"
         ])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -728,9 +819,10 @@ class CalendarioView(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.Fixed)
-        self.table.setColumnWidth(7, 95)
+        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.Fixed)
+        self.table.setColumnWidth(8, 95)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.cellDoubleClicked.connect(self._on_table_cell_double_clicked)
@@ -918,6 +1010,15 @@ class CalendarioView(QWidget):
         self.diarios_map = {d.fecha: d for d in self.diarios}
         self.con_vales = self.ticket_service.get_calendario_con_vales(anio, mes, local_id=local)
         self.vales_map = {d["fecha"]: d["vale"] for d in self.con_vales if d.get("vale")}
+        self.tapers_map = self.taper_service.get_mapa_mes(anio, mes, local_id=local)
+        res_tap = self.taper_service.get_resumen_mes(anio, mes, local_id=local)
+
+        if hasattr(self, "lbl_tap_total"):
+            self.lbl_tap_total.setText(f"🍱 {res_tap['total_tapers']:,} u.")
+            self.lbl_tap_ef.setText(f"💵 EF: S/ {res_tap['pago_efectivo']:,.2f}")
+            self.lbl_tap_yp.setText(f"📱 Yape: S/ {res_tap['pago_yape']:,.2f}")
+            self.lbl_tap_deliv.setText(f"🛵 Delivery: S/ {res_tap['gasto_delivery']:,.2f}")
+            self.lbl_tap_neto.setText(f"⚖️ Neto: S/ {res_tap['balance_neto']:,.2f}")
 
         # Cargar deudas pendientes vía FIFO (si ya pagó otro día, desaparece!) y pagos del mes
         num_dias = calendar.monthrange(anio, mes)[1]
@@ -1011,7 +1112,8 @@ class CalendarioView(QWidget):
                         deben_dia=self.deben_por_fecha.get(fecha_str, []),
                         pagaron_dia=self.pagaron_por_fecha.get(fecha_str, []),
                         deudores_globales=self.deudores_activos,
-                        popup=self.popup_hover
+                        popup=self.popup_hover,
+                        taper_info=self.tapers_map.get(fecha_str)
                     )
                     cell.doubleClicked.connect(self._abrir_dialogo_edicion)
 
@@ -1062,10 +1164,17 @@ class CalendarioView(QWidget):
             sb_vales.setValue(val_canj)
             self.table.setCellWidget(r, 5, sb_vales)
 
+            ti = self.tapers_map.get(td.fecha, {})
+            cant_tap = int(ti.get("cantidad_tapers", 0) or 0)
+            sb_tapers = QSpinBox()
+            sb_tapers.setRange(0, 9999)
+            sb_tapers.setValue(cant_tap)
+            self.table.setCellWidget(r, 6, sb_tapers)
+
             txt_obs = QLineEdit()
             if td.observacion:
                 txt_obs.setText(td.observacion)
-            self.table.setCellWidget(r, 6, txt_obs)
+            self.table.setCellWidget(r, 7, txt_obs)
 
             btn_edit_dia = QPushButton("✏️ Editar")
             btn_edit_dia.setCursor(Qt.PointingHandCursor)
@@ -1087,13 +1196,16 @@ class CalendarioView(QWidget):
             """)
             f_val = td.fecha
             btn_edit_dia.clicked.connect(lambda ch, f=f_val: self._abrir_dialogo_edicion(f))
-            self.table.setCellWidget(r, 7, btn_edit_dia)
+            self.table.setCellWidget(r, 8, btn_edit_dia)
 
             self.spin_widgets[r] = {
                 "unidad": sb_unidad,
                 "local": sb_local,
                 "vales": sb_vales,
                 "vales_entregados": vl.vales_entregados if vl else 0,
+                "tapers": sb_tapers,
+                "tapers_orig": cant_tap,
+                "taper_info": ti,
                 "obs": txt_obs
             }
 
@@ -1130,7 +1242,13 @@ class CalendarioView(QWidget):
         num_dias = calendar.monthrange(dt.year, dt.month)[1]
         tiene_siguiente = dt.day < num_dias
 
-        def _guardar_callback(ticket_mod: TicketDiario, val_ent: int = 0, val_canj: int = 0, motivo_ajuste: Optional[str] = None):
+        def _guardar_callback(
+            ticket_mod: TicketDiario,
+            val_ent: int = 0,
+            val_canj: int = 0,
+            motivo_ajuste: Optional[str] = None,
+            tapers_data: Optional[Dict[str, Any]] = None,
+        ):
             from services.auth_service import AuthService
             actor = AuthService(db=self.ticket_service.repo.db).get_active_user()
             ok, msg = self.ticket_service.guardar_ticket_y_vales(
@@ -1146,11 +1264,30 @@ class CalendarioView(QWidget):
                 rol=actor.rol
             )
             if ok:
+                tap_msg = ""
+                if tapers_data is not None:
+                    self.taper_service.guardar_o_actualizar_dia(
+                        fecha=ticket_mod.fecha,
+                        cantidad_tapers=int(tapers_data.get("cantidad_tapers", 0) or 0),
+                        pago_efectivo=float(tapers_data.get("pago_efectivo", 0.0) or 0.0),
+                        pago_yape=float(tapers_data.get("pago_yape", 0.0) or 0.0),
+                        gasto_delivery=float(tapers_data.get("gasto_delivery", 0.0) or 0.0),
+                        medio_pago_gasto=str(tapers_data.get("medio_pago_gasto", "EFECTIVO") or "EFECTIVO"),
+                        local_id=self.current_local,
+                        observacion=ticket_mod.observacion,
+                        usuario=actor.username,
+                        rol=actor.rol,
+                        motivo=motivo_ajuste,
+                    )
+                    c_tp = int(tapers_data.get("cantidad_tapers", 0) or 0)
+                    if c_tp > 0 or float(tapers_data.get("total_cobrado", 0.0) or 0.0) > 0:
+                        tap_msg = f" | Tapers: {c_tp} u."
+
                 self.venta_service.sincronizar_desde_calendario(ticket_mod.fecha)
                 rest = val_ent - val_canj
                 signo = "+" if rest > 0 else ""
                 ToastManager.show_success(
-                    f"Guardado {ticket_mod.fecha}: {ticket_mod.total_policias} tickets (U:{ticket_mod.para_unidad} + L:{ticket_mod.local}) | Vales: {val_ent} ent, {val_canj} canj ({signo}{rest} rest)",
+                    f"Guardado {ticket_mod.fecha}: {ticket_mod.total_policias} tickets (U:{ticket_mod.para_unidad} + L:{ticket_mod.local}) | Vales: {val_ent} ent, {val_canj} canj ({signo}{rest} rest){tap_msg}",
                     self
                 )
                 self.cargar_datos()
@@ -1163,7 +1300,8 @@ class CalendarioView(QWidget):
             vale=vl,
             parent=self,
             on_save_callback=_guardar_callback,
-            tiene_siguiente=tiene_siguiente
+            tiene_siguiente=tiene_siguiente,
+            taper_info=self.tapers_map.get(fecha_str)
         )
 
         dlg.siguiente_dia_solicitado.connect(self._abrir_siguiente_dia)
@@ -1348,6 +1486,8 @@ class CalendarioView(QWidget):
             pass
 
     def _on_guardar_todo_lista(self):
+        from services.auth_service import AuthService
+        actor = AuthService(db=self.ticket_service.repo.db).get_active_user()
         guardados = 0
         for r, td in enumerate(self.diarios):
             w = self.spin_widgets.get(r)
@@ -1365,14 +1505,59 @@ class CalendarioView(QWidget):
                     vales_entregados=v_ent,
                     vales_canjeados=v,
                     local_id=self.current_local,
-                    observacion=obs
+                    observacion=obs,
+                    usuario=actor.username,
+                    rol=actor.rol,
                 )
+                cant_tap = w["tapers"].value() if "tapers" in w else 0
+                if cant_tap != w.get("tapers_orig", 0):
+                    ti = w.get("taper_info") or {}
+                    self.taper_service.guardar_o_actualizar_dia(
+                        fecha=td.fecha,
+                        cantidad_tapers=cant_tap,
+                        pago_efectivo=float(ti.get("pago_efectivo", 0.0) or 0.0),
+                        pago_yape=float(ti.get("pago_yape", 0.0) or 0.0),
+                        gasto_delivery=float(ti.get("gasto_delivery", 0.0) or 0.0),
+                        medio_pago_gasto=str(ti.get("medio_pago_gasto", "EFECTIVO") or "EFECTIVO"),
+                        local_id=self.current_local,
+                        observacion=obs,
+                        usuario=actor.username,
+                        rol=actor.rol,
+                    )
                 self.venta_service.sincronizar_desde_calendario(td.fecha)
                 guardados += 1
 
         ToastManager.show_success(f"Se guardaron y cuadraron los {guardados} días del mes.", self)
         self.cargar_datos()
         self.datos_actualizados.emit()
+
+    def _abrir_dialogo_tapers_hoy(self):
+        hoy_str = date.today().strftime("%Y-%m-%d")
+        if hoy_str in self.diarios_map:
+            self._abrir_dialogo_edicion(hoy_str)
+        elif self.diarios:
+            self._abrir_dialogo_edicion(self.diarios[0].fecha)
+
+    def _copiar_whatsapp_tapers(self):
+        res = self.taper_service.get_resumen_mes(self.current_anio, self.current_mes, self.current_local)
+        sede = LOCAL_NAMES.get(self.current_local, self.current_local.upper())
+        signo = "+" if res["balance_neto"] > 0 else ""
+        txt = (
+            f"📦 *CONTROL DE TAPERS Y DELIVERY — {sede}*\n"
+            f"📅 *Período:* {self.current_mes:02d}/{self.current_anio}\n"
+            f"───────────────────────────\n"
+            f"🍱 *Tapers Enviados:* {res['total_tapers']:,} unidades\n"
+            f"💵 *Pagos en Efectivo:* S/ {res['pago_efectivo']:,.2f}\n"
+            f"📱 *Pagos en Yape:* S/ {res['pago_yape']:,.2f}\n"
+            f"💰 *Total Cobrado Tapers:* S/ {res['total_cobrado']:,.2f}\n"
+            f"───────────────────────────\n"
+            f"🛵 *Gasto Delivery:* S/ {res['gasto_delivery']:,.2f} "
+            f"(EF S/ {res['gasto_delivery_efectivo']:,.2f} | YP S/ {res['gasto_delivery_yape']:,.2f})\n"
+            f"⚖️ *BALANCE NETO TAPERS:* {signo}S/ {res['balance_neto']:,.2f}\n"
+            f"🌟 *LA PROVINCIAL* — Calendario Tickets & Tapers"
+        )
+        QApplication.clipboard().setText(txt)
+        ToastManager.show_success("Resumen de Tapers y Delivery copiado para WhatsApp", self)
 
     def _abrir_configuracion(self):
         dlg = ConfiguracionPolicialDialog(parent=self)

@@ -373,13 +373,51 @@ def test_tapers_delivery_y_conciliacion_operativa():
     assert rt["deudores_pendientes_tickets"] == 3
     assert any(df["tipo"] == "TICKETS_CAL_VS_VENTAS" for df in rep["diferencias"])
 
-    # Verificar vistas UI de TapersDeliveryView y ConciliacionView cargando datos sin errores
-    from views.tapers_delivery_view import TapersDeliveryView
+    # Verificar Cuadro de Tapers integrado en CalendarioView y Modal DiaTicketDialog + ConciliacionView
+    from views.calendario_view import CalendarioView, FloatingTicketHoverPopup
+    from views.dialogs.dia_ticket_dialog import DiaTicketDialog
     from views.conciliacion_view import ConciliacionView
-    vt = TapersDeliveryView()
-    vt.set_periodo(2026, 12)
-    vt.set_local("restaurante")
-    assert vt.table.rowCount() == 1
+
+    v_cal = CalendarioView()
+    v_cal.set_local("restaurante")
+    v_cal.set_periodo(2026, 12)
+    assert "20 u." in v_cal.lbl_tap_total.text()
+    assert "180.00" in v_cal.lbl_tap_ef.text()
+    assert "120.00" in v_cal.lbl_tap_yp.text()
+    assert "25.00" in v_cal.lbl_tap_deliv.text()
+
+    popup = FloatingTicketHoverPopup()
+    td_05 = v_cal.diarios_map["2026-12-05"]
+    popup.set_data(td_05, None, "RESTAURANTE", [], [], [], taper_info=v_cal.tapers_map.get("2026-12-05"))
+    assert "Tapers: 20 u." in popup.lbl_tapers_dia.text()
+
+    # Guardar tapers desde el modal DiaTicketDialog hacia backend
+    td_06 = v_cal.diarios_map["2026-12-06"]
+    capturado = {}
+
+    def _on_modal_save(t_mod, v_ent, v_canj, mot, tap_d):
+        capturado["tap_d"] = tap_d
+        td_srv.guardar_o_actualizar_dia(
+            fecha=t_mod.fecha,
+            cantidad_tapers=tap_d["cantidad_tapers"],
+            pago_efectivo=tap_d["pago_efectivo"],
+            pago_yape=tap_d["pago_yape"],
+            gasto_delivery=tap_d["gasto_delivery"],
+            medio_pago_gasto=tap_d["medio_pago_gasto"],
+            local_id="restaurante",
+            usuario="personal",
+            rol=ROL_PERSONAL,
+        )
+
+    dlg_tap = DiaTicketDialog(ticket_diario=td_06, on_save_callback=_on_modal_save)
+    dlg_tap.spn_tapers.setValue(7)
+    dlg_tap.spn_taper_efectivo.setValue(45.0)
+    dlg_tap.spn_taper_yape.setValue(60.0)
+    dlg_tap.spn_gasto_delivery.setValue(12.0)
+    dlg_tap.cmb_medio_delivery.setCurrentText("YAPE")
+    dlg_tap._ejecutar_guardado()
+    assert capturado["tap_d"]["cantidad_tapers"] == 7
+    assert td_srv.get_resumen_mes(2026, 12, "restaurante")["total_tapers"] == 27
 
     vc = ConciliacionView()
     vc.set_periodo(2026, 12)
@@ -397,14 +435,15 @@ def test_main_window_v2_boots_directly_without_login_gate():
     try:
         # Sesión arranca en Personal Autorizado sin pedir login modal al abrir
         assert AuthService.get_active_user(win.db).rol == ROL_PERSONAL
+        assert not hasattr(win, "view_tapers_delivery")
         assert 0 in win.nav_buttons
         assert 2 in win.nav_buttons
         assert 5 not in win.nav_buttons
         assert 8 in win.nav_buttons
-        assert 14 in win.nav_buttons  # Tapers y Delivery
-        assert 15 in win.nav_buttons  # Conciliación Operativa
-        assert 16 in win.nav_buttons  # Auditoría Completa
-        assert 17 in win.nav_buttons  # Usuarios y Permisos PIN
-        assert win.stacked.count() == 18
+        assert 14 in win.nav_buttons  # Conciliación Operativa
+        assert 15 in win.nav_buttons  # Auditoría Completa
+        assert 16 in win.nav_buttons  # Usuarios y Permisos PIN
+        assert 17 not in win.nav_buttons
+        assert win.stacked.count() == 17
     finally:
         win.close()

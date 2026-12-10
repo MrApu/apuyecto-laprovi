@@ -155,3 +155,55 @@ class TaperDeliveryRepository:
             "gasto_delivery_yape": float(r["tot_gasto_yp"] or 0.0) if r else 0.0,
             "balance_neto": round(tot_cob - tot_gasto, 2),
         }
+
+    def get_activos_by_fecha(self, fecha: str, local_id: Optional[str] = None) -> List[TaperDelivery]:
+        query = "SELECT * FROM tapers_delivery WHERE fecha = ? AND COALESCE(estado, 'ACTIVO') = 'ACTIVO'"
+        params: List[Any] = [fecha]
+        if local_id and local_id != LOCAL_CONSOLIDADO:
+            query += " AND local_id = ?"
+            params.append(local_id)
+        query += " ORDER BY id ASC"
+        return [self._row_to_entity(r) for r in self.db.execute_query(query, tuple(params))]
+
+    def get_mapa_mes(self, anio: int, mes: int, local_id: Optional[str] = None) -> Dict[str, Dict[str, Any]]:
+        prefix = f"{anio:04d}-{mes:02d}-%"
+        query = """
+            SELECT fecha,
+                   COALESCE(SUM(cantidad_tapers), 0) as cant_tapers,
+                   COALESCE(SUM(pago_efectivo), 0.0) as pago_ef,
+                   COALESCE(SUM(pago_yape), 0.0) as pago_yp,
+                   COALESCE(SUM(total_cobrado), 0.0) as tot_cobrado,
+                   COALESCE(SUM(gasto_delivery), 0.0) as gasto_deliv,
+                   MAX(medio_pago_gasto) as medio_gasto,
+                   GROUP_CONCAT(descripcion, ' | ') as descripcion,
+                   MAX(id) as last_id
+            FROM tapers_delivery
+            WHERE fecha LIKE ? AND COALESCE(estado, 'ACTIVO') = 'ACTIVO'
+        """
+        params: List[Any] = [prefix]
+        if local_id and local_id != LOCAL_CONSOLIDADO:
+            query += " AND local_id = ?"
+            params.append(local_id)
+        query += " GROUP BY fecha ORDER BY fecha ASC"
+        rows = self.db.execute_query(query, tuple(params))
+
+        mapa: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            cant = int(r["cant_tapers"] or 0)
+            ef = round(float(r["pago_ef"] or 0.0), 2)
+            yp = round(float(r["pago_yp"] or 0.0), 2)
+            cob = round(float(r["tot_cobrado"] or 0.0), 2)
+            gasto = round(float(r["gasto_deliv"] or 0.0), 2)
+            mapa[r["fecha"]] = {
+                "fecha": r["fecha"],
+                "cantidad_tapers": cant,
+                "pago_efectivo": ef,
+                "pago_yape": yp,
+                "total_cobrado": cob,
+                "gasto_delivery": gasto,
+                "medio_pago_gasto": (r["medio_gasto"] or "EFECTIVO").upper(),
+                "descripcion": r["descripcion"] or "",
+                "balance_neto": round(cob - gasto, 2),
+                "last_id": r["last_id"],
+            }
+        return mapa
