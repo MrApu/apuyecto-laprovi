@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QMessageBox,
     QFrame, QScrollArea, QDialog, QSizePolicy, QButtonGroup, QApplication
 )
-from PySide6.QtCore import Qt, QPoint
+from PySide6.QtCore import Qt, QPoint, Signal
 from PySide6.QtGui import QColor, QFont, QCursor
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -17,10 +17,12 @@ import numpy as np
 
 from services.financiero_service import FinancieroService
 from services.mes_service import MesService
+from services.taper_delivery_service import TaperDeliveryService
 from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, LOCAL_NAMES
 from models.ticket import DIAS_SEMANA_ES
 from views.components.toast import ToastManager
 from views.dialogs.detalle_dia_dialog import DetalleDiaDialog
+from views.dialogs.whatsapp_diario_dialog import WhatsAppDiarioDialog
 
 class FloatingMiniReportPopup(QFrame):
     """
@@ -229,6 +231,8 @@ class DayTileWidget(QFrame):
     """
     Celda de día en la cuadrícula del calendario con interactividad hover y doble clic drill-down.
     """
+    clicked = Signal(str)
+
     def __init__(self, anio: int, mes: int, dia: int, local_id: str, data: Optional[Dict[str, Any]], sede_name: str, popup: FloatingMiniReportPopup, parent=None, on_updated=None):
         super().__init__(parent)
         self.anio = anio
@@ -398,6 +402,11 @@ class DayTileWidget(QFrame):
 
         self.popup.move(target_pos)
 
+    def mousePressEvent(self, event):
+        if self.dia:
+            self.clicked.emit(f"{self.anio:04d}-{self.mes:02d}-{self.dia:02d}")
+        super().mousePressEvent(event)
+
     def mouseDoubleClickEvent(self, event):
         if self.dia:
             if self.popup:
@@ -509,12 +518,15 @@ class CalendarioFinancieroView(QWidget):
         super().__init__(parent)
         self.financiero_service = financiero_service or FinancieroService()
         self.mes_service = mes_service or MesService()
+        self.taper_service = TaperDeliveryService()
         self.current_local = LOCAL_RESTAURANTE
         hoy = datetime.now()
         self.current_year = hoy.year
         self.current_month = hoy.month
         self.cached_dias: List[Dict[str, Any]] = []
         self.cached_resumen: Dict[str, Any] = {}
+        self.tapers_map: Dict[str, Dict[str, Any]] = {}
+        self.selected_fecha: Optional[str] = None
         self._grid_dirty = True
         self._table_dirty = True
 
@@ -574,6 +586,27 @@ class CalendarioFinancieroView(QWidget):
         header.addWidget(self.lbl_local_badge)
 
         header.addStretch()
+
+        # Botón Enviar Reporte Diario por WhatsApp
+        self.btn_enviar_wa_diario = QPushButton("📲 Enviar Reporte Diario WhatsApp")
+        self.btn_enviar_wa_diario.setToolTip("Generar, previsualizar y enviar por WhatsApp el reporte financiero diario")
+        self.btn_enviar_wa_diario.setCursor(Qt.PointingHandCursor)
+        self.btn_enviar_wa_diario.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #065F46, stop:1 #059669);
+                color: #FFFFFF;
+                border: 1px solid #34D399;
+                border-radius: 6px;
+                padding: 6px 12px;
+                font-weight: 800;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #047857, stop:1 #10B981);
+                border: 1px solid #6EE7B7;
+            }
+        """)
+        self.btn_enviar_wa_diario.clicked.connect(lambda: self._abrir_enviar_whatsapp_diario())
+        header.addWidget(self.btn_enviar_wa_diario)
 
         # Botón Copiar WhatsApp Mes
         self.btn_whatsapp_mes = QPushButton("📲 WhatsApp Mes")
@@ -733,6 +766,7 @@ class CalendarioFinancieroView(QWidget):
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.cellClicked.connect(self._on_table_cell_clicked)
         self.table.doubleClicked.connect(self._on_table_double_clicked)
         self.table.setVisible(False)
         main_layout.addWidget(self.table)
@@ -783,7 +817,14 @@ class CalendarioFinancieroView(QWidget):
             dlg.exec()
             self.refresh_data()
 
-    def _copiar_whatsapp_dia(self, d: Dict[str, Any]):
+    def _on_tile_clicked(self, fecha_str: str):
+        self.selected_fecha = fecha_str
+
+    def _on_table_cell_clicked(self, row: int, col: int):
+        if 0 <= row < len(self.cached_dias):
+            self.selected_fecha = self.cached_dias[row].get("fecha")
+
+    def _formatear_reporte_diario(self, d: Dict[str, Any]) -> str:
         sede_name = LOCAL_NAMES.get(self.current_local, self.current_local.upper())
         fecha_str = d.get("fecha", "")
         dia_sem = d.get("dia_semana", "")
@@ -811,7 +852,17 @@ class CalendarioFinancieroView(QWidget):
         if deben_list:
             texto_deben = "\n".join([f"    • {p.get('nombre') or p.get('policia', 'Policía')}: {p.get('tickets', 0)} tk (S/ {p.get('monto', 0):.2f})" for p in deben_list])
 
-        texto = (
+        taper_bloque = ""
+        ti = getattr(self, "tapers_map", {}).get(fecha_str)
+        if ti and (ti.get("cantidad_tapers", 0) > 0 or ti.get("total_cobrado", 0.0) > 0 or ti.get("gasto_delivery", 0.0) > 0):
+            taper_bloque = (
+                "───────────────────────────\n"
+                f"📦 *TAPERS Y DELIVERY:* {ti.get('cantidad_tapers', 0)} u. | "
+                f"EF S/ {ti.get('pago_efectivo', 0.0):,.2f} · YP S/ {ti.get('pago_yape', 0.0):,.2f} | "
+                f"Deliv: S/ {ti.get('gasto_delivery', 0.0):,.2f} ({ti.get('medio_pago_gasto', 'EFECTIVO')})\n"
+            )
+
+        return (
             f"🌟 *REPORTE FINANCIERO Y TICKETS DEL DÍA — {sede_name.upper()}*\n"
             f"📅 *Fecha:* {dia_sem.upper()} {fecha_str}\n"
             f"───────────────────────────\n"
@@ -820,6 +871,7 @@ class CalendarioFinancieroView(QWidget):
             f"  • Yape / Digital: S/ {yape:,.2f}\n"
             f"👮 *SOLO TICKETS PNP:* {cant_tk} tickets = S/ {v_tk:,.2f}\n"
             f"📈 *TOTAL VENTA GENERAL:* S/ {v_tot:,.2f}\n"
+            f"{taper_bloque}"
             f"───────────────────────────\n"
             f"💸 *EGRESOS DEL DÍA:* S/ {e_tot:,.2f}\n"
             f"  • Compras / Insumos: S/ {compras:,.2f}\n"
@@ -833,8 +885,38 @@ class CalendarioFinancieroView(QWidget):
             f"  🔴 *Deben Tickets:*\n{texto_deben}\n"
             f"🌟 *LA PROVINCIAL* — Sistema de Control"
         )
+
+    def _copiar_whatsapp_dia(self, d: Dict[str, Any]):
+        texto = self._formatear_reporte_diario(d)
         QApplication.clipboard().setText(texto)
-        ToastManager.show_success(f"¡Reporte del día {fecha_str} copiado para WhatsApp!", self)
+        ToastManager.show_success(f"¡Reporte del día {d.get('fecha', '')} copiado para WhatsApp!", self)
+
+    def _abrir_enviar_whatsapp_diario(self, fecha_inicial: Optional[str] = None):
+        if not self.cached_dias:
+            self.refresh_data()
+        dias_map = {d["fecha"]: d for d in self.cached_dias}
+        hoy_str = date.today().strftime("%Y-%m-%d")
+        fechas = [
+            (
+                d["fecha"],
+                f"{d['fecha']} — {d.get('dia_semana', '')}" + (" 📍 (HOY)" if d["fecha"] == hoy_str else "")
+            )
+            for d in self.cached_dias
+        ]
+        if not fechas:
+            QMessageBox.information(self, "Aviso", "No hay datos diarios disponibles para el período actual.")
+            return
+        objetivo = fecha_inicial or self.selected_fecha
+        if not objetivo or objetivo not in dias_map:
+            objetivo = hoy_str if hoy_str in dias_map else fechas[0][0]
+        dlg = WhatsAppDiarioDialog(
+            titulo="Enviar Reporte Diario WhatsApp — Calendario Financiero",
+            fechas=fechas,
+            generador_texto=lambda f: self._formatear_reporte_diario(dias_map.get(f, {"fecha": f})),
+            fecha_inicial=objetivo,
+            parent=self,
+        )
+        dlg.exec()
 
     def _copiar_whatsapp_mes(self):
         res = self.cached_resumen
@@ -918,6 +1000,7 @@ class CalendarioFinancieroView(QWidget):
         # 2. Get Data Rows
         dias = self.financiero_service.get_calendario_financiero_mes(anio, mes, local)
         self.cached_dias = dias
+        self.tapers_map = self.taper_service.get_mapa_mes(anio, mes, local_id=local)
         self._grid_dirty = True
         self._table_dirty = True
 
@@ -967,6 +1050,8 @@ class CalendarioFinancieroView(QWidget):
             for col_idx, day_num in enumerate(week):
                 day_data = dias_by_num.get(day_num) if day_num > 0 else None
                 tile = DayTileWidget(anio, mes, day_num, local, day_data, sede_name, self.popup_report, self, on_updated=self.refresh_data)
+                if day_num > 0:
+                    tile.clicked.connect(self._on_tile_clicked)
                 self.grid_layout.addWidget(tile, row_idx, col_idx)
         self.grid_widget.setUpdatesEnabled(True)
 

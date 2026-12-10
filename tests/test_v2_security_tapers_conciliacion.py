@@ -447,3 +447,34 @@ def test_main_window_v2_boots_directly_without_login_gate():
         assert win.stacked.count() == 17
     finally:
         win.close()
+
+
+def test_boton_enviar_reporte_diario_whatsapp_en_ambos_calendarios():
+    _ensure_qapp()
+    from views.calendario_view import CalendarioView
+    from views.calendario_financiero_view import CalendarioFinancieroView
+    from views.dialogs.whatsapp_diario_dialog import WhatsAppDiarioDialog
+
+    v_cal = CalendarioView()
+    assert hasattr(v_cal, "btn_enviar_wa_diario")
+    assert "WhatsApp" in v_cal.btn_enviar_wa_diario.text()
+
+    v_fin = CalendarioFinancieroView()
+    assert hasattr(v_fin, "btn_enviar_wa_diario")
+    assert "WhatsApp" in v_fin.btn_enviar_wa_diario.text()
+
+    txt_cal = v_cal._generar_texto_reporte_diario(v_cal.diarios[0].fecha)
+    assert "REPORTE DIARIO TICKETS, VALES Y TAPERS" in txt_cal
+    assert "TAPERS Y DELIVERY" in txt_cal
+
+    dlg = WhatsAppDiarioDialog(
+        titulo="Prueba WA",
+        fechas=[(v_cal.diarios[0].fecha, v_cal.diarios[0].fecha)],
+        generador_texto=v_cal._generar_texto_reporte_diario,
+        fecha_inicial=v_cal.diarios[0].fecha,
+    )
+    dlg.txt_telefono.setText("51987654321")
+    url = dlg.get_whatsapp_url()
+    assert url.startswith("https://wa.me/51987654321?text=")
+    dlg.copiar_al_portapapeles()
+    assert "REPORTE DIARIO TICKETS" in QApplication.clipboard().text()

@@ -26,6 +26,7 @@ from views.dialogs.dia_ticket_dialog import DiaTicketDialog
 from views.dialogs.configuracion_dialog import ConfiguracionPolicialDialog
 from views.dialogs.grafica_policial_dialog import GraficaPolicialDialog
 from views.dialogs.historial_cobranzas_dialog import HistorialCobranzasDialog
+from views.dialogs.whatsapp_diario_dialog import WhatsAppDiarioDialog
 
 
 class FloatingTicketHoverPopup(QFrame):
@@ -495,6 +496,7 @@ class CalendarioView(QWidget):
         self.deudores_activos: List[Any] = []
         self._subtab_dirty = {0: True, 1: True, 2: True, 3: True}
         self._loaded_tarifa = 12.0
+        self.selected_fecha: Optional[str] = None
 
         self.popup_hover = FloatingTicketHoverPopup(self)
 
@@ -572,6 +574,26 @@ class CalendarioView(QWidget):
         btn_grafica.setStyleSheet("background: #0284C7; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
         btn_grafica.clicked.connect(self._abrir_grafica)
         header.addWidget(btn_grafica)
+
+        self.btn_enviar_wa_diario = QPushButton("📲 Enviar Reporte Diario WhatsApp")
+        self.btn_enviar_wa_diario.setToolTip("Generar, previsualizar y enviar por WhatsApp el reporte diario de tickets, vales, tapers y cobranzas")
+        self.btn_enviar_wa_diario.setCursor(Qt.PointingHandCursor)
+        self.btn_enviar_wa_diario.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #047857, stop:1 #10B981);
+                color: #FFFFFF;
+                border: 1px solid #34D399;
+                border-radius: 6px;
+                padding: 6px 12px;
+                font-weight: 800;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #065F46, stop:1 #059669);
+                border: 1px solid #6EE7B7;
+            }
+        """)
+        self.btn_enviar_wa_diario.clicked.connect(lambda: self._abrir_enviar_whatsapp_diario())
+        header.addWidget(self.btn_enviar_wa_diario)
 
         btn_refresh = QPushButton("🔄")
         btn_refresh.setToolTip("Actualizar")
@@ -825,6 +847,7 @@ class CalendarioView(QWidget):
         self.table.setColumnWidth(8, 95)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.cellClicked.connect(self._on_table_cell_clicked)
         self.table.cellDoubleClicked.connect(self._on_table_cell_double_clicked)
         l.addWidget(self.table)
 
@@ -1115,6 +1138,7 @@ class CalendarioView(QWidget):
                         popup=self.popup_hover,
                         taper_info=self.tapers_map.get(fecha_str)
                     )
+                    cell.clicked.connect(self._on_grid_cell_clicked)
                     cell.doubleClicked.connect(self._abrir_dialogo_edicion)
 
                 self.grid_layout.addWidget(cell, r, c)
@@ -1231,7 +1255,104 @@ class CalendarioView(QWidget):
         if 0 <= row < len(self.diarios):
             self._abrir_dialogo_edicion(self.diarios[row].fecha)
 
+    def _on_grid_cell_clicked(self, fecha_str: str):
+        self.selected_fecha = fecha_str
+
+    def _on_table_cell_clicked(self, row: int, col: int):
+        if 0 <= row < len(self.diarios):
+            self.selected_fecha = self.diarios[row].fecha
+
+    def _generar_texto_reporte_diario(self, fecha_str: str) -> str:
+        td = self.diarios_map.get(fecha_str)
+        vl = self.vales_map.get(fecha_str)
+        ti = self.tapers_map.get(fecha_str, {})
+        deben = self.deben_por_fecha.get(fecha_str, [])
+        pagaron = self.pagaron_por_fecha.get(fecha_str, [])
+        sede = LOCAL_NAMES.get(self.current_local, self.current_local.upper())
+        tarifa = float(getattr(self, "_loaded_tarifa", 12.0) or 12.0)
+
+        dia_sem = td.dia_semana.upper() if td and td.dia_semana else ""
+        u = td.para_unidad if td else 0
+        loc = td.local if td else 0
+        tot_tk = td.total_policias if td else 0
+        monto_tk = round(tot_tk * tarifa, 2)
+
+        v_ent = vl.vales_entregados if vl else 0
+        v_canj = vl.vales_consumidos if vl else (td.vales_policiales if td else 0)
+        v_rest = v_ent - v_canj
+
+        c_tap = int(ti.get("cantidad_tapers", 0) or 0)
+        t_ef = float(ti.get("pago_efectivo", 0.0) or 0.0)
+        t_yp = float(ti.get("pago_yape", 0.0) or 0.0)
+        t_del = float(ti.get("gasto_delivery", 0.0) or 0.0)
+        t_med = ti.get("medio_pago_gasto", "EFECTIVO")
+
+        txt_pagaron = "Ninguno registrado"
+        if pagaron:
+            txt_pagaron = "\n".join(
+                f"    • {p.get('nombre', 'Policía')}: {p.get('tickets', 0)} tk (S/ {p.get('monto', 0):.2f}) [{p.get('medio', 'EFECTIVO')}]"
+                for p in pagaron
+            )
+
+        txt_deben = "Ninguno pendiente"
+        if deben:
+            txt_deben = "\n".join(
+                f"    • {d.get('nombre', 'Policía')}: {d.get('tickets', 0)} tk (S/ {d.get('monto', 0):.2f})"
+                for d in deben
+            )
+
+        lineas = [
+            f"🎫 *REPORTE DIARIO TICKETS, VALES Y TAPERS — {sede.upper()}*",
+            f"📅 *Fecha:* {dia_sem} {fecha_str}".strip(),
+            "───────────────────────────",
+            "👮 *CONSUMO DE TICKETS PNP:*",
+            f"  • Para Unidad: {u} tickets",
+            f"  • En Local: {loc} tickets",
+            f"  ➜ *TOTAL TICKETS:* {tot_tk} tickets (S/ {monto_tk:,.2f})",
+            "───────────────────────────",
+            "🎟️ *CONTROL DE VALES:*",
+            f"  • Entregados: {v_ent} | Canjeados: {v_canj} | Restantes: {v_rest:+d}",
+            "───────────────────────────",
+            "📦 *TAPERS Y DELIVERY:*",
+            f"  • Tapers enviados: {c_tap} u.",
+            f"  • Cobrado EF: S/ {t_ef:,.2f} | Yape: S/ {t_yp:,.2f}",
+            f"  • Gasto Delivery: S/ {t_del:,.2f} ({t_med})",
+            "───────────────────────────",
+            "💰 *COBRANZAS DEL DÍA:*",
+            f"  🟢 *Pagaron:*\n{txt_pagaron}",
+            f"  🔴 *Deben pendiente de este día:*\n{txt_deben}",
+        ]
+        if td and td.observacion:
+            lineas.append(f"📝 *Obs:* {td.observacion}")
+        lineas.append("🌟 *LA PROVINCIAL* — Calendario Tickets")
+        return "\n".join(lineas)
+
+    def _abrir_enviar_whatsapp_diario(self, fecha_inicial: Optional[str] = None):
+        hoy_str = date.today().strftime("%Y-%m-%d")
+        fechas = [
+            (
+                td.fecha,
+                f"{td.fecha} — {td.dia_semana}" + (" 📍 (HOY)" if td.fecha == hoy_str else "")
+            )
+            for td in self.diarios
+        ]
+        if not fechas:
+            QMessageBox.information(self, "Aviso", "No hay días cargados en el período actual.")
+            return
+        objetivo = fecha_inicial or self.selected_fecha
+        if not objetivo or not any(f[0] == objetivo for f in fechas):
+            objetivo = hoy_str if any(f[0] == hoy_str for f in fechas) else fechas[0][0]
+        dlg = WhatsAppDiarioDialog(
+            titulo="Enviar Reporte Diario WhatsApp — Calendario Tickets",
+            fechas=fechas,
+            generador_texto=self._generar_texto_reporte_diario,
+            fecha_inicial=objetivo,
+            parent=self,
+        )
+        dlg.exec()
+
     def _abrir_dialogo_edicion(self, fecha_str: str):
+        self.selected_fecha = fecha_str
         td = self.diarios_map.get(fecha_str)
         if not td:
             return

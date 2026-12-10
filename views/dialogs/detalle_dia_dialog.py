@@ -757,6 +757,24 @@ class DetalleDiaDialog(QDialog):
         self.btn_whatsapp.clicked.connect(self._copiar_whatsapp)
         footer_layout.addWidget(self.btn_whatsapp)
 
+        self.btn_enviar_wa = QPushButton("📲 Enviar por WhatsApp")
+        self.btn_enviar_wa.setCursor(Qt.PointingHandCursor)
+        self.btn_enviar_wa.setStyleSheet("""
+            QPushButton {
+                background-color: #065F46;
+                color: #FFFFFF;
+                border: 1px solid #10B981;
+                border-radius: 6px;
+                padding: 8px 14px;
+                font-weight: 800;
+            }
+            QPushButton:hover {
+                background-color: #059669;
+            }
+        """)
+        self.btn_enviar_wa.clicked.connect(self._enviar_whatsapp)
+        footer_layout.addWidget(self.btn_enviar_wa)
+
         footer_layout.addStretch()
 
         self.btn_cerrar_footer = QPushButton("✕ Cerrar")
@@ -1142,13 +1160,13 @@ class DetalleDiaDialog(QDialog):
     # ---------------------------------------------
     # Copiar Reporte WhatsApp
     # ---------------------------------------------
-    def _copiar_whatsapp(self):
+    def _generar_texto_whatsapp(self) -> str:
         d = self.resumen_completo
         signo = "+" if d['saldo_neto'] > 0 else ""
         venta_local = d.get('venta_local', round(d['efectivo'] + d['yape'], 2))
         rent = round((d['saldo_neto'] / venta_local * 100.0), 1) if venta_local > 0 else 0.0
 
-        texto = (
+        return (
             f"📊 *REPORTE DIARIO — {d['sede'].upper()}*\n"
             f"📅 *Fecha:* {d['fecha']}\n"
             f"───────────────────────────\n"
@@ -1166,5 +1184,20 @@ class DetalleDiaDialog(QDialog):
             f"⚖️ *SALDO NETO (Sin Tickets):* {signo}S/ {d['saldo_neto']:,.2f}  (Margen: {rent:.1f}%)\n"
             f"🌟 *LA PROVINCIAL* — Sistema de Control"
         )
+
+    def _copiar_whatsapp(self):
+        texto = self._generar_texto_whatsapp()
         QApplication.clipboard().setText(texto)
         ToastManager.show_success("¡Reporte copiado al portapapeles listo para WhatsApp!", self)
+
+    def _enviar_whatsapp(self):
+        from views.dialogs.whatsapp_diario_dialog import WhatsAppDiarioDialog
+        f_str = self.resumen_completo.get("fecha", "")
+        dlg = WhatsAppDiarioDialog(
+            titulo=f"Enviar Reporte Diario WhatsApp — {f_str}",
+            fechas=[(f_str, f_str)],
+            generador_texto=lambda _: self._generar_texto_whatsapp(),
+            fecha_inicial=f_str,
+            parent=self,
+        )
+        dlg.exec()

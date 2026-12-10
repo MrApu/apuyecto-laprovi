@@ -486,6 +486,16 @@ class DiaTicketDialog(QDialog):
         self.btn_cancelar.clicked.connect(self.reject)
         btn_layout.addWidget(self.btn_cancelar)
 
+        self.btn_wa_dia = QPushButton("📲 WhatsApp Día")
+        self.btn_wa_dia.setCursor(Qt.PointingHandCursor)
+        self.btn_wa_dia.setToolTip("Enviar reporte de este día por WhatsApp")
+        self.btn_wa_dia.setStyleSheet(
+            "background-color: #065F46; color: #FFFFFF; border: 1px solid #10B981; "
+            "font-weight: 800; font-size: 12px; border-radius: 6px; padding: 9px 12px;"
+        )
+        self.btn_wa_dia.clicked.connect(self._enviar_whatsapp_dia)
+        btn_layout.addWidget(self.btn_wa_dia)
+
         btn_layout.addStretch()
 
         if self.tiene_siguiente:
@@ -734,6 +744,36 @@ class DiaTicketDialog(QDialog):
 
         BackupManager().crear_backup_preventivo("editar_tickets_dia")
         return True
+
+    def _generar_resumen_wa_actual(self, _fecha: str) -> str:
+        td = self._obtener_ticket_modificado()
+        tap = self.get_tapers_data()
+        v_ent, v_canj, v_saldo = self.get_vales_data()
+        sede = (td.local_id or "RESTAURANTE").upper()
+        lines = [
+            f"🎫 *REPORTE DIARIO TICKETS, VALES Y TAPERS — {sede}*",
+            f"📅 *Fecha:* {td.dia_semana.upper()} {td.fecha}".strip(),
+            "───────────────────────────",
+            f"👮 *Tickets Unidad:* {td.para_unidad} | 🍽️ *Local:* {td.local} | *TOTAL:* {td.total_policias}",
+            f"🎟️ *Vales:* Ent={v_ent} | Canj={v_canj} | Rest={v_saldo:+d}",
+            f"📦 *Tapers:* {tap['cantidad_tapers']} u. | Cobro EF S/ {tap['pago_efectivo']:,.2f} · Yape S/ {tap['pago_yape']:,.2f} | Delivery S/ {tap['gasto_delivery']:,.2f} ({tap['medio_pago_gasto']})",
+        ]
+        if td.observacion:
+            lines.append(f"📝 *Obs:* {td.observacion}")
+        lines.append("🌟 *LA PROVINCIAL*")
+        return "\n".join(lines)
+
+    def _enviar_whatsapp_dia(self):
+        from views.dialogs.whatsapp_diario_dialog import WhatsAppDiarioDialog
+        td = self.ticket_diario
+        dlg = WhatsAppDiarioDialog(
+            titulo=f"Enviar Reporte Diario WhatsApp — {td.fecha}",
+            fechas=[(td.fecha, f"{td.fecha} — {td.dia_semana}")],
+            generador_texto=self._generar_resumen_wa_actual,
+            fecha_inicial=td.fecha,
+            parent=self,
+        )
+        dlg.exec()
 
     def _on_guardar_y_cerrar(self):
         if not self._autorizar_modificacion_si_corresponde():
