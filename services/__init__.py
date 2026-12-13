@@ -5,7 +5,6 @@ from .vale_service import ValeService
 from .pago_service import PagoService
 from .venta_service import VentaService
 from .egreso_service import EgresoService
-from .fast_food_service import FastFoodService
 from .financiero_service import FinancieroService
 from .observacion_service import ObservacionService
 from .dashboard_service import DashboardService
@@ -19,7 +18,6 @@ __all__ = [
     "PagoService",
     "VentaService",
     "EgresoService",
-    "FastFoodService",
     "FinancieroService",
     "ObservacionService",
     "DashboardService",

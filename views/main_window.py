@@ -19,7 +19,6 @@ from views.pagos_view import PagosView
 from views.ventas_view import VentasView
 from views.egresos_view import EgresosView
 from views.calendario_financiero_view import CalendarioFinancieroView
-from views.fast_food_view import FastFoodView
 from views.observaciones_view import ObservacionesView
 from views.reportes_view import ReportesView
 from views.configuracion_view import ConfiguracionView
@@ -43,7 +42,7 @@ from services.auth_service import AuthService
 from services.mes_service import MesService
 from imports.excel_importer import ExcelImporter
 from models.mes import NOMBRES_MESES
-from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, LOCAL_NAMES
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from models.usuario import ROL_LABELS, ROL_ADMIN, ROL_ENCARGADO
 
 class CollapsibleCategory(QWidget):
@@ -207,13 +206,13 @@ class MainWindow(QMainWindow):
 
         # Brand Header
         brand_frame = QFrame()
-        brand_frame.setStyleSheet("background-color: #060911; padding: 14px 14px; border-bottom: 1px solid #1F2937;")
+        brand_frame.setStyleSheet("background-color: #09090B; padding: 14px 14px; border-bottom: 1px solid #27272A;")
         brand_l = QVBoxLayout(brand_frame)
         brand_l.setSpacing(3)
         lbl_app = QLabel("LA PROVINCIAL")
         lbl_app.setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: 900; letter-spacing: 1.2px;")
-        lbl_sub = QLabel("Restaurante & Fast Food")
-        lbl_sub.setStyleSheet("color: #38BDF8; font-size: 11px; font-weight: 700;")
+        lbl_sub = QLabel("Restaurante — Control Policial y Finanzas")
+        lbl_sub.setStyleSheet("color: #F87171; font-size: 11px; font-weight: 700;")
         brand_l.addWidget(lbl_app)
         brand_l.addWidget(lbl_sub)
         sidebar_layout.addWidget(brand_frame)
@@ -278,31 +277,31 @@ class MainWindow(QMainWindow):
         self.btn_manual_top.setCursor(Qt.PointingHandCursor)
         self.btn_manual_top.setStyleSheet("""
             QPushButton {
-                background-color: #0F172A;
-                color: #93C5FD;
+                background-color: #181112;
+                color: #FCA5A5;
                 text-align: left;
                 padding: 9px 14px;
                 font-size: 12px;
                 font-weight: 800;
-                border: 1px solid #1E3A8A;
-                border-left: 4px solid #3B82F6;
+                border: 1px solid #7F1D1D;
+                border-left: 4px solid #DC2626;
                 border-radius: 8px;
             }
             QPushButton:hover {
-                background-color: #172554;
+                background-color: #271214;
                 color: #FFFFFF;
-                border: 1px solid #3B82F6;
+                border: 1px solid #EF4444;
             }
             QPushButton:checked {
-                background-color: #1D4ED8;
+                background-color: #DC2626;
                 color: #FFFFFF;
-                border: 1px solid #60A5FA;
+                border: 1px solid #F87171;
             }
         """)
-        self.btn_manual_top.clicked.connect(lambda: self._cambiar_vista(18))
-        self.btn_group.addButton(self.btn_manual_top, 18)
-        self.nav_buttons[18] = self.btn_manual_top
-        self.breadcrumbs[18] = "Tutoriales y Guías > Manual del Sistema"
+        self.btn_manual_top.clicked.connect(lambda: self._cambiar_vista(17))
+        self.btn_group.addButton(self.btn_manual_top, 17)
+        self.nav_buttons[17] = self.btn_manual_top
+        self.breadcrumbs[17] = "Tutoriales y Guías > Manual del Sistema"
         nav_layout.addWidget(self.btn_manual_top)
 
         dash_sep = QFrame()
@@ -325,28 +324,27 @@ class MainWindow(QMainWindow):
         self._add_nav_item(sec_pol, "📋 Base de Datos PNP", 1, "Control Policial > Base de Datos de Efectivos")
         self._add_nav_item(sec_pol, "🎫 Matriz Mensual Tickets", 3, "Control Policial > Control Mensual por Efectivo")
         self._add_nav_item(sec_pol, "🎟️ Vales Policiales", 4, "Control Policial > Vales y Canjes")
-        self._add_nav_item(sec_pol, "🍱 Control Tapers y Canjes", 17, "Control Policial > Control Tapers, Tickets y Delivery")
+        self._add_nav_item(sec_pol, "🍱 Control Tapers y Canjes", 16, "Control Policial > Control Tapers, Tickets y Delivery")
         nav_layout.addWidget(sec_pol)
 
         # ==========================================
         # GRUPO 3: VENTAS Y EGRESOS
         # ==========================================
-        sec_ventas = CollapsibleCategory("Ventas & Gastos", "💰", "3", is_expanded=True)
+        sec_ventas = CollapsibleCategory("Ventas & Gastos", "💰", "2", is_expanded=True)
         self._add_nav_item(sec_ventas, "📈 Ventas Diarias (EF/YP)", 6, "Ventas & Gastos > Registro Diario de Ventas")
         self._add_nav_item(sec_ventas, "💸 Egresos (Compras/Gastos)", 7, "Ventas & Gastos > Compras, Gastos y Personal")
-        self._add_nav_item(sec_ventas, "🍔 Consumo Fast Food", 9, "Ventas & Gastos > Control Consumo Fast Food")
         nav_layout.addWidget(sec_ventas)
 
-        # Nota MVC: 'Reportes & Ajustes' (Observaciones #10, Reportes #11, Config #12, Backups #13)
+        # Nota MVC: 'Reportes & Ajustes' (Observaciones #9, Reportes #10, Config #11, Backups #12)
         # fue retirado del menú lateral y movido al botón compacto de Administrador en Dashboard Modular BI.
 
         # ==========================================
         # GRUPO 4: CONTROL & SEGURIDAD (EXCLUSIVO ADMINISTRADOR — OCULTO PARA ENCARGADO Y PERSONAL)
         # ==========================================
         self.sec_seguridad = CollapsibleCategory("Control & Seguridad", "🛡️", "3", is_expanded=True)
-        self._add_nav_item(self.sec_seguridad, "⚖️ Conciliación Operativa", 14, "Control & Seguridad > Conciliación de Operaciones")
-        self._add_nav_item(self.sec_seguridad, "📜 Auditoría de Cambios", 15, "Control & Seguridad > Auditoría Completa")
-        self._add_nav_item(self.sec_seguridad, "👥 Usuarios y Permisos PIN", 16, "Control & Seguridad > Usuarios y Roles PIN")
+        self._add_nav_item(self.sec_seguridad, "⚖️ Conciliación Operativa", 13, "Control & Seguridad > Conciliación de Operaciones")
+        self._add_nav_item(self.sec_seguridad, "📜 Auditoría de Cambios", 14, "Control & Seguridad > Auditoría Completa")
+        self._add_nav_item(self.sec_seguridad, "👥 Usuarios y Permisos PIN", 15, "Control & Seguridad > Usuarios y Roles PIN")
         nav_layout.addWidget(self.sec_seguridad)
 
         nav_layout.addStretch()
@@ -355,9 +353,9 @@ class MainWindow(QMainWindow):
 
         # Footer badge
         footer_frame = QFrame()
-        footer_frame.setStyleSheet("background-color: #060911; padding: 10px; border-top: 1px solid #1F2937;")
+        footer_frame.setStyleSheet("background-color: #09090B; padding: 10px; border-top: 1px solid #27272A;")
         footer_l = QVBoxLayout(footer_frame)
-        lbl_ver = QLabel("⚡ v3.0 Tremor BI Multi-Sede\nBase de datos SQLite activa")
+        lbl_ver = QLabel("⚡ v3.0 La Provincial Restaurante\nBase de datos SQLite activa")
         lbl_ver.setStyleSheet("color: #64748B; font-size: 10px; text-align: center;")
         lbl_ver.setAlignment(Qt.AlignCenter)
         footer_l.addWidget(lbl_ver)
@@ -390,17 +388,17 @@ class MainWindow(QMainWindow):
         self.btn_search.setCursor(Qt.PointingHandCursor)
         self.btn_search.setStyleSheet("""
             QPushButton {
-                background-color: #111827;
-                color: #94A3B8;
-                border: 1px solid #334155;
+                background-color: #18181B;
+                color: #A1A1AA;
+                border: 1px solid #3F3F46;
                 padding: 6px 12px;
                 border-radius: 6px;
                 font-weight: 700;
                 font-size: 12px;
             }
             QPushButton:hover {
-                background-color: #1E293B;
-                border-color: #6366F1;
+                background-color: #271214;
+                border-color: #DC2626;
                 color: #FFFFFF;
             }
         """)
@@ -413,27 +411,18 @@ class MainWindow(QMainWindow):
         self.shortcut_fullscreen = QShortcut(QKeySequence("F11"), self)
         self.shortcut_fullscreen.activated.connect(self.toggle_fullscreen)
 
-        # Local Selector
-        top_layout.addWidget(QLabel("<b>Sede:</b>"))
-        self.cmb_local = QComboBox()
-        self.cmb_local.addItem("🏢 RESTAURANTE", LOCAL_RESTAURANTE)
-        self.cmb_local.addItem("🍔 FAST FOOD", LOCAL_FAST_FOOD)
-        self.cmb_local.addItem("🌐 CONSOLIDADO", LOCAL_CONSOLIDADO)
-        self.cmb_local.setStyleSheet("""
-            QComboBox {
-                background: #6366F1;
-                color: white;
-                font-weight: 800;
-                padding: 5px 10px;
-                border-radius: 6px;
-                border: none;
-            }
-            QComboBox:hover {
-                background: #4F46E5;
-            }
+        # Sede fija única: LA PROVINCIAL RESTAURANTE
+        self.lbl_sede_unica = QLabel("🏢 LA PROVINCIAL")
+        self.lbl_sede_unica.setStyleSheet("""
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #991B1B, stop:1 #DC2626);
+            color: #FFFFFF;
+            font-weight: 900;
+            padding: 5px 12px;
+            border-radius: 6px;
+            border: 1px solid #EF4444;
+            font-size: 11px;
         """)
-        self.cmb_local.currentIndexChanged.connect(self._on_local_changed)
-        top_layout.addWidget(self.cmb_local)
+        top_layout.addWidget(self.lbl_sede_unica)
 
         top_layout.addWidget(QLabel("<b>| Mes:</b>"))
 
@@ -541,7 +530,6 @@ class MainWindow(QMainWindow):
         self.view_ventas = VentasView()
         self.view_egresos = EgresosView()
         self.view_cal_financiero = CalendarioFinancieroView()
-        self.view_fast_food = FastFoodView()
         self.view_observaciones = ObservacionesView()
         self.view_reportes = ReportesView()
         self.view_configuracion = ConfiguracionView()
@@ -561,21 +549,20 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.view_ventas)           # 6
         self.stacked.addWidget(self.view_egresos)          # 7
         self.stacked.addWidget(self.view_cal_financiero)   # 8
-        self.stacked.addWidget(self.view_fast_food)        # 9
-        self.stacked.addWidget(self.view_observaciones)    # 10
-        self.stacked.addWidget(self.view_reportes)         # 11
-        self.stacked.addWidget(self.view_configuracion)    # 12
-        self.stacked.addWidget(self.view_backup)           # 13
-        self.stacked.addWidget(self.view_conciliacion)     # 14
-        self.stacked.addWidget(self.view_auditoria)        # 15
-        self.stacked.addWidget(self.view_usuarios)         # 16
-        self.stacked.addWidget(self.view_control_tapers)   # 17
-        self.stacked.addWidget(self.view_manual)           # 18
+        self.stacked.addWidget(self.view_observaciones)    # 9
+        self.stacked.addWidget(self.view_reportes)         # 10
+        self.stacked.addWidget(self.view_configuracion)    # 11
+        self.stacked.addWidget(self.view_backup)           # 12
+        self.stacked.addWidget(self.view_conciliacion)     # 13
+        self.stacked.addWidget(self.view_auditoria)        # 14
+        self.stacked.addWidget(self.view_usuarios)         # 15
+        self.stacked.addWidget(self.view_control_tapers)   # 16
+        self.stacked.addWidget(self.view_manual)           # 17
 
-        self.breadcrumbs[10] = "Admin Dashboard > Bitácora Observaciones"
-        self.breadcrumbs[11] = "Admin Dashboard > Reportes y Exportación"
-        self.breadcrumbs[12] = "Admin Dashboard > Configuración Precios"
-        self.breadcrumbs[13] = "Admin Dashboard > Copias de Seguridad"
+        self.breadcrumbs[9] = "Admin Dashboard > Bitácora Observaciones"
+        self.breadcrumbs[10] = "Admin Dashboard > Reportes y Exportación"
+        self.breadcrumbs[11] = "Admin Dashboard > Configuración Precios"
+        self.breadcrumbs[12] = "Admin Dashboard > Copias de Seguridad"
 
         # Sincronización cruzada en tiempo real entre Vales, Calendario Tickets, Control Tapers, Calendario Financiero y Dashboard
         self.view_vales.vales_actualizados.connect(self._sync_desde_vales)
@@ -598,10 +585,10 @@ class MainWindow(QMainWindow):
             self._refresh_single_view(cur_idx)
 
     def _sync_desde_calendario(self):
-        for idx in (0, 2, 4, 8, 14, 17):
+        for idx in (0, 2, 4, 8, 13, 16):
             self._view_loaded_state.pop(idx, None)
         cur_idx = self.stacked.currentIndex()
-        if cur_idx in (0, 2, 4, 8, 14, 17):
+        if cur_idx in (0, 2, 4, 8, 13, 16):
             self._refresh_single_view(cur_idx)
 
     def toggle_fullscreen(self):
@@ -640,7 +627,7 @@ class MainWindow(QMainWindow):
             self.mes_service.crear_mes(hoy.year, hoy.month, 12.0)
 
     def _on_local_changed(self, index: Optional[int] = None):
-        self.current_local = self.cmb_local.currentData() or LOCAL_RESTAURANTE
+        self.current_local = LOCAL_RESTAURANTE
         self._broadcast_local()
 
     def _broadcast_local(self):
@@ -709,7 +696,7 @@ class MainWindow(QMainWindow):
             bg, bd, txt_col = "#7F1D1D", "#DC2626", "#FFFFFF"
             prefix = "👑"
         elif user.rol == ROL_ENCARGADO:
-            bg, bd, txt_col = "#1E3A8A", "#3B82F6", "#DBEAFE"
+            bg, bd, txt_col = "#451A03", "#F59E0B", "#FDE68A"
             prefix = "🔑"
         else:
             bg, bd, txt_col = "#18181B", "#3F3F46", "#D4D4D8"

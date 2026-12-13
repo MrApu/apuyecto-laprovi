@@ -9,7 +9,6 @@ def test_all_views_have_no_edit_triggers():
     from views.configuracion_view import ConfiguracionView
     from views.egresos_view import EgresosView
     from views.observaciones_view import ObservacionesView
-    from views.fast_food_view import FastFoodView
     from views.vales_view import ValesView
     from views.ventas_view import VentasView
     from views.pagos_view import PagosView
@@ -35,11 +34,7 @@ def test_all_views_have_no_edit_triggers():
     v_obs = ObservacionesView()
     assert v_obs.table.editTriggers() == QTableWidget.NoEditTriggers
 
-    # 4. FastFoodView
-    v_ff = FastFoodView()
-    assert v_ff.table.editTriggers() == QTableWidget.NoEditTriggers
-
-    # 5. ValesView
+    # 4. ValesView
     v_val = ValesView()
     assert v_val.table.editTriggers() == QTableWidget.NoEditTriggers
     assert v_val.tbl_vales_policias.editTriggers() == QTableWidget.NoEditTriggers

@@ -30,7 +30,7 @@ class ReportesView(QWidget):
 
         header_box = QHBoxLayout()
         self.lbl_title = QLabel("Generador de Reportes y Exportación")
-        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #1F4E78;")
+        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #F87171;")
         header_box.addWidget(self.lbl_title)
         header_box.addStretch()
 

@@ -79,8 +79,8 @@ class DiaTicketDialog(QDialog):
                 min-height: 38px;
             }
             QSpinBox:focus {
-                border: 1px solid #38BDF8;
-                background-color: #0F172A;
+                border: 1px solid #EF4444;
+                background-color: #141414;
             }
             QDoubleSpinBox, QComboBox {
                 background-color: #1F2937;
@@ -94,7 +94,7 @@ class DiaTicketDialog(QDialog):
             }
             QDoubleSpinBox:focus, QComboBox:focus {
                 border: 1px solid #FBBF24;
-                background-color: #0F172A;
+                background-color: #141414;
             }
             QSpinBox::up-button {
                 subcontrol-origin: border;
@@ -104,10 +104,10 @@ class DiaTicketDialog(QDialog):
                 border-left: 1px solid #374151;
                 border-bottom: 1px solid #374151;
                 border-top-right-radius: 5px;
-                background-color: #1E293B;
+                background-color: #18181B;
             }
             QSpinBox::up-button:hover {
-                background-color: #38BDF8;
+                background-color: #DC2626;
             }
             QSpinBox::down-button {
                 subcontrol-origin: border;
@@ -117,10 +117,10 @@ class DiaTicketDialog(QDialog):
                 border-left: 1px solid #374151;
                 border-top: 1px solid #374151;
                 border-bottom-right-radius: 5px;
-                background-color: #1E293B;
+                background-color: #18181B;
             }
             QSpinBox::down-button:hover {
-                background-color: #38BDF8;
+                background-color: #DC2626;
             }
             QLineEdit {
                 background-color: #1F2937;
@@ -131,12 +131,12 @@ class DiaTicketDialog(QDialog):
                 padding: 8px 12px;
             }
             QLineEdit:focus {
-                border: 1px solid #38BDF8;
-                background-color: #0F172A;
+                border: 1px solid #EF4444;
+                background-color: #141414;
             }
             QPushButton.QuickBtn {
-                background-color: #1F2937;
-                border: 1px solid #374151;
+                background-color: #18181B;
+                border: 1px solid #3F3F46;
                 border-radius: 4px;
                 color: #E2E8F0;
                 font-size: 11px;
@@ -145,12 +145,12 @@ class DiaTicketDialog(QDialog):
                 min-width: 32px;
             }
             QPushButton.QuickBtn:hover {
-                background-color: #38BDF8;
-                color: #0F172A;
-                border-color: #38BDF8;
+                background-color: #DC2626;
+                color: #FFFFFF;
+                border-color: #EF4444;
             }
             QPushButton.PrimaryBtn {
-                background-color: #0284C7;
+                background-color: #DC2626;
                 color: white;
                 font-weight: 800;
                 font-size: 13px;
@@ -159,10 +159,10 @@ class DiaTicketDialog(QDialog):
                 border: none;
             }
             QPushButton.PrimaryBtn:hover {
-                background-color: #0369A1;
+                background-color: #B91C1C;
             }
             QPushButton.NextBtn {
-                background-color: #4F46E5;
+                background-color: #991B1B;
                 color: white;
                 font-weight: 800;
                 font-size: 13px;
@@ -171,7 +171,7 @@ class DiaTicketDialog(QDialog):
                 border: none;
             }
             QPushButton.NextBtn:hover {
-                background-color: #4338CA;
+                background-color: #7F1D1D;
             }
             QPushButton.CancelBtn {
                 background-color: #1F2937;
@@ -200,7 +200,7 @@ class DiaTicketDialog(QDialog):
 
         title_vbox = QVBoxLayout()
         self.lbl_header_date = QLabel()
-        self.lbl_header_date.setStyleSheet("font-size: 16px; font-weight: 900; color: #38BDF8;")
+        self.lbl_header_date.setStyleSheet("font-size: 16px; font-weight: 900; color: #F87171;")
         self.lbl_header_sub = QLabel()
         self.lbl_header_sub.setStyleSheet("font-size: 12px; color: #94A3B8;")
         title_vbox.addWidget(self.lbl_header_date)
@@ -208,8 +208,8 @@ class DiaTicketDialog(QDialog):
         header_layout.addLayout(title_vbox)
         header_layout.addStretch()
 
-        self.lbl_sede_badge = QLabel("RESTAURANTE")
-        self.lbl_sede_badge.setStyleSheet("background-color: #1E293B; color: #38BDF8; padding: 6px 12px; border-radius: 6px; font-weight: bold; font-size: 11px;")
+        self.lbl_sede_badge = QLabel("LA PROVINCIAL RESTAURANTE")
+        self.lbl_sede_badge.setStyleSheet("background-color: #271214; color: #FCA5A5; border: 1px solid #991B1B; padding: 6px 12px; border-radius: 6px; font-weight: bold; font-size: 11px;")
         header_layout.addWidget(self.lbl_sede_badge)
         main_layout.addLayout(header_layout)
 
@@ -228,14 +228,14 @@ class DiaTicketDialog(QDialog):
 
         # Live Total Banner
         self.total_card = QFrame()
-        self.total_card.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1E1B4B, stop:1 #0F172A); border: 1px solid #4338CA; border-radius: 8px; padding: 10px;")
+        self.total_card.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #450A0A, stop:1 #18181B); border: 1px solid #DC2626; border-radius: 8px; padding: 10px;")
         tot_layout = QHBoxLayout(self.total_card)
         tot_layout.setContentsMargins(12, 6, 12, 6)
         
         lbl_tot_text = QLabel("TOTAL TICKETS POLICIALES:")
-        lbl_tot_text.setStyleSheet("color: #C7D2FE; font-size: 13px; font-weight: 800; letter-spacing: 0.5px;")
+        lbl_tot_text.setStyleSheet("color: #FCA5A5; font-size: 13px; font-weight: 800; letter-spacing: 0.5px;")
         self.lbl_total_value = QLabel("0")
-        self.lbl_total_value.setStyleSheet("color: #38BDF8; font-size: 24px; font-weight: 900;")
+        self.lbl_total_value.setStyleSheet("color: #F87171; font-size: 24px; font-weight: 900;")
         
         tot_layout.addWidget(lbl_tot_text)
         tot_layout.addStretch()
@@ -603,7 +603,7 @@ class DiaTicketDialog(QDialog):
 
         if saldo_vales > 0:
             self.lbl_saldo_vales_value.setText(f"{saldo_vales} vales pendientes de canje")
-            self.lbl_saldo_vales_value.setStyleSheet("color: #38BDF8; font-size: 13px; font-weight: 900;")
+            self.lbl_saldo_vales_value.setStyleSheet("color: #F87171; font-size: 13px; font-weight: 900;")
         elif saldo_vales == 0:
             self.lbl_saldo_vales_value.setText("0 (Vales al día)")
             self.lbl_saldo_vales_value.setStyleSheet("color: #10B981; font-size: 13px; font-weight: 900;")

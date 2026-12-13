@@ -32,23 +32,22 @@ class SpotlightSearchDialog(QDialog):
         acc = AccessController()
         all_modules = [
             ("📊 Dashboard Modular BI", 0, "Métricas ejecutivas, gráficos de ingresos y egresos"),
-            ("📘 Manual y Guías de Uso", 18, "Tutoriales interactivos paso a paso de todo el sistema"),
+            ("📘 Manual y Guías de Uso", 17, "Tutoriales interactivos paso a paso de todo el sistema"),
             ("📆 Calendario Financiero", 8, "Cuadrícula visual de saldo diario, ventas y tickets"),
             ("📅 Calendario de Tickets, Vales y Cobranzas", 2, "Consumo diario de tickets, vales, deudas y cobranzas PNP"),
             ("👮 Base de Datos PNP", 1, "Directorio maestro de efectivos policiales"),
             ("🎫 Matriz Mensual Tickets", 3, "Control por efectivo y días del mes"),
             ("🎟️ Vales Policiales", 4, "Registro y canje de vales de consumo"),
-            ("🍱 Control Tapers y Canjes", 17, "Tabla mensual de tapers, ticket delivery, canjes y montos EF/Yape"),
+            ("🍱 Control Tapers y Canjes", 16, "Tabla mensual de tapers, ticket delivery, canjes y montos EF/Yape"),
             ("📈 Ventas Diarias (EF/YP)", 6, "Registro de ventas en efectivo, yape y tickets"),
             ("💸 Egresos (Compras/Gastos)", 7, "Compras de insumos, gastos varios y planilla"),
-            ("🍔 Consumo Fast Food", 9, "Control de ventas y consumos Fast Food"),
-            ("📝 Bitácora Observaciones", 10, "Novedades y notas del mes"),
-            ("📄 Reportes y Exportación", 11, "Generación de PDF y Excel ejecutivos"),
-            ("⚙️ Configuración Precios", 12, "Precios de menú policial y ajustes"),
-            ("💾 Copias de Seguridad", 13, "Respaldos y restauración de SQLite"),
-            ("⚖️ Conciliación Operativa", 14, "Control Efectivo vs Yape y diferencias"),
-            ("📜 Auditoría de Cambios", 15, "Trazabilidad completa Antes/Después"),
-            ("👥 Usuarios y Permisos PIN", 16, "Administración de accesos y PINs"),
+            ("📝 Bitácora Observaciones", 9, "Novedades y notas del mes"),
+            ("📄 Reportes y Exportación", 10, "Generación de PDF y Excel ejecutivos"),
+            ("⚙️ Configuración Precios", 11, "Precios de menú policial y ajustes"),
+            ("💾 Copias de Seguridad", 12, "Respaldos y restauración de SQLite"),
+            ("⚖️ Conciliación Operativa", 13, "Control Efectivo vs Yape y diferencias"),
+            ("📜 Auditoría de Cambios", 14, "Trazabilidad completa Antes/Después"),
+            ("👥 Usuarios y Permisos PIN", 15, "Administración de accesos y PINs"),
         ]
         self.modules = [m for m in all_modules if acc.can_access_view(m[1])]
 
@@ -60,8 +59,8 @@ class SpotlightSearchDialog(QDialog):
         self.container = QFrame()
         self.container.setStyleSheet("""
             QFrame {
-                background-color: #0F172A;
-                border: 1px solid #6366F1;
+                background-color: #0F0F12;
+                border: 1px solid #DC2626;
                 border-radius: 12px;
             }
         """)
@@ -79,17 +78,17 @@ class SpotlightSearchDialog(QDialog):
         self.txt_search.setPlaceholderText("Escribe para buscar policías, módulos o acciones... (Esc para salir)")
         self.txt_search.setStyleSheet("""
             QLineEdit {
-                background-color: #1E293B;
+                background-color: #18181B;
                 color: #FFFFFF;
                 font-size: 14px;
                 font-weight: 600;
                 padding: 10px 14px;
-                border: 1px solid #334155;
+                border: 1px solid #3F3F46;
                 border-radius: 8px;
             }
             QLineEdit:focus {
-                border: 1px solid #818CF8;
-                background-color: #1E1B4B;
+                border: 1px solid #EF4444;
+                background-color: #271214;
             }
         """)
         self.txt_search.textChanged.connect(self._on_search_changed)
@@ -113,12 +112,12 @@ class SpotlightSearchDialog(QDialog):
                 margin-bottom: 6px;
             }
             QListWidget::item:hover {
-                background-color: #1E293B;
-                border: 1px solid #38BDF8;
+                background-color: #1C1C1F;
+                border: 1px solid #F87171;
             }
             QListWidget::item:selected {
-                background-color: #1E1B4B;
-                border: 1px solid #6366F1;
+                background-color: #271214;
+                border: 1px solid #DC2626;
                 color: #FFFFFF;
             }
         """)

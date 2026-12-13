@@ -18,7 +18,7 @@ import numpy as np
 from services.financiero_service import FinancieroService
 from services.mes_service import MesService
 from services.taper_delivery_service import TaperDeliveryService
-from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, LOCAL_NAMES
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from models.ticket import DIAS_SEMANA_ES
 from views.components.toast import ToastManager
 from views.dialogs.detalle_dia_dialog import DetalleDiaDialog
@@ -73,7 +73,7 @@ class FloatingMiniReportPopup(QFrame):
         self.layout.addWidget(lbl_v_title)
 
         self.lbl_venta_local = QLabel()
-        self.lbl_venta_local.setStyleSheet("color: #38BDF8; font-size: 11px; font-weight: 700;")
+        self.lbl_venta_local.setStyleSheet("color: #F87171; font-size: 11px; font-weight: 700;")
         self.layout.addWidget(self.lbl_venta_local)
 
         self.lbl_efectivo = QLabel()
@@ -342,7 +342,7 @@ class DayTileWidget(QFrame):
             # Desglose Venta Local vs Tickets
             if v_local > 0 or cant_tk > 0:
                 lbl_loc = QLabel(f"🏪 Local: S/ {v_local:,.0f}")
-                lbl_loc.setStyleSheet("color: #38BDF8; font-size: 10px; font-weight: 600;")
+                lbl_loc.setStyleSheet("color: #F87171; font-size: 10px; font-weight: 600;")
                 layout.addWidget(lbl_loc)
 
             # Tickets y suma de solo tickets
@@ -446,7 +446,7 @@ class GraficaFinancieraDialog(QDialog):
         header.addWidget(title)
 
         lbl_sub = QLabel(f"📍 Sede: {self.sede_name.upper()}")
-        lbl_sub.setStyleSheet("background: #1E293B; color: #38BDF8; padding: 4px 12px; border-radius: 6px; font-weight: 700; font-size: 12px;")
+        lbl_sub.setStyleSheet("background: #271214; color: #FCA5A5; border: 1px solid #991B1B; padding: 4px 12px; border-radius: 6px; font-weight: 700; font-size: 12px;")
         header.addWidget(lbl_sub)
 
         header.addStretch()
@@ -573,15 +573,15 @@ class CalendarioFinancieroView(QWidget):
         title.setStyleSheet("color: #F8FAFC; font-weight: 800; font-size: 18px;")
         header.addWidget(title)
 
-        self.lbl_local_badge = QLabel(f"📍 Sede: {LOCAL_NAMES.get(self.current_local, 'RESTAURANTE')}")
+        self.lbl_local_badge = QLabel(f"📍 {LOCAL_NAMES.get(self.current_local, 'LA PROVINCIAL')}")
         self.lbl_local_badge.setStyleSheet("""
-            background: #1E293B;
-            color: #DC2626;
+            background: #271214;
+            color: #FCA5A5;
             padding: 5px 12px;
             border-radius: 6px;
             font-weight: 700;
             font-size: 12px;
-            border: 1px solid #334155;
+            border: 1px solid #991B1B;
         """)
         header.addWidget(self.lbl_local_badge)
 
@@ -718,7 +718,7 @@ class CalendarioFinancieroView(QWidget):
         # 2. KPI Summary Cards
         kpi_layout = QHBoxLayout()
         self.card_ventas = self._create_kpi_card("Total Ventas", "S/ 0.00", "#10B981")
-        self.card_local = self._create_kpi_card("Venta Solo Local", "S/ 0.00", "#38BDF8")
+        self.card_local = self._create_kpi_card("Venta Solo Local", "S/ 0.00", "#EF4444")
         self.card_tickets = self._create_kpi_card("Solo Tickets PNP", "0 tk (S/ 0.00)", "#FBBF24")
         self.card_egresos = self._create_kpi_card("Total Egresos", "S/ 0.00", "#F43F5E")
         self.card_saldo = self._create_kpi_card("Saldo Neto (Sin Tickets)", "S/ 0.00", "#FFFFFF")

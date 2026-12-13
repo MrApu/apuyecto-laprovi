@@ -38,7 +38,7 @@ class PDFGenerator:
             'TitleStyle',
             parent=styles['Heading1'],
             fontSize=16,
-            textColor=colors.HexColor('#1F4E78'),
+            textColor=colors.HexColor('#991B1B'),
             spaceAfter=6
         )
         subtitle_style = ParagraphStyle(
@@ -52,7 +52,7 @@ class PDFGenerator:
             'SectionStyle',
             parent=styles['Heading2'],
             fontSize=12,
-            textColor=colors.HexColor('#1F4E78'),
+            textColor=colors.HexColor('#991B1B'),
             spaceBefore=10,
             spaceAfter=6
         )
@@ -92,7 +92,7 @@ class PDFGenerator:
 
         t_kpi = Table(kpi_data, colWidths=[130, 130, 130, 130])
         t_kpi.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1F4E78')),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#991B1B')),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, -1), 9),
@@ -120,7 +120,7 @@ class PDFGenerator:
 
         t_cal = Table(cal_data, colWidths=[70, 50, 60, 60, 65, 55, 160])
         t_cal.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#2E75B6')),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#DC2626')),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
             ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
             ('FONTSIZE', (0, 0), (-1, -1), 8),

@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Optional, List, Dict, Any
 
 from models.venta import VentaDiaria
-from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, LOCAL_NAMES
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from services.venta_service import VentaService
 from services.ticket_service import TicketService
 from services.mes_service import MesService
@@ -55,11 +55,11 @@ class VentasView(QWidget):
         # Header
         header_box = QHBoxLayout()
         self.lbl_title = QLabel("📈 CONTROL DE VENTAS, EGRESOS Y SALDO DIARIO")
-        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #1F4E78;")
+        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #F87171;")
         header_box.addWidget(self.lbl_title)
 
-        self.lbl_local = QLabel(f"Local: {LOCAL_NAMES.get(self.current_local, 'RESTAURANTE')}")
-        self.lbl_local.setStyleSheet("background: #1e293b; color: #38bdf8; padding: 4px 10px; border-radius: 4px; font-weight: bold;")
+        self.lbl_local = QLabel(f"Local: {LOCAL_NAMES.get(self.current_local, 'LA PROVINCIAL')}")
+        self.lbl_local.setStyleSheet("background: #271214; color: #FCA5A5; border: 1px solid #991B1B; padding: 4px 10px; border-radius: 4px; font-weight: bold;")
         header_box.addWidget(self.lbl_local)
 
         header_box.addStretch()
@@ -73,7 +73,7 @@ class VentasView(QWidget):
 
         # Info Banner
         info_banner = QLabel("ℹ️ <b>Regla Financiera:</b> Ingrese <b>Efectivo</b> y <b>Yape</b>. El sistema calcula automáticamente: <i>Venta Sin Tickets = Efectivo + Yape</i>, <i>Venta Tickets = Cantidad × S/ 12.00</i>, <i>Venta Total = Efectivo + Yape + Venta Tickets</i>, deduce los <b>Egresos (Compras + Gastos + Personal)</b> y calcula el <b>Saldo Neto del Día</b>.")
-        info_banner.setStyleSheet("background-color: #EBF5FB; color: #1B4F72; padding: 8px 12px; border-radius: 4px; border: 1px solid #AED6F1;")
+        info_banner.setStyleSheet("background-color: #271214; color: #FCA5A5; padding: 8px 12px; border-radius: 4px; border: 1px solid #991B1B;")
         info_banner.setWordWrap(True)
         layout.addWidget(info_banner)
 
@@ -95,7 +95,7 @@ class VentasView(QWidget):
 
         # Resumen Bar
         self.lbl_resumen = QLabel("Totales del mes: Calculando...")
-        self.lbl_resumen.setStyleSheet("background: #0f172a; color: #38bdf8; font-size: 13px; font-weight: bold; padding: 10px; border-radius: 4px;")
+        self.lbl_resumen.setStyleSheet("background: #18181B; color: #F87171; border: 1px solid #27272A; font-size: 13px; font-weight: bold; padding: 10px; border-radius: 4px;")
         layout.addWidget(self.lbl_resumen)
 
     def cargar_datos(self):
@@ -382,7 +382,7 @@ class VentasView(QWidget):
 
             vd = VentaDiaria(
                 fecha=fecha,
-                local_id=self.current_local if self.current_local != LOCAL_CONSOLIDADO else "restaurante",
+                local_id=self.current_local or LOCAL_RESTAURANTE,
                 efectivo=ef,
                 yape=yp,
                 venta_sin_tickets=v_sin_t,

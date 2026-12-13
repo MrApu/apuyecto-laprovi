@@ -2,7 +2,6 @@ from .policia_repository import PoliciaRepository
 from .mes_repository import MesRepository
 from .ticket_repository import TicketRepository
 from .vale_repository import ValeRepository
-from .fast_food_repository import FastFoodRepository
 from .pago_repository import PagoRepository
 from .venta_repository import VentaRepository
 from .compra_repository import CompraRepository
@@ -17,7 +16,6 @@ __all__ = [
     "MesRepository",
     "TicketRepository",
     "ValeRepository",
-    "FastFoodRepository",
     "PagoRepository",
     "VentaRepository",
     "CompraRepository",

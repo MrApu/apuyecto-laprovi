@@ -13,7 +13,7 @@ from services.mes_service import MesService
 from services.ticket_service import TicketService
 from services.egreso_service import EgresoService
 from services.policia_service import PoliciaService
-from models.local import LOCAL_NAMES, LOCAL_CONSOLIDADO, LOCAL_RESTAURANTE, LOCAL_FAST_FOOD
+from models.local import LOCAL_NAMES, LOCAL_RESTAURANTE
 from models.pago_personal import PagoPersonal
 from models.compra import Compra
 from models.policia import Policia
@@ -33,7 +33,7 @@ class MarcarPoliciaDiaDialog(QDialog):
         super().__init__(parent)
         self.mes_id = mes_id
         self.dia = dia
-        self.local_id = local_id if local_id != LOCAL_CONSOLIDADO else LOCAL_RESTAURANTE
+        self.local_id = LOCAL_RESTAURANTE
         self.policia_service = PoliciaService()
         self.ticket_service = TicketService()
         self.policias_list: List[Policia] = []
@@ -308,7 +308,7 @@ class RegistrarPagoPersonalDialog(QDialog):
     def __init__(self, fecha_str: str, local_id: str, parent=None):
         super().__init__(parent)
         self.fecha_str = fecha_str
-        self.local_id = local_id if local_id != LOCAL_CONSOLIDADO else LOCAL_RESTAURANTE
+        self.local_id = LOCAL_RESTAURANTE
         self.setWindowTitle("👥 Registrar Pago al Personal")
         self.resize(460, 360)
         self.setStyleSheet("""
@@ -835,16 +835,7 @@ class DetalleDiaDialog(QDialog):
         # 2. Efectivos PNP
         pol_rows = []
         if self.mes_id:
-            if self.local_id == LOCAL_CONSOLIDADO:
-                pol_rows = self.db.execute_query("""
-                    SELECT p.id, p.codigo, p.apellidos, p.nombres, p.area, p.sa_pnp
-                    FROM tickets_por_policia t
-                    JOIN policias p ON t.policia_id = p.id
-                    WHERE t.mes_id = ? AND t.dia = ? AND t.valor = 1
-                    GROUP BY p.id
-                    ORDER BY p.apellidos, p.nombres
-                """, (self.mes_id, self.dia))
-            else:
+            if True:
                 pol_rows = self.db.execute_query("""
                     SELECT p.id, p.codigo, p.apellidos, p.nombres, p.area, p.sa_pnp
                     FROM tickets_por_policia t
@@ -1065,7 +1056,7 @@ class DetalleDiaDialog(QDialog):
             QMessageBox.Yes | QMessageBox.No
         )
         if resp == QMessageBox.Yes and self.mes_id:
-            target_local = self.local_id if self.local_id != LOCAL_CONSOLIDADO else LOCAL_RESTAURANTE
+            target_local = self.local_id or LOCAL_RESTAURANTE
             self.ticket_service.toggle_ticket(self.mes_id, policia_id, self.dia, 0, local_id=target_local)
             ToastManager.show_info("Efectivo desmarcado", self)
             self._cargar_datos()
@@ -1088,7 +1079,7 @@ class DetalleDiaDialog(QDialog):
     # Acciones de Compras e Insumos
     # ---------------------------------------------
     def _on_agregar_compra(self):
-        target_local = self.local_id if self.local_id in (LOCAL_RESTAURANTE, LOCAL_FAST_FOOD) else LOCAL_RESTAURANTE
+        target_local = self.local_id or LOCAL_RESTAURANTE
         dlg = CompraSimpleDialog(parent=self, anio=self.anio, mes=self.mes, local_id=target_local, dia=self.dia)
         if dlg.exec() == QDialog.Accepted:
             compra = dlg.get_compra()

@@ -82,14 +82,14 @@ class PoliciasView(QWidget):
                     font-weight: 700;
                 }
                 QPushButton:hover {
-                    background-color: #1E293B;
+                    background-color: #1C1C1F;
                     color: #F8FAFC;
-                    border-color: #38BDF8;
+                    border-color: #EF4444;
                 }
                 QPushButton:checked {
-                    background-color: #1E1B4B;
-                    color: #A5B4FC;
-                    border: 1px solid #6366F1;
+                    background-color: #271214;
+                    color: #FCA5A5;
+                    border: 1px solid #DC2626;
                 }
             """)
             btn_chip.clicked.connect(lambda _, k=key: self._on_chip_clicked(k))

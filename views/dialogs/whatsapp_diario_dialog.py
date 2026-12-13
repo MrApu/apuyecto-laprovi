@@ -125,7 +125,7 @@ class WhatsAppDiarioDialog(QDialog):
         self.btn_copiar = QPushButton("📋 Copiar Reporte")
         self.btn_copiar.setCursor(Qt.PointingHandCursor)
         self.btn_copiar.setStyleSheet(
-            "background-color: #1E293B; color: #FFFFFF; border: 1px solid #38BDF8; "
+            "background-color: #271214; color: #FFFFFF; border: 1px solid #DC2626; "
             "padding: 8px 14px; border-radius: 6px; font-weight: 800;"
         )
         self.btn_copiar.clicked.connect(self.copiar_al_portapapeles)

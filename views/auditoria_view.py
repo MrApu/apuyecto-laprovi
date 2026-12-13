@@ -91,7 +91,7 @@ class AuditoriaView(QWidget):
         dl = QVBoxLayout(diff_box)
         dl.setSpacing(6)
         self.lbl_inspector = QLabel("🔍 Seleccione un evento de auditoría para ver el detalle completo (Antes vs Después):")
-        self.lbl_inspector.setStyleSheet("color: #38BDF8; font-size: 12px; font-weight: 800;")
+        self.lbl_inspector.setStyleSheet("color: #F87171; font-size: 12px; font-weight: 800;")
         dl.addWidget(self.lbl_inspector)
 
         cols = QHBoxLayout()

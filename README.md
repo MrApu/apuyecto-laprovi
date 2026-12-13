@@ -1,17 +1,14 @@
-# LA PROVINCIAL - RESTAURANTE & FAST FOOD
-### Sistema de Gestión Comercial, Control Policial PNP, Egresos y Consolidado Financiero
+# LA PROVINCIAL - RESTAURANTE
+### Sistema de Gestión Comercial, Control Policial PNP y Finanzas
 
-Aplicación de escritorio profesional nativa para Windows construida con **Python 3.12**, **PySide6 (Qt6)**, **SQLite** y motor de reportes multiformato (**openpyxl**, **ReportLab**). Diseñada para administrar dos locales comerciales independientes (**LA PROVINCIAL RESTAURANTE** y **LA PROVINCIAL FAST FOOD**) junto con un **CONSOLIDADO GENERAL** unificado en tiempo real.
+Aplicación de escritorio profesional nativa para Windows construida con **Python 3.12**, **PySide6 (Qt6)**, **SQLite** y motor de reportes multiformato (**openpyxl**, **ReportLab**). Diseñada para administrar de forma integral las ventas, tickets policiales, vales, tapers, egresos, cobranzas y seguridad de **LA PROVINCIAL RESTAURANTE**.
 
 ---
 
 ## 🚀 Características y Módulos Principales
 
-### 1. Gestión Multi-Local y Consolidado General
-- **Local 1:** `LA PROVINCIAL RESTAURANTE`
-- **Local 2:** `LA PROVINCIAL FAST FOOD`
-- **Consolidado:** Vista combinada que totaliza ventas, tickets policiales, egresos y saldos de ambos locales sin mezclar la persistencia individual en base de datos.
-- Selector rápido en la barra superior: `[🏢 RESTAURANTE | 🍔 FAST FOOD | 🌐 CONSOLIDADO GENERAL]`.
+### 1. Operación Unificada — LA PROVINCIAL RESTAURANTE
+- Toda la operación comercial, caja diaria, tickets policiales y control operativo se administra directamente en **LA PROVINCIAL RESTAURANTE** sin cambio de sede.
 
 ### 2. Base de Datos Maestra de Policías (BD)
 - Identificador único estricto: **Código del Policía** (ej. `APF-25`, `AIN-01`, `DEP-01`).
@@ -29,9 +26,8 @@ Aplicación de escritorio profesional nativa para Windows construida con **Pytho
   $$\text{Total Tickets} = \text{Para Unidad} + \text{Local}$$
 - Los **Vales** se controlan en su propio módulo y nunca se suman a los tickets de consumo.
 
-### 5. Consumo Local Fast Food
-- Módulo específico para `LA PROVINCIAL FAST FOOD`.
-- Registro de `Tickets consumidos en local` + `Vales consumidos en local` $\rightarrow$ `Total Consumido`.
+### 5. Control de Tapers, Tickets y Canjes
+- Cuadro mensual editable para registrar `Local`, `Ticket Delivery`, `Tapers Efectivo` / `Tapers Yape` (unidades y S/) y `Vales Canjeados`.
 
 ### 6. Control de Vales y Pagos
 - Registro de `Vales Entregados` vs `Vales Canjeados` $\rightarrow$ $\text{Saldo} = \text{Entregados} - \text{Canjeados}$ con alerta visual si es negativo.
@@ -91,7 +87,8 @@ Apuyectos 2026/
 │   ├── ventas_view.py            # Ventas diarias
 │   ├── egresos_view.py           # Compras, gastos operativos y personal
 │   ├── calendario_financiero_view.py # Saldo del día y balance diario
-│   ├── fast_food_view.py         # Consumos de Fast Food
+│   ├── control_tapers_view.py    # Tabla mensual de tapers, tickets y canjes
+│   ├── manual_view.py            # Manual interactivo y guías paso a paso
 │   ├── observaciones_view.py     # Bitácora de incidencias
 │   ├── reportes_view.py          # Generador de reportes Excel/PDF
 │   ├── configuracion_view.py     # Parámetros y auditoría

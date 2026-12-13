@@ -143,16 +143,16 @@ class BackupView(QWidget):
             btn_rest.setCursor(Qt.PointingHandCursor)
             btn_rest.setStyleSheet("""
                 QPushButton {
-                    background-color: #1E1B4B;
-                    color: #A5B4FC;
-                    border: 1px solid #3730A3;
+                    background-color: #271214;
+                    color: #FCA5A5;
+                    border: 1px solid #991B1B;
                     border-radius: 4px;
                     font-size: 11px;
                     font-weight: 700;
                     padding: 3px 8px;
                 }
                 QPushButton:hover {
-                    background-color: #312E81;
+                    background-color: #991B1B;
                     color: #FFFFFF;
                 }
             """)

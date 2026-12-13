@@ -14,7 +14,7 @@ from services.mes_service import MesService
 from models.compra import Compra
 from models.gasto import Gasto
 from models.pago_personal import PagoPersonal
-from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, LOCAL_NAMES
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from views.components.toast import ToastManager
 from views.dialogs.compra_dialog import CompraSimpleDialog
 from views.dialogs.motivo_dialog import MotivoDialog
@@ -53,8 +53,8 @@ class EgresosView(QWidget):
         title.setFont(QFont("Segoe UI", 16, QFont.Bold))
         header.addWidget(title)
 
-        self.lbl_local_badge = QLabel(f"Local: {LOCAL_NAMES.get(self.current_local, 'RESTAURANTE')}")
-        self.lbl_local_badge.setStyleSheet("background: #1e293b; color: #38bdf8; padding: 4px 10px; border-radius: 4px; font-weight: bold;")
+        self.lbl_local_badge = QLabel(f"Local: {LOCAL_NAMES.get(self.current_local, 'LA PROVINCIAL')}")
+        self.lbl_local_badge.setStyleSheet("background: #271214; color: #FCA5A5; border: 1px solid #991B1B; padding: 4px 10px; border-radius: 4px; font-weight: bold;")
         header.addWidget(self.lbl_local_badge)
 
         header.addStretch()
@@ -72,7 +72,7 @@ class EgresosView(QWidget):
 
         # KPI Cards bar
         kpi_layout = QHBoxLayout()
-        self.card_compras = self._create_kpi_card("Total Compras", "S/ 0.00", "#3b82f6")
+        self.card_compras = self._create_kpi_card("Total Compras", "S/ 0.00", "#F87171")
         self.card_gastos = self._create_kpi_card("Total Gastos", "S/ 0.00", "#f59e0b")
         self.card_personal = self._create_kpi_card("Pagos al Personal", "S/ 0.00", "#8b5cf6")
         self.card_total = self._create_kpi_card("TOTAL EGRESOS", "S/ 0.00", "#ef4444")
@@ -120,7 +120,7 @@ class EgresosView(QWidget):
         l = QVBoxLayout(w)
         toolbar = QHBoxLayout()
         btn_add = QPushButton("➕ Registrar Compra / Insumo")
-        btn_add.setStyleSheet("background: #0284c7; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
+        btn_add.setStyleSheet("background: #DC2626; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
         btn_add.clicked.connect(self._add_compra)
         toolbar.addWidget(btn_add)
 
@@ -366,9 +366,6 @@ class EgresosView(QWidget):
 
         combo_loc = QComboBox()
         combo_loc.addItem("LA PROVINCIAL RESTAURANTE", LOCAL_RESTAURANTE)
-        combo_loc.addItem("LA PROVINCIAL FAST FOOD", LOCAL_FAST_FOOD)
-        if self.current_local in (LOCAL_RESTAURANTE, LOCAL_FAST_FOOD):
-            combo_loc.setCurrentIndex(0 if self.current_local == LOCAL_RESTAURANTE else 1)
         layout.addRow("Local:", combo_loc)
 
         txt_cat = QComboBox()
@@ -436,9 +433,6 @@ class EgresosView(QWidget):
 
         combo_loc = QComboBox()
         combo_loc.addItem("LA PROVINCIAL RESTAURANTE", LOCAL_RESTAURANTE)
-        combo_loc.addItem("LA PROVINCIAL FAST FOOD", LOCAL_FAST_FOOD)
-        idx_l = 1 if gasto.local_id == LOCAL_FAST_FOOD else 0
-        combo_loc.setCurrentIndex(idx_l)
         layout.addRow("Local:", combo_loc)
 
         txt_cat = QComboBox()
@@ -525,9 +519,6 @@ class EgresosView(QWidget):
 
         combo_loc = QComboBox()
         combo_loc.addItem("LA PROVINCIAL RESTAURANTE", LOCAL_RESTAURANTE)
-        combo_loc.addItem("LA PROVINCIAL FAST FOOD", LOCAL_FAST_FOOD)
-        if self.current_local in (LOCAL_RESTAURANTE, LOCAL_FAST_FOOD):
-            combo_loc.setCurrentIndex(0 if self.current_local == LOCAL_RESTAURANTE else 1)
         layout.addRow("Local:", combo_loc)
 
         txt_trab = QLineEdit()
@@ -599,9 +590,6 @@ class EgresosView(QWidget):
 
         combo_loc = QComboBox()
         combo_loc.addItem("LA PROVINCIAL RESTAURANTE", LOCAL_RESTAURANTE)
-        combo_loc.addItem("LA PROVINCIAL FAST FOOD", LOCAL_FAST_FOOD)
-        idx_l = 1 if pago.local_id == LOCAL_FAST_FOOD else 0
-        combo_loc.setCurrentIndex(idx_l)
         layout.addRow("Local:", combo_loc)
 
         txt_trab = QLineEdit(pago.trabajador)

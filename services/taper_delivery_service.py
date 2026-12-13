@@ -203,7 +203,7 @@ class TaperDeliveryService:
         if cantidad_tapers < 0 or pago_efectivo < 0 or pago_yape < 0 or gasto_delivery < 0:
             return False, "Los valores de tapers y montos no pueden ser negativos.", None
 
-        eff_local = "restaurante" if (not local_id or local_id == "consolidado") else local_id
+        eff_local = local_id or "restaurante"
         medio_eff = (medio_pago_gasto or "EFECTIVO").strip().upper()
         existentes = self.repo.get_activos_by_fecha(fecha, eff_local)
 

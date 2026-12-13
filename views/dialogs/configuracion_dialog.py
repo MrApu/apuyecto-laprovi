@@ -36,65 +36,65 @@ class ConfiguracionPolicialDialog(QDialog):
                 padding: 14px;
             }
             QLabel.Title {
-                color: #38BDF8;
+                color: #F87171;
                 font-size: 16px;
                 font-weight: 800;
             }
             QDoubleSpinBox {
-                background-color: #1F2937;
-                border: 1px solid #374151;
+                background-color: #18181B;
+                border: 1px solid #3F3F46;
                 border-radius: 6px;
-                color: #38BDF8;
+                color: #F87171;
                 font-size: 18px;
                 font-weight: bold;
                 padding: 6px 32px 6px 12px;
                 min-height: 38px;
             }
             QDoubleSpinBox:focus {
-                border: 1px solid #38BDF8;
-                background-color: #0F172A;
+                border: 1px solid #EF4444;
+                background-color: #141414;
             }
             QDoubleSpinBox::up-button {
                 subcontrol-origin: border;
                 subcontrol-position: top right;
                 width: 28px;
                 height: 18px;
-                border-left: 1px solid #374151;
-                border-bottom: 1px solid #374151;
+                border-left: 1px solid #3F3F46;
+                border-bottom: 1px solid #3F3F46;
                 border-top-right-radius: 5px;
-                background-color: #1E293B;
+                background-color: #18181B;
             }
             QDoubleSpinBox::up-button:hover {
-                background-color: #38BDF8;
+                background-color: #DC2626;
             }
             QDoubleSpinBox::down-button {
                 subcontrol-origin: border;
                 subcontrol-position: bottom right;
                 width: 28px;
                 height: 18px;
-                border-left: 1px solid #374151;
-                border-top: 1px solid #374151;
+                border-left: 1px solid #3F3F46;
+                border-top: 1px solid #3F3F46;
                 border-bottom-right-radius: 5px;
-                background-color: #1E293B;
+                background-color: #18181B;
             }
             QDoubleSpinBox::down-button:hover {
-                background-color: #38BDF8;
+                background-color: #DC2626;
             }
             QTextEdit {
-                background-color: #1F2937;
-                border: 1px solid #374151;
+                background-color: #18181B;
+                border: 1px solid #3F3F46;
                 border-radius: 6px;
                 color: #F8FAFC;
                 font-size: 12px;
                 padding: 8px;
             }
             QTextEdit:focus {
-                border: 1px solid #38BDF8;
-                background-color: #0F172A;
+                border: 1px solid #EF4444;
+                background-color: #141414;
             }
             QPushButton.QuickPrice {
-                background-color: #1E293B;
-                border: 1px solid #334155;
+                background-color: #18181B;
+                border: 1px solid #3F3F46;
                 color: #E2E8F0;
                 font-size: 11px;
                 font-weight: bold;
@@ -102,12 +102,12 @@ class ConfiguracionPolicialDialog(QDialog):
                 border-radius: 4px;
             }
             QPushButton.QuickPrice:hover {
-                background-color: #38BDF8;
-                color: #0B0F19;
-                border-color: #38BDF8;
+                background-color: #DC2626;
+                color: #FFFFFF;
+                border-color: #EF4444;
             }
             QPushButton.PrimaryBtn {
-                background-color: #0284C7;
+                background-color: #DC2626;
                 color: white;
                 font-weight: 800;
                 font-size: 13px;
@@ -116,7 +116,7 @@ class ConfiguracionPolicialDialog(QDialog):
                 border: none;
             }
             QPushButton.PrimaryBtn:hover {
-                background-color: #0369A1;
+                background-color: #B91C1C;
             }
             QPushButton.CancelBtn {
                 background-color: #1F2937;

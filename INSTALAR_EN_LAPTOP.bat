@@ -4,7 +4,7 @@ title INSTALADOR - LA PROVINCIAL (Control Policial y Finanzas)
 cd /d "%~dp0"
 
 echo ======================================================================
-echo        INSTALADOR DE LA PROVINCIAL - RESTAURANTE ^& FAST FOOD
+echo        INSTALADOR DE LA PROVINCIAL - RESTAURANTE
 echo        Sistema de Gestion Comercial y Control Policial PNP
 echo ======================================================================
 echo.

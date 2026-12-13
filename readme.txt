@@ -1,6 +1,6 @@
 ================================================================================
-   LA PROVINCIAL - RESTAURANTE & FAST FOOD
-   Sistema de Gestión Comercial, Control Policial PNP y Consolidado Financiero
+   LA PROVINCIAL - RESTAURANTE
+   Sistema de Gestión Comercial, Control Policial PNP y Finanzas
    GUÍA PASO A PASO PARA COPIAR EN USB E INSTALAR EN OTRA LAPTOP / PC
 ================================================================================
 

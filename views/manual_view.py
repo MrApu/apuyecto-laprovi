@@ -14,7 +14,7 @@ MANUAL_TOPICS: List[Dict[str, Any]] = [
         "id": "dashboard_roles",
         "icon": "📊",
         "titulo": "DASHBOARD Y ROLES MVC",
-        "subtitulo": "Indicadores BI, sedes Restaurante/Fast Food y accesos Personal, Encargado y Administrador.",
+        "subtitulo": "Indicadores BI de La Provincial Restaurante y accesos Personal, Encargado y Administrador.",
         "badge": "INICIO Y ACCESOS",
         "clave_titulo": "Atajos y niveles de acceso en el sistema (MVC)",
         "clave_desc": "El sistema abre directo para operar el día. Usa el botón de usuario arriba a la derecha o estos atajos:",
@@ -22,12 +22,12 @@ MANUAL_TOPICS: List[Dict[str, Any]] = [
             ("Atajos rápidos de teclado", "F11 = Pantalla completa  |  Ctrl+K = Buscador rápido de policías o módulos"),
             ("Niveles de permiso", "Personal: registro diario | Encargado: editar/anular con motivo | Administrador: Control & Seguridad, Reportes y Ajustes"),
         ],
-        "bloque_izq_titulo": "Cómo consultar el negocio por sede",
-        "bloque_izq_sub": "Vista individual o consolidada",
+        "bloque_izq_titulo": "Cómo consultar el negocio",
+        "bloque_izq_sub": "Vista mensual de La Provincial",
         "pasos_izq": [
-            "En la barra superior elige la Sede: RESTAURANTE, FAST FOOD o CONSOLIDADO para sumar ambos locales.",
             "Selecciona el Año y Mes en el selector superior o haz clic en '➕ Abrir Mes' para crear un nuevo período.",
             "En el Dashboard Modular BI revisa ingresos (Efectivo, Yape, Tickets PNP) y egresos (Compras, Personal), separados de tickets.",
+            "Consulta rápidamente utilidad, margen y flujo de caja en las gráficas diarias y de torta del Restaurante.",
             "Si eres Administrador e ingresas tu PIN arriba, aparecerá el botón '⚙️ Reportes y Ajustes (Admin)' en el Dashboard y el grupo '🛡️ Control & Seguridad' en el menú.",
         ],
         "bloque_der_titulo": "Seguridad por roles y protección BD",
@@ -158,28 +158,28 @@ MANUAL_TOPICS: List[Dict[str, Any]] = [
     {
         "id": "ventas_egresos_ff",
         "icon": "💰",
-        "titulo": "VENTAS, EGRESOS Y FAST FOOD",
-        "subtitulo": "Cierre de cajas Efectivo/Yape, compras de insumos, gastos, pagos al personal y Fast Food.",
+        "titulo": "VENTAS, EGRESOS Y PERSONAL",
+        "subtitulo": "Cierre de cajas Efectivo/Yape, compras de insumos, gastos operativos y pagos al personal.",
         "badge": "OPERACIÓN Y CAJA",
-        "clave_titulo": "Separación operativa y control de fechas",
-        "clave_desc": "Cada local (Restaurante y Fast Food) guarda sus propios ingresos y egresos sin mezclarse.",
+        "clave_titulo": "Control de medios de pago y fechas",
+        "clave_desc": "La Provincial Restaurante registra todos sus ingresos diarios y salidas operativas con trazabilidad.",
         "campos": [
             ("Medios de pago", "Registra siempre si las compras, gastos y pagos al personal salieron de EFECTIVO o YAPE / TRANSFERENCIA"),
             ("Fechas de registro", "Ventas y tickets registran en la fecha del día; en '💸 Egresos' puedes elegir cualquier fecha del comprobante"),
         ],
-        "bloque_izq_titulo": "Registrar Ventas Diarias y Fast Food",
+        "bloque_izq_titulo": "Registrar Ventas Diarias (EF/YP)",
         "bloque_izq_sub": "Cierres de efectivo y Yape",
         "pasos_izq": [
             "En '📈 Ventas Diarias (EF/YP)' digita el efectivo y Yape de mostrador de cada fecha y presiona '💾 Guardar Todo'.",
             "Las columnas de tickets se rellenan automáticamente desde el Calendario Tickets sin mezclarlas en el saldo neto operativo.",
             "Para modificar un día ya cerrado anteriormente, el sistema pedirá autorización PIN + motivo obligatorio.",
-            "En '🍔 Consumo Fast Food' lleva el conteo específico de tickets y vales consumidos en Fast Food.",
+            "También puedes ver el total diario consolidado en el Calendario Financiero.",
         ],
         "bloque_der_titulo": "Compras, Gastos Operativos y Personal",
         "bloque_der_sub": "Solo editable con botón Editar",
         "pasos_der": [
             "En '💸 Egresos' usa las pestañas Compras, Gastos Generales o Pagos al Personal según el egreso.",
-            "Selecciona la sede correcta (Restaurante o Fast Food), el monto, fecha del comprobante y si se pagó en Efectivo o Yape.",
+            "Registra el monto, fecha del comprobante y si se pagó en Efectivo o Yape.",
             "Para editar o eliminar un egreso ya guardado usa los botones '✏️ Editar' o '🗑️ Eliminar' (protegido con PIN + respaldo preventivo).",
             "Toda edición o eliminación queda registrada en la Auditoría visible por el Administrador.",
         ],
@@ -205,7 +205,7 @@ class TopicGuideCard(QPushButton):
         lbl_icon.setAlignment(Qt.AlignCenter)
         lbl_icon.setFixedSize(40, 40)
         lbl_icon.setStyleSheet(
-            "background-color: #1D4ED8; color: #FFFFFF; border-radius: 8px; "
+            "background-color: #DC2626; color: #FFFFFF; border-radius: 8px; "
             "font-size: 18px; border: none;"
         )
         layout.addWidget(lbl_icon, 0, Qt.AlignTop)
@@ -229,18 +229,18 @@ class TopicGuideCard(QPushButton):
 
         self.setStyleSheet("""
             TopicGuideCard {
-                background-color: #111827;
+                background-color: #141414;
                 border: 1px solid #27272A;
                 border-radius: 10px;
                 text-align: left;
             }
             TopicGuideCard:hover {
-                background-color: #182235;
-                border: 1px solid #3B82F6;
+                background-color: #271214;
+                border: 1px solid #DC2626;
             }
             TopicGuideCard:checked {
-                background-color: #172554;
-                border: 2px solid #38BDF8;
+                background-color: #450A0A;
+                border: 2px solid #EF4444;
             }
         """)
 
@@ -279,8 +279,8 @@ class ManualView(QWidget):
         banner = QFrame()
         banner.setStyleSheet(
             "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-            "stop:0 #1E3A8A, stop:0.55 #1D4ED8, stop:1 #0F172A); "
-            "border-radius: 12px; border: 1px solid #3B82F6; }"
+            "stop:0 #7F1D1D, stop:0.55 #DC2626, stop:1 #18181B); "
+            "border-radius: 12px; border: 1px solid #EF4444; }"
         )
         b_ly = QVBoxLayout(banner)
         b_ly.setContentsMargins(24, 18, 24, 18)
@@ -304,7 +304,7 @@ class ManualView(QWidget):
             "Selecciona una opción para ver instrucciones rápidas paso a paso y aprender a usar cada parte de LA PROVINCIAL."
         )
         lbl_sub.setWordWrap(True)
-        lbl_sub.setStyleSheet("color: #DBEAFE; font-size: 12px; font-weight: 600; background: transparent; border: none;")
+        lbl_sub.setStyleSheet("color: #FEE2E2; font-size: 12px; font-weight: 600; background: transparent; border: none;")
         title_col.addWidget(lbl_hero)
         title_col.addWidget(lbl_sub)
         hdr_row.addLayout(title_col, 1)
@@ -334,7 +334,7 @@ class ManualView(QWidget):
 
         self.lbl_topic_badge = QLabel("")
         self.lbl_topic_badge.setStyleSheet(
-            "background-color: #172554; color: #60A5FA; border: 1px solid #1D4ED8; "
+            "background-color: #450A0A; color: #FCA5A5; border: 1px solid #DC2626; "
             "border-radius: 12px; padding: 4px 12px; font-size: 10px; font-weight: 900;"
         )
         sec_hdr.addWidget(self.lbl_topic_badge)
@@ -424,7 +424,7 @@ class ManualView(QWidget):
             badge.setAlignment(Qt.AlignCenter)
             badge.setFixedSize(24, 24)
             badge.setStyleSheet(
-                "background-color: #1D4ED8; color: #FFFFFF; font-weight: 900; "
+                "background-color: #DC2626; color: #FFFFFF; font-weight: 900; "
                 "font-size: 11px; border-radius: 12px; border: none;"
             )
             rl.addWidget(badge, 0, Qt.AlignTop)
@@ -451,7 +451,7 @@ class ManualView(QWidget):
         self._clear_layout(self.clave_rows_layout)
         for k_label, k_val in t["campos"]:
             lbl_k = QLabel(k_label.upper())
-            lbl_k.setStyleSheet("color: #93C5FD; font-size: 10px; font-weight: 800; border: none;")
+            lbl_k.setStyleSheet("color: #FCA5A5; font-size: 10px; font-weight: 800; border: none;")
             self.clave_rows_layout.addWidget(lbl_k)
 
             row_f = QHBoxLayout()
@@ -459,15 +459,15 @@ class ManualView(QWidget):
             txt_field = QLineEdit(k_val)
             txt_field.setReadOnly(True)
             txt_field.setStyleSheet(
-                "QLineEdit { background-color: #090D16; color: #F8FAFC; border: 1px solid #334155; "
+                "QLineEdit { background-color: #141414; color: #F8FAFC; border: 1px solid #3F3F46; "
                 "border-radius: 6px; padding: 7px 10px; font-size: 12px; font-weight: 600; }"
             )
             btn_copy = QPushButton("📋 Copiar")
             btn_copy.setCursor(Qt.PointingHandCursor)
             btn_copy.setStyleSheet(
-                "QPushButton { background-color: #2563EB; color: #FFFFFF; border-radius: 6px; "
+                "QPushButton { background-color: #DC2626; color: #FFFFFF; border-radius: 6px; "
                 "padding: 7px 14px; font-weight: 800; font-size: 11px; border: none; } "
-                "QPushButton:hover { background-color: #1D4ED8; }"
+                "QPushButton:hover { background-color: #B91C1C; }"
             )
             btn_copy.clicked.connect(lambda _=False, v=k_val: self._copiar_campo(v))
             row_f.addWidget(txt_field, 1)

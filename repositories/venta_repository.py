@@ -1,68 +1,25 @@
 from typing import List, Optional
 from database.connection import DatabaseManager
 from models.venta import VentaDiaria
-from models.local import LOCAL_CONSOLIDADO
+from models.local import LOCAL_RESTAURANTE
 
 class VentaRepository:
     def __init__(self, db: Optional[DatabaseManager] = None):
         self.db = db or DatabaseManager.get_instance()
 
     def get_by_fecha(self, fecha: str, local_id: str = "restaurante") -> Optional[VentaDiaria]:
-        if local_id == LOCAL_CONSOLIDADO:
-            rows = self.db.execute_query("""
-                SELECT NULL as id, fecha, 'consolidado' as local_id,
-                       SUM(efectivo) as efectivo, SUM(yape) as yape,
-                       SUM(venta_sin_tickets) as venta_sin_tickets,
-                       SUM(cantidad_tickets) as cantidad_tickets,
-                       AVG(precio_ticket_aplicado) as precio_ticket_aplicado,
-                       SUM(venta_tickets) as venta_tickets,
-                       SUM(venta_total) as venta_total,
-                       MAX(venta_incluye_tickets) as venta_incluye_tickets,
-                       SUM(para_unidad) as para_unidad, SUM(local) as local,
-                       SUM(vales_consumidos) as vales_consumidos,
-                       SUM(tickets_pagados) as tickets_pagados,
-                       SUM(tickets_debidos) as tickets_debidos,
-                       GROUP_CONCAT(observaciones, ' | ') as observaciones,
-                       MAX(fecha_actualizacion) as fecha_actualizacion
-                FROM ventas_diarias
-                WHERE fecha = ?
-                GROUP BY fecha
-            """, (fecha,))
-        else:
-            rows = self.db.execute_query(
-                "SELECT * FROM ventas_diarias WHERE fecha = ? AND local_id = ?",
-                (fecha, local_id)
-            )
+        rows = self.db.execute_query(
+            "SELECT * FROM ventas_diarias WHERE fecha = ? AND local_id = ?",
+            (fecha, local_id or LOCAL_RESTAURANTE)
+        )
         return self._row_to_entity(rows[0]) if rows else None
 
     def get_by_mes(self, anio: int, mes: int, local_id: str = "restaurante") -> List[VentaDiaria]:
         prefix = f"{anio:04d}-{mes:02d}-%"
-        if local_id == LOCAL_CONSOLIDADO:
-            rows = self.db.execute_query("""
-                SELECT NULL as id, fecha, 'consolidado' as local_id,
-                       SUM(efectivo) as efectivo, SUM(yape) as yape,
-                       SUM(venta_sin_tickets) as venta_sin_tickets,
-                       SUM(cantidad_tickets) as cantidad_tickets,
-                       AVG(precio_ticket_aplicado) as precio_ticket_aplicado,
-                       SUM(venta_tickets) as venta_tickets,
-                       SUM(venta_total) as venta_total,
-                       MAX(venta_incluye_tickets) as venta_incluye_tickets,
-                       SUM(para_unidad) as para_unidad, SUM(local) as local,
-                       SUM(vales_consumidos) as vales_consumidos,
-                       SUM(tickets_pagados) as tickets_pagados,
-                       SUM(tickets_debidos) as tickets_debidos,
-                       GROUP_CONCAT(observaciones, ' | ') as observaciones,
-                       MAX(fecha_actualizacion) as fecha_actualizacion
-                FROM ventas_diarias
-                WHERE fecha LIKE ?
-                GROUP BY fecha
-                ORDER BY fecha ASC
-            """, (prefix,))
-        else:
-            rows = self.db.execute_query(
-                "SELECT * FROM ventas_diarias WHERE fecha LIKE ? AND local_id = ? ORDER BY fecha ASC",
-                (prefix, local_id)
-            )
+        rows = self.db.execute_query(
+            "SELECT * FROM ventas_diarias WHERE fecha LIKE ? AND local_id = ? ORDER BY fecha ASC",
+            (prefix, local_id or LOCAL_RESTAURANTE)
+        )
         return [self._row_to_entity(r) for r in rows]
 
     def save(self, venta: VentaDiaria) -> int:
@@ -114,23 +71,7 @@ class VentaRepository:
 
     def get_resumen_mes(self, anio: int, mes: int, local_id: str = "restaurante") -> dict:
         prefix = f"{anio:04d}-{mes:02d}-%"
-        if local_id == LOCAL_CONSOLIDADO:
-            rows = self.db.execute_query("""
-                SELECT SUM(efectivo) as tot_efectivo,
-                       SUM(yape) as tot_yape,
-                       SUM(venta_sin_tickets) as tot_sin_tickets,
-                       SUM(cantidad_tickets) as tot_tickets,
-                       SUM(venta_tickets) as tot_venta_tickets,
-                       SUM(venta_total) as tot_venta_total,
-                       SUM(para_unidad) as tot_para_unidad,
-                       SUM(local) as tot_local,
-                       SUM(vales_consumidos) as tot_vales,
-                       SUM(tickets_pagados) as tot_pagados,
-                       SUM(tickets_debidos) as tot_debidos
-                FROM ventas_diarias
-                WHERE fecha LIKE ?
-            """, (prefix,))
-        else:
+        if True:
             rows = self.db.execute_query("""
                 SELECT SUM(efectivo) as tot_efectivo,
                        SUM(yape) as tot_yape,

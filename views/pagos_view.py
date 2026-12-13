@@ -447,7 +447,7 @@ class PagosView(QWidget):
         self.lbl_kpi_debidos = QLabel("0")
         self.lbl_kpi_monto_pend = QLabel("S/ 0.00")
 
-        kpi_row.addWidget(self._create_kpi_card("Total Tickets", self.lbl_kpi_total_tickets, "#818CF8"))
+        kpi_row.addWidget(self._create_kpi_card("Total Tickets", self.lbl_kpi_total_tickets, "#F87171"))
         kpi_row.addWidget(self._create_kpi_card("Tickets Cobrados", self.lbl_kpi_pagados, "#10B981"))
         kpi_row.addWidget(self._create_kpi_card("Tickets Debidos", self.lbl_kpi_debidos, "#F43F5E"))
         kpi_row.addWidget(self._create_kpi_card("Deuda Pendiente", self.lbl_kpi_monto_pend, "#F59E0B"))

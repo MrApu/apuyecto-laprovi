@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from services.dashboard_service import DashboardService
-from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, LOCAL_NAMES
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from views.components.toast import ToastManager
 
 
@@ -142,7 +142,7 @@ class DashboardView(QWidget):
 
     def set_local(self, local_id: str):
         self.current_local = local_id
-        self.lbl_local.setText(f"📍 Sede: {LOCAL_NAMES.get(local_id, local_id.upper())}")
+        self.lbl_local.setText(f"📍 {LOCAL_NAMES.get(local_id, 'LA PROVINCIAL RESTAURANTE')}")
         self.cargar_datos()
 
     def set_periodo(self, anio: int, mes: int):
@@ -162,7 +162,7 @@ class DashboardView(QWidget):
         self.lbl_title.setStyleSheet("font-size: 19px; font-weight: 900; color: #FFFFFF; letter-spacing: 0.5px;")
         header_box.addWidget(self.lbl_title)
 
-        self.lbl_local = QLabel(f"📍 Sede: {LOCAL_NAMES.get(self.current_local, 'RESTAURANTE')}")
+        self.lbl_local = QLabel(f"📍 {LOCAL_NAMES.get(self.current_local, 'LA PROVINCIAL RESTAURANTE')}")
         self.lbl_local.setStyleSheet("""
             background: #18181B;
             color: #FFFFFF;
@@ -693,19 +693,19 @@ class DashboardView(QWidget):
             }
         """)
         for label, idx in [
-            ("📄 Reportes y Exportación (PDF/Excel)", 11),
-            ("📝 Bitácora de Observaciones", 10),
-            ("⚙️ Configuración de Precios y Tarifas", 12),
-            ("💾 Copias de Seguridad SQLite", 13),
+            ("📄 Reportes y Exportación (PDF/Excel)", 10),
+            ("📝 Bitácora de Observaciones", 9),
+            ("⚙️ Configuración de Precios y Tarifas", 11),
+            ("💾 Copias de Seguridad SQLite", 12),
         ]:
             act = menu.addAction(label)
             act.triggered.connect(lambda _=False, i=idx: self.admin_modulo_solicitado.emit(i))
 
         menu.addSeparator()
         for label, idx in [
-            ("⚖️ Conciliación Operativa", 14),
-            ("📜 Auditoría de Cambios", 15),
-            ("👥 Usuarios y Permisos PIN", 16),
+            ("⚖️ Conciliación Operativa", 13),
+            ("📜 Auditoría de Cambios", 14),
+            ("👥 Usuarios y Permisos PIN", 15),
         ]:
             act = menu.addAction(label)
             act.triggered.connect(lambda _=False, i=idx: self.admin_modulo_solicitado.emit(i))

@@ -126,8 +126,7 @@ class DatabaseManager:
             conn.executescript(schema_sql)
             # Insert default configs if not present
             configs = [
-                ('nombre_local_1', 'LA PROVINCIAL RESTAURANTE', 'STRING', 'Nombre oficial del local 1'),
-                ('nombre_local_2', 'LA PROVINCIAL FAST FOOD', 'STRING', 'Nombre oficial del local 2'),
+                ('nombre_local_1', 'LA PROVINCIAL RESTAURANTE', 'STRING', 'Nombre oficial del restaurante'),
                 ('precio_ticket_policial', '12.00', 'FLOAT', 'Precio unitario estándar por ticket policial en soles'),
                 ('venta_incluye_tickets', 'NO', 'STRING', 'Indica si la venta en efectivo/yape ya incluye tickets (SI/NO)'),
                 ('moneda', 'S/', 'STRING', 'Símbolo de moneda oficial'),

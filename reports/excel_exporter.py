@@ -26,9 +26,9 @@ class ExcelExporter:
         nombre_mes = m.nombre_mes if m else f"{mes:02d}/{anio}"
 
         # Setup styles
-        header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
+        header_fill = PatternFill(start_color="991B1B", end_color="991B1B", fill_type="solid")
         header_font = Font(name="Arial", size=11, bold=True, color="FFFFFF")
-        title_font = Font(name="Arial", size=14, bold=True, color="1F4E78")
+        title_font = Font(name="Arial", size=14, bold=True, color="991B1B")
         bold_font = Font(name="Arial", size=10, bold=True)
         regular_font = Font(name="Arial", size=10)
         border_thin = Border(
@@ -43,7 +43,7 @@ class ExcelExporter:
         ws_resumen.title = "RESUMEN MENSUAL"
         ws_resumen.views.sheetView[0].showGridLines = True
 
-        ws_resumen.cell(row=1, column=1, value=f"REPORTE MENSUAL - {nombre_mes} ({local_id.upper()})").font = title_font
+        ws_resumen.cell(row=1, column=1, value=f"REPORTE MENSUAL - {nombre_mes} (LA PROVINCIAL)").font = title_font
         ws_resumen.cell(row=2, column=1, value=f"Generado automáticamente por LA PROVINCIAL").font = Font(italic=True, color="595959")
 
         res_ventas = self.venta_repo.get_resumen_mes(anio, mes, local_id)

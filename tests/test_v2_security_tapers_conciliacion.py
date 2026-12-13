@@ -107,9 +107,11 @@ def test_locales_foreign_keys_and_legacy_migration(tmp_path, monkeypatch):
     assert ok, msg
     assert det["fk_count"] == 0
 
-    # Verificar que policia sobrevivió y el local huérfano fue normalizado a 'restaurante'
+    # Verificar que policia sobrevivió, local huérfano pasó a 'restaurante' y 'fast_food' sin datos fue depurado
     rows_pol = migrated_db.execute_query("SELECT COUNT(*) as c FROM policias")
     assert rows_pol[0]["c"] == 1
+    rows_loc = migrated_db.execute_query("SELECT id FROM locales")
+    assert [r["id"] for r in rows_loc] == ["restaurante"]
     rows_vta = migrated_db.execute_query("SELECT local_id, efectivo FROM ventas_diarias WHERE fecha='2026-12-05'")
     assert rows_vta[0]["local_id"] == "restaurante"
     assert rows_vta[0]["efectivo"] == 250.0
@@ -292,7 +294,7 @@ def test_tapers_delivery_y_conciliacion_operativa():
     pol_repo = PoliciaRepository(db)
     pid = pol_repo.create(Policia(codigo="P-700", apellidos="LOPEZ", nombres="ANA", area="DIVINCRI"))
 
-    # 1. Tapers y Delivery separados por local + anulación lógica
+    # 1. Tapers y Delivery en Restaurante + anulación lógica
     td_srv = TaperDeliveryService()
     ok1, _, tid1 = td_srv.registrar_envio(
         TaperDelivery(
@@ -308,35 +310,31 @@ def test_tapers_delivery_y_conciliacion_operativa():
 
     ok2, _, tid2 = td_srv.registrar_envio(
         TaperDelivery(
-            fecha="2026-12-05", local_id="fast_food",
+            fecha="2026-12-05", local_id="restaurante",
             cantidad_tapers=8, precio_taper=18.0,
             pago_efectivo=44.0, pago_yape=100.0,
             gasto_delivery=15.0, medio_pago_gasto="YAPE",
-            descripcion="Hamburguesas delivery"
+            descripcion="Pedido adicional delivery"
         ),
         usuario="personal", rol=ROL_PERSONAL
     )
     assert ok2 and tid2
 
     res_rest = td_srv.get_resumen_mes(2026, 12, "restaurante")
-    assert res_rest["total_tapers"] == 20
-    assert res_rest["pago_efectivo"] == 180.0
-    assert res_rest["pago_yape"] == 120.0
+    assert res_rest["total_tapers"] == 28
+    assert res_rest["total_cobrado"] == 444.0
+    assert res_rest["gasto_delivery"] == 40.0
     assert res_rest["gasto_delivery_efectivo"] == 25.0
+    assert res_rest["gasto_delivery_yape"] == 15.0
 
-    res_cons = td_srv.get_resumen_mes(2026, 12, "consolidado")
-    assert res_cons["total_tapers"] == 28
-    assert res_cons["total_cobrado"] == 444.0
-    assert res_cons["gasto_delivery"] == 40.0
-    assert res_cons["gasto_delivery_efectivo"] == 25.0
-    assert res_cons["gasto_delivery_yape"] == 15.0
-
-    # Anular registro de Fast Food y verificar exclusión de resumen activo
+    # Anular segundo registro y verificar exclusión de resumen activo
     ok_an, _ = td_srv.anular_envio(tid2, motivo="Pedido cancelado antes de despacho", usuario="encargado", rol=ROL_ENCARGADO, crear_backup=False)
     assert ok_an
-    res_cons_post = td_srv.get_resumen_mes(2026, 12, "consolidado")
-    assert res_cons_post["total_tapers"] == 20
-    assert res_cons_post["gasto_delivery"] == 25.0
+    res_rest_post = td_srv.get_resumen_mes(2026, 12, "restaurante")
+    assert res_rest_post["total_tapers"] == 20
+    assert res_rest_post["pago_efectivo"] == 180.0
+    assert res_rest_post["pago_yape"] == 120.0
+    assert res_rest_post["gasto_delivery"] == 25.0
 
     # 2. Conciliación Operativa: Ventas + Tapers + Cobranzas + Egresos + Diferencias
     tk_srv = TicketService()
@@ -443,25 +441,27 @@ def test_main_window_v2_boots_directly_without_login_gate():
         # Sesión arranca en Personal Autorizado sin pedir login modal al abrir
         assert AuthService.get_active_user(win.db).rol == ROL_PERSONAL
         assert not hasattr(win, "view_tapers_delivery")
+        assert not hasattr(win, "view_fast_food")
+        assert not hasattr(win, "cmb_local")
         assert 0 in win.nav_buttons
         assert 2 in win.nav_buttons
         assert 5 not in win.nav_buttons
         assert 8 in win.nav_buttons
-        # Reportes y Ajustes (10..13) ya NO deben estar en el menú lateral
-        for hidden_idx in (10, 11, 12, 13):
+        # Reportes y Ajustes (9..12) ya NO deben estar en el menú lateral
+        for hidden_idx in (9, 10, 11, 12):
             assert hidden_idx not in win.nav_buttons
-        assert 14 in win.nav_buttons  # Conciliación Operativa (en Control & Seguridad)
-        assert 15 in win.nav_buttons  # Auditoría Completa
-        assert 16 in win.nav_buttons  # Usuarios y Permisos PIN
-        assert 17 in win.nav_buttons  # Control Tapers y Canjes (Tabla Imagen 14)
-        assert 18 in win.nav_buttons  # Manual y Guías (Imagen 13)
-        assert win.stacked.count() == 19
+        assert 13 in win.nav_buttons  # Conciliación Operativa (en Control & Seguridad)
+        assert 14 in win.nav_buttons  # Auditoría Completa
+        assert 15 in win.nav_buttons  # Usuarios y Permisos PIN
+        assert 16 in win.nav_buttons  # Control Tapers y Canjes (Tabla Imagen 14)
+        assert 17 in win.nav_buttons  # Manual y Guías (Imagen 13)
+        assert win.stacked.count() == 18
 
         # MVC Accesos: PERSONAL no ve Control & Seguridad ni botón Admin en Dashboard
         assert win.sec_seguridad.isHidden() is True
         assert win.view_dashboard.btn_admin_tools.isHidden() is True
-        assert win.access_controller.can_access_view(14) is False
-        assert win.access_controller.can_access_view(11) is False
+        assert win.access_controller.can_access_view(13) is False
+        assert win.access_controller.can_access_view(10) is False
 
         # Cambiar a ENCARGADO: sigue sin ver Control & Seguridad ni Reportes Admin
         ok_enc, _, enc = win.auth_service.authenticate_pin("encargado", "2026")
@@ -470,10 +470,10 @@ def test_main_window_v2_boots_directly_without_login_gate():
         win._actualizar_badge_sesion()
         assert win.sec_seguridad.isHidden() is True
         assert win.view_dashboard.btn_admin_tools.isHidden() is True
-        assert win.access_controller.can_access_view(14) is False
-        assert win.access_controller.can_access_view(11) is False
+        assert win.access_controller.can_access_view(13) is False
+        assert win.access_controller.can_access_view(10) is False
+        assert win.access_controller.can_access_view(16) is True
         assert win.access_controller.can_access_view(17) is True
-        assert win.access_controller.can_access_view(18) is True
 
         # Cambiar a ADMINISTRADOR: se desbloquean Control & Seguridad y botón Admin del Dashboard
         ok_adm, _, adm = win.auth_service.authenticate_pin("admin", "1234")
@@ -482,8 +482,8 @@ def test_main_window_v2_boots_directly_without_login_gate():
         win._actualizar_badge_sesion()
         assert win.sec_seguridad.isHidden() is False
         assert win.view_dashboard.btn_admin_tools.isHidden() is False
-        assert win.access_controller.can_access_view(14) is True
-        assert win.access_controller.can_access_view(11) is True
+        assert win.access_controller.can_access_view(13) is True
+        assert win.access_controller.can_access_view(10) is True
     finally:
         AuthService.reset_session()
         win.close()

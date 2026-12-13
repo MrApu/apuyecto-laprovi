@@ -10,7 +10,7 @@ from models.ticket import TicketDiario
 from models.vale import Vale
 from models.pago import PagoTicket
 from models.venta import VentaDiaria
-from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD
+from models.local import LOCAL_RESTAURANTE
 from services.policia_service import PoliciaService
 from services.mes_service import MesService
 from services.ticket_service import TicketService

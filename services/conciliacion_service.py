@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional
 
 from database.connection import DatabaseManager
-from models.local import LOCAL_CONSOLIDADO, LOCAL_FAST_FOOD, LOCAL_NAMES
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from models.ticket import DIAS_SEMANA_ES
 from repositories.auditoria_repository import AuditoriaRepository
 from repositories.compra_repository import CompraRepository
@@ -73,7 +73,7 @@ class ConciliacionService:
         num_dias = calendar.monthrange(anio, mes)[1]
         f_desde = f"{anio:04d}-{mes:02d}-01"
         f_hasta = f"{anio:04d}-{mes:02d}-{num_dias:02d}"
-        incluir_cobranzas = (local_id != LOCAL_FAST_FOOD)
+        incluir_cobranzas = True
 
         # 1. Cargar datos base del período
         ventas_map = {v.fecha: v for v in self.venta_repo.get_by_mes(anio, mes, local_id)}

@@ -8,7 +8,7 @@ from repositories.ticket_repository import TicketRepository
 from models.vale import Vale
 from models.vale_policia import ValePolicia
 from models.ticket import TicketDiario, DIAS_SEMANA_ES
-from models.local import LOCAL_CONSOLIDADO, LOCAL_RESTAURANTE
+from models.local import LOCAL_RESTAURANTE
 
 class ValeService:
     def __init__(
@@ -26,9 +26,7 @@ class ValeService:
         self.ticket_repo = ticket_repo or TicketRepository()
 
     def _eff_local(self, local_id: Optional[str]) -> str:
-        if not local_id or local_id == LOCAL_CONSOLIDADO:
-            return LOCAL_RESTAURANTE
-        return local_id
+        return local_id or LOCAL_RESTAURANTE
 
     def _get_ticket_repo(self) -> TicketRepository:
         if self.ticket_repo.db is not self.repo.db:

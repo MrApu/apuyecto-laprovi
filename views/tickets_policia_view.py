@@ -306,7 +306,7 @@ class TicketsPoliciaView(QWidget):
             btn_quick.setToolTip("Asignar cantidad de tickets directa sin marcar casilla por casilla")
             btn_quick.setStyleSheet("""
                 background-color: #18181B;
-                color: #38BDF8;
+                color: #F87171;
                 border: 1px solid #3F3F46;
                 border-radius: 4px;
                 font-weight: bold;

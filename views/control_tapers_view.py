@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from backups.backup_manager import BackupManager
-from models.local import LOCAL_CONSOLIDADO, LOCAL_FAST_FOOD, LOCAL_NAMES, LOCAL_RESTAURANTE
+from models.local import LOCAL_NAMES, LOCAL_RESTAURANTE
 from models.ticket import DIAS_SEMANA_ES
 from repositories.configuracion_repository import ConfiguracionRepository
 from services.auth_service import AuthService
@@ -375,7 +375,7 @@ class ControlTapersView(QWidget):
         btn_excel = QPushButton("📥 Exportar Excel")
         btn_excel.setCursor(Qt.PointingHandCursor)
         btn_excel.setStyleSheet(
-            "background: #1D4ED8; color: #FFFFFF; font-weight: 800; padding: 6px 12px; border-radius: 6px;"
+            "background: #991B1B; color: #FFFFFF; font-weight: 800; padding: 6px 12px; border-radius: 6px;"
         )
         btn_excel.clicked.connect(self._exportar_excel)
         header.addWidget(btn_excel)
@@ -394,7 +394,7 @@ class ControlTapersView(QWidget):
         top_box = QFrame()
         top_box.setStyleSheet(
             "QFrame { background-color: #141414; border: 1px solid #27272A; "
-            "border-left: 4px solid #1E40AF; border-radius: 8px; }"
+            "border-left: 4px solid #DC2626; border-radius: 8px; }"
         )
         tb_ly = QHBoxLayout(top_box)
         tb_ly.setContentsMargins(14, 8, 14, 8)
@@ -407,7 +407,7 @@ class ControlTapersView(QWidget):
         self.lbl_res_tap = QLabel("Total TAPERS: 0 u. (S/ 0.00)")
         self.lbl_res_tap.setStyleSheet("color: #FDE68A; font-size: 13px; font-weight: 900; border: none;")
         self.lbl_res_tk = QLabel("Total TICKETS: 0 (Loc: 0 | Del: 0)")
-        self.lbl_res_tk.setStyleSheet("color: #38BDF8; font-size: 12px; font-weight: 800; border: none;")
+        self.lbl_res_tk.setStyleSheet("color: #F87171; font-size: 12px; font-weight: 800; border: none;")
         self.lbl_res_canj = QLabel("VALES Canjeados: 0 (Loc: 0 | Del: 0)")
         self.lbl_res_canj.setStyleSheet("color: #F472B6; font-size: 12px; font-weight: 800; border: none;")
 
@@ -437,20 +437,20 @@ class ControlTapersView(QWidget):
         hdr.setSectionResizeMode(13, QHeaderView.Stretch)
         self.table.setStyleSheet("""
             QTableWidget {
-                background-color: #0F172A;
-                alternate-background-color: #131C31;
-                gridline-color: #1E293B;
+                background-color: #111113;
+                alternate-background-color: #18181B;
+                gridline-color: #27272A;
                 color: #F8FAFC;
-                border: 1px solid #334155;
+                border: 1px solid #3F3F46;
                 border-radius: 6px;
             }
             QHeaderView::section {
-                background-color: #1E3A8A;
+                background-color: #7F1D1D;
                 color: #FFFFFF;
                 font-weight: 900;
                 font-size: 11px;
                 padding: 6px;
-                border: 1px solid #1E40AF;
+                border: 1px solid #991B1B;
             }
         """)
         self.table.cellDoubleClicked.connect(lambda r, _c: self._editar_fila(r))
@@ -571,7 +571,7 @@ class ControlTapersView(QWidget):
             self.table.setItem(r, 0, self._cell(f_txt, "#F87171" if es_hoy else "#FFFFFF", bold=es_hoy))
             self.table.setItem(r, 1, self._cell(d["dia_semana"], "#94A3B8"))
             self.table.setItem(r, 2, self._cell(str(d["tickets_local"])))
-            self.table.setItem(r, 3, self._cell(str(d["tickets_delivery"]), "#38BDF8"))
+            self.table.setItem(r, 3, self._cell(str(d["tickets_delivery"]), "#F87171"))
             self.table.setItem(r, 4, self._cell(str(d["tapers_efectivo_cant"]), "#6EE7B7"))
             self.table.setItem(r, 5, self._cell(f"S/ {d['pago_efectivo']:,.2f}", "#34D399", Qt.AlignRight | Qt.AlignVCenter))
             self.table.setItem(r, 6, self._cell(str(d["tapers_yape_cant"]), "#C4B5FD"))
@@ -584,7 +584,7 @@ class ControlTapersView(QWidget):
             self.table.setItem(r, 8, self._cell(canj_str, "#F472B6"))
             self.table.setItem(r, 9, self._cell(str(d["total_delivery"]), "#FBBF24", bold=True))
             self.table.setItem(r, 10, self._cell(str(d["total_tapers"]), "#FDE68A", bold=True))
-            self.table.setItem(r, 11, self._cell(str(d["total_tickets"]), "#60A5FA", bold=True))
+            self.table.setItem(r, 11, self._cell(str(d["total_tickets"]), "#FCA5A5", bold=True))
             self.table.setItem(r, 12, self._cell(f"S/ {d['total_cobrado']:,.2f}", "#FFFFFF", Qt.AlignRight | Qt.AlignVCenter, bold=True))
             self.table.setItem(r, 13, self._cell(d["descripcion"] or "", "#CBD5E1", Qt.AlignLeft | Qt.AlignVCenter))
 
@@ -600,11 +600,11 @@ class ControlTapersView(QWidget):
 
         # Fila TOTAL MES (última fila fija estilo Imagen 14)
         tr = len(self.rows_mes)
-        bg_tot = "#1E293B"
+        bg_tot = "#271214"
         self.table.setItem(tr, 0, self._cell("TOTAL MES", "#FFFFFF", bold=True, bg=bg_tot))
         self.table.setItem(tr, 1, self._cell("—", "#94A3B8", bold=True, bg=bg_tot))
         self.table.setItem(tr, 2, self._cell(str(tot_tk_loc), "#FFFFFF", bold=True, bg=bg_tot))
-        self.table.setItem(tr, 3, self._cell(str(tot_tk_del), "#38BDF8", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 3, self._cell(str(tot_tk_del), "#F87171", bold=True, bg=bg_tot))
         self.table.setItem(tr, 4, self._cell(str(tot_ef_cant), "#6EE7B7", bold=True, bg=bg_tot))
         self.table.setItem(tr, 5, self._cell(f"S/ {tot_pago_ef:,.2f}", "#34D399", Qt.AlignRight | Qt.AlignVCenter, bold=True, bg=bg_tot))
         self.table.setItem(tr, 6, self._cell(str(tot_yp_cant), "#C4B5FD", bold=True, bg=bg_tot))
@@ -612,9 +612,9 @@ class ControlTapersView(QWidget):
         self.table.setItem(tr, 8, self._cell(f"{tot_canj_mes}", "#F472B6", bold=True, bg=bg_tot))
         self.table.setItem(tr, 9, self._cell(str(tot_deliv_col), "#FBBF24", bold=True, bg=bg_tot))
         self.table.setItem(tr, 10, self._cell(str(tot_tap_col), "#FDE68A", bold=True, bg=bg_tot))
-        self.table.setItem(tr, 11, self._cell(str(tot_tk_col), "#60A5FA", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 11, self._cell(str(tot_tk_col), "#FCA5A5", bold=True, bg=bg_tot))
         self.table.setItem(tr, 12, self._cell(f"S/ {tot_cobrado:,.2f}", "#10B981", Qt.AlignRight | Qt.AlignVCenter, bold=True, bg=bg_tot))
-        self.table.setItem(tr, 13, self._cell("Totales consolidados del mes", "#94A3B8", Qt.AlignLeft | Qt.AlignVCenter, bold=True, bg=bg_tot))
+        self.table.setItem(tr, 13, self._cell("Totales del mes", "#E2E8F0", Qt.AlignLeft | Qt.AlignVCenter, bold=True, bg=bg_tot))
         self.table.setItem(tr, 14, self._cell("", "#94A3B8", bg=bg_tot))
 
         self.table.setUpdatesEnabled(True)
@@ -634,7 +634,7 @@ class ControlTapersView(QWidget):
         if row < 0 or row >= len(self.rows_mes):
             return
         d = self.rows_mes[row]
-        eff_local = LOCAL_RESTAURANTE if self.current_local == LOCAL_CONSOLIDADO else self.current_local
+        eff_local = LOCAL_RESTAURANTE
         dlg = EditarDiaControlTapersDialog(
             fecha_str=d["fecha"],
             dia_sem=d["dia_semana"],
@@ -710,7 +710,7 @@ class ControlTapersView(QWidget):
                 "Total S/", "Observación",
             ]
             ws.append(headers)
-            hdr_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+            hdr_fill = PatternFill(start_color="991B1B", end_color="991B1B", fill_type="solid")
             hdr_font = Font(color="FFFFFF", bold=True)
             for cell in ws[1]:
                 cell.fill = hdr_fill

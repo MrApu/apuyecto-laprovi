@@ -54,50 +54,50 @@ class ValeRapidoDialog(QDialog):
                 min-height: 38px;
             }
             QSpinBox:focus {
-                border: 1px solid #38BDF8;
-                background-color: #0F172A;
+                border: 1px solid #EF4444;
+                background-color: #141414;
             }
             QSpinBox::up-button {
                 subcontrol-origin: border;
                 subcontrol-position: top right;
                 width: 28px;
                 height: 18px;
-                border-left: 1px solid #374151;
-                border-bottom: 1px solid #374151;
+                border-left: 1px solid #3F3F46;
+                border-bottom: 1px solid #3F3F46;
                 border-top-right-radius: 5px;
-                background-color: #1E293B;
+                background-color: #18181B;
             }
             QSpinBox::up-button:hover {
-                background-color: #38BDF8;
+                background-color: #DC2626;
             }
             QSpinBox::down-button {
                 subcontrol-origin: border;
                 subcontrol-position: bottom right;
                 width: 28px;
                 height: 18px;
-                border-left: 1px solid #374151;
-                border-top: 1px solid #374151;
+                border-left: 1px solid #3F3F46;
+                border-top: 1px solid #3F3F46;
                 border-bottom-right-radius: 5px;
-                background-color: #1E293B;
+                background-color: #18181B;
             }
             QSpinBox::down-button:hover {
-                background-color: #38BDF8;
+                background-color: #DC2626;
             }
             QLineEdit {
-                background-color: #1F2937;
-                border: 1px solid #374151;
+                background-color: #18181B;
+                border: 1px solid #3F3F46;
                 border-radius: 6px;
                 color: #F8FAFC;
                 font-size: 13px;
                 padding: 8px 12px;
             }
             QLineEdit:focus {
-                border: 1px solid #38BDF8;
-                background-color: #0F172A;
+                border: 1px solid #EF4444;
+                background-color: #141414;
             }
             QPushButton.QuickBtn {
-                background-color: #1E293B;
-                border: 1px solid #374151;
+                background-color: #18181B;
+                border: 1px solid #3F3F46;
                 border-radius: 4px;
                 color: #E2E8F0;
                 font-size: 11px;
@@ -106,12 +106,12 @@ class ValeRapidoDialog(QDialog):
                 min-width: 34px;
             }
             QPushButton.QuickBtn:hover {
-                background-color: #38BDF8;
-                color: #0B0F19;
-                border-color: #38BDF8;
+                background-color: #DC2626;
+                color: #FFFFFF;
+                border-color: #EF4444;
             }
             QPushButton.PrimaryBtn {
-                background-color: #0284C7;
+                background-color: #DC2626;
                 color: white;
                 font-weight: 800;
                 font-size: 13px;
@@ -120,10 +120,10 @@ class ValeRapidoDialog(QDialog):
                 border: none;
             }
             QPushButton.PrimaryBtn:hover {
-                background-color: #0369A1;
+                background-color: #B91C1C;
             }
             QPushButton.NextBtn {
-                background-color: #4F46E5;
+                background-color: #991B1B;
                 color: white;
                 font-weight: 800;
                 font-size: 13px;
@@ -132,7 +132,7 @@ class ValeRapidoDialog(QDialog):
                 border: none;
             }
             QPushButton.NextBtn:hover {
-                background-color: #4338CA;
+                background-color: #7F1D1D;
             }
             QPushButton.CancelBtn {
                 background-color: #1F2937;
@@ -161,7 +161,7 @@ class ValeRapidoDialog(QDialog):
 
         v_titles = QVBoxLayout()
         self.lbl_fecha = QLabel()
-        self.lbl_fecha.setStyleSheet("font-size: 16px; font-weight: 900; color: #38BDF8;")
+        self.lbl_fecha.setStyleSheet("font-size: 16px; font-weight: 900; color: #F87171;")
         self.lbl_sub = QLabel("Registro diario de vales entregados y canjeados")
         self.lbl_sub.setStyleSheet("font-size: 12px; color: #94A3B8;")
         v_titles.addWidget(self.lbl_fecha)

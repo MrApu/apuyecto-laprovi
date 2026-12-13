@@ -1,7 +1,7 @@
 from typing import List, Optional, Dict, Tuple
 from database.connection import DatabaseManager
 from models.ticket import TicketPolicia, TicketDiario, DIAS_SEMANA_ES
-from models.local import LOCAL_CONSOLIDADO, LOCAL_RESTAURANTE, LOCAL_FAST_FOOD
+from models.local import LOCAL_RESTAURANTE
 import calendar
 from datetime import datetime
 
@@ -49,12 +49,9 @@ class TicketRepository:
         return True
 
     def get_tickets_matriz_mes(self, mes_id: int, local_id: Optional[str] = None) -> Dict[int, Dict[int, int]]:
-        if local_id and local_id != LOCAL_CONSOLIDADO:
-            query = "SELECT policia_id, dia, valor FROM tickets_por_policia WHERE mes_id = ? AND local_id = ?"
-            rows = self.db.execute_query(query, (mes_id, local_id))
-        else:
-            query = "SELECT policia_id, dia, MAX(valor) as valor FROM tickets_por_policia WHERE mes_id = ? GROUP BY policia_id, dia"
-            rows = self.db.execute_query(query, (mes_id,))
+        loc = local_id or LOCAL_RESTAURANTE
+        query = "SELECT policia_id, dia, valor FROM tickets_por_policia WHERE mes_id = ? AND local_id = ?"
+        rows = self.db.execute_query(query, (mes_id, loc))
 
         matriz: Dict[int, Dict[int, int]] = {}
         for r in rows:
@@ -78,40 +75,17 @@ class TicketRepository:
 
     # --- Calendario Policial (Daily Summaries) ---
     def get_ticket_diario_by_fecha(self, fecha: str, local_id: str = "restaurante") -> Optional[TicketDiario]:
-        if local_id == LOCAL_CONSOLIDADO:
-            rows = self.db.execute_query("""
-                SELECT NULL as id, fecha, 'consolidado' as local_id, anio, mes, dia, dia_semana,
-                       SUM(para_unidad) as para_unidad, SUM(local) as local,
-                       SUM(total_policias) as total_policias, SUM(vales_policiales) as vales_policiales,
-                       GROUP_CONCAT(observacion, ' | ') as observacion, MAX(fecha_actualizacion) as fecha_actualizacion
-                FROM tickets_diarios
-                WHERE fecha = ?
-                GROUP BY fecha
-            """, (fecha,))
-        else:
-            rows = self.db.execute_query(
-                "SELECT * FROM tickets_diarios WHERE fecha = ? AND local_id = ?",
-                (fecha, local_id)
-            )
+        rows = self.db.execute_query(
+            "SELECT * FROM tickets_diarios WHERE fecha = ? AND local_id = ?",
+            (fecha, local_id or LOCAL_RESTAURANTE)
+        )
         return self._row_to_diario(rows[0]) if rows else None
 
     def get_tickets_diarios_mes(self, anio: int, mes: int, local_id: str = "restaurante") -> List[TicketDiario]:
-        if local_id == LOCAL_CONSOLIDADO:
-            rows = self.db.execute_query("""
-                SELECT NULL as id, fecha, 'consolidado' as local_id, anio, mes, dia, dia_semana,
-                       SUM(para_unidad) as para_unidad, SUM(local) as local,
-                       SUM(total_policias) as total_policias, SUM(vales_policiales) as vales_policiales,
-                       GROUP_CONCAT(observacion, ' | ') as observacion, MAX(fecha_actualizacion) as fecha_actualizacion
-                FROM tickets_diarios
-                WHERE anio = ? AND mes = ?
-                GROUP BY fecha
-                ORDER BY dia ASC
-            """, (anio, mes))
-        else:
-            rows = self.db.execute_query(
-                "SELECT * FROM tickets_diarios WHERE anio = ? AND mes = ? AND local_id = ? ORDER BY dia ASC",
-                (anio, mes, local_id)
-            )
+        rows = self.db.execute_query(
+            "SELECT * FROM tickets_diarios WHERE anio = ? AND mes = ? AND local_id = ? ORDER BY dia ASC",
+            (anio, mes, local_id or LOCAL_RESTAURANTE)
+        )
         return [self._row_to_diario(r) for r in rows]
 
     def save_ticket_diario(self, td: TicketDiario) -> int:
@@ -144,7 +118,7 @@ class TicketRepository:
 
     def inicializar_dias_mes(self, anio: int, mes: int, local_id: str = "restaurante") -> int:
         num_dias = calendar.monthrange(anio, mes)[1]
-        locales_to_init = [LOCAL_RESTAURANTE, LOCAL_FAST_FOOD] if local_id == LOCAL_CONSOLIDADO else [local_id]
+        locales_to_init = [local_id or LOCAL_RESTAURANTE]
         expected = len(locales_to_init) * num_dias
 
         placeholders = ",".join("?" for _ in locales_to_init)

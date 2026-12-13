@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QFont, QCursor
 
 from models.ticket import TicketDiario, DIAS_SEMANA_ES
 from models.vale import Vale
-from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO, LOCAL_NAMES
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from services.ticket_service import TicketService
 from services.venta_service import VentaService
 from services.mes_service import MesService
@@ -65,7 +65,7 @@ class FloatingTicketHoverPopup(QFrame):
         self.layout.addWidget(self._divider())
 
         lbl_tk_hdr = QLabel("🎫 CONSUMO DE TICKETS POLICIALES")
-        lbl_tk_hdr.setStyleSheet("color: #38BDF8; font-size: 11px; font-weight: 800;")
+        lbl_tk_hdr.setStyleSheet("color: #F87171; font-size: 11px; font-weight: 800;")
         self.layout.addWidget(lbl_tk_hdr)
 
         self.lbl_unidad = QLabel()
@@ -73,7 +73,7 @@ class FloatingTicketHoverPopup(QFrame):
         self.lbl_tot_tk = QLabel()
         self.lbl_unidad.setStyleSheet("color: #CBD5E1; font-size: 11px;")
         self.lbl_local.setStyleSheet("color: #CBD5E1; font-size: 11px;")
-        self.lbl_tot_tk.setStyleSheet("color: #38BDF8; font-size: 12px; font-weight: 900;")
+        self.lbl_tot_tk.setStyleSheet("color: #F87171; font-size: 12px; font-weight: 900;")
         self.layout.addWidget(self.lbl_unidad)
         self.layout.addWidget(self.lbl_local)
         self.layout.addWidget(self.lbl_tot_tk)
@@ -292,12 +292,12 @@ class DiaTicketGridCell(QFrame):
             bg_color = "#170F14"
             border_width = "1px"
         elif tot > 0 or has_tapers:
-            border_color = "#38BDF8" if tot >= 20 else ("#F59E0B" if has_tapers and tot == 0 else "#0284C7")
-            bg_color = "#0F172A"
+            border_color = "#EF4444" if tot >= 20 else ("#F59E0B" if has_tapers and tot == 0 else "#991B1B")
+            bg_color = "#141114"
             border_width = "1px"
         else:
-            border_color = "#1E293B"
-            bg_color = "#090D16"
+            border_color = "#27272A"
+            bg_color = "#0C0C0E"
             border_width = "1px"
 
         self.default_style = f"""
@@ -309,7 +309,7 @@ class DiaTicketGridCell(QFrame):
         """
         self.hover_style = """
             DiaTicketGridCell {
-                background-color: #131E35;
+                background-color: #271214;
                 border: 2px solid #DC2626;
                 border-radius: 8px;
             }
@@ -360,7 +360,7 @@ class DiaTicketGridCell(QFrame):
             h_det.setSpacing(4)
 
             lbl_u = QLabel(f"👮 {td.para_unidad}")
-            lbl_u.setStyleSheet("background-color: #1E293B; color: #38BDF8; padding: 2px 4px; border-radius: 4px; font-size: 10px; font-weight: bold;")
+            lbl_u.setStyleSheet("background-color: #271214; color: #FCA5A5; padding: 2px 4px; border-radius: 4px; font-size: 10px; font-weight: bold;")
             h_det.addWidget(lbl_u)
 
             lbl_l = QLabel(f"🍽️ {td.local}")
@@ -374,7 +374,7 @@ class DiaTicketGridCell(QFrame):
             h_tot.setSpacing(3)
 
             lbl_tot_badge = QLabel(f"🎫 {tot}")
-            lbl_tot_badge.setStyleSheet("background-color: #1E1B4B; color: #A5B4FC; border: 1px solid #3730A3; padding: 2px 5px; border-radius: 4px; font-size: 10px; font-weight: 900;")
+            lbl_tot_badge.setStyleSheet("background-color: #450A0A; color: #FEE2E2; border: 1px solid #991B1B; padding: 2px 5px; border-radius: 4px; font-size: 10px; font-weight: 900;")
             h_tot.addWidget(lbl_tot_badge)
 
             if has_vales:
@@ -514,11 +514,11 @@ class CalendarioView(QWidget):
         header.setSpacing(8)
         self.lbl_title = QLabel(f"📅 CALENDARIO TICKETS — {self.current_mes:02d}/{self.current_anio}")
         self.lbl_title.setFont(QFont("Segoe UI", 15, QFont.Bold))
-        self.lbl_title.setStyleSheet("color: #38BDF8;")
+        self.lbl_title.setStyleSheet("color: #F87171;")
         header.addWidget(self.lbl_title)
 
-        self.lbl_local_badge = QLabel(f"Sede: {LOCAL_NAMES.get(self.current_local, 'RESTAURANTE')}")
-        self.lbl_local_badge.setStyleSheet("background: #1E293B; color: #38BDF8; padding: 4px 10px; border-radius: 6px; font-weight: bold; font-size: 11px;")
+        self.lbl_local_badge = QLabel(f"{LOCAL_NAMES.get(self.current_local, 'LA PROVINCIAL')}")
+        self.lbl_local_badge.setStyleSheet("background: #271214; color: #FCA5A5; border: 1px solid #991B1B; padding: 4px 10px; border-radius: 6px; font-weight: bold; font-size: 11px;")
         header.addWidget(self.lbl_local_badge)
 
         header.addStretch()
@@ -566,12 +566,12 @@ class CalendarioView(QWidget):
         header.addWidget(self.btn_historial_cobranzas)
 
         btn_config = QPushButton("⚙️ Config.")
-        btn_config.setStyleSheet("background: #4F46E5; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
+        btn_config.setStyleSheet("background: #991B1B; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
         btn_config.clicked.connect(self._abrir_configuracion)
         header.addWidget(btn_config)
 
         btn_grafica = QPushButton("📊 Gráfica")
-        btn_grafica.setStyleSheet("background: #0284C7; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
+        btn_grafica.setStyleSheet("background: #DC2626; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
         btn_grafica.clicked.connect(self._abrir_grafica)
         header.addWidget(btn_grafica)
 
@@ -611,16 +611,16 @@ class CalendarioView(QWidget):
         self.btn_view_grid.setCheckable(True)
         self.btn_view_grid.setChecked(True)
         self.btn_view_grid.setStyleSheet("""
-            QPushButton { background: #1E293B; color: #94A3B8; padding: 6px 14px; border-radius: 6px; font-weight: bold; }
-            QPushButton:checked { background: #0284C7; color: white; }
+            QPushButton { background: #18181B; color: #94A3B8; padding: 6px 14px; border-radius: 6px; font-weight: bold; }
+            QPushButton:checked { background: #DC2626; color: white; }
         """)
         self.btn_view_grid.clicked.connect(lambda: self._set_view_mode(0))
 
         self.btn_view_list = QPushButton("📋 Lista Tickets")
         self.btn_view_list.setCheckable(True)
         self.btn_view_list.setStyleSheet("""
-            QPushButton { background: #1E293B; color: #94A3B8; padding: 6px 14px; border-radius: 6px; font-weight: bold; }
-            QPushButton:checked { background: #0284C7; color: white; }
+            QPushButton { background: #18181B; color: #94A3B8; padding: 6px 14px; border-radius: 6px; font-weight: bold; }
+            QPushButton:checked { background: #DC2626; color: white; }
         """)
         self.btn_view_list.clicked.connect(lambda: self._set_view_mode(1))
 
@@ -650,12 +650,12 @@ class CalendarioView(QWidget):
 
         # 2. KPI Summary Bar
         kpi_layout = QHBoxLayout()
-        self.card_tot_tickets = self._create_kpi_card("TOTAL TICKETS MES", "0", "#38BDF8", "🎫")
-        self.card_unidad = self._create_kpi_card("PARA UNIDAD", "0", "#0284C7", "👮")
+        self.card_tot_tickets = self._create_kpi_card("TOTAL TICKETS MES", "0", "#F87171", "🎫")
+        self.card_unidad = self._create_kpi_card("PARA UNIDAD", "0", "#DC2626", "👮")
         self.card_local = self._create_kpi_card("EN LOCAL", "0", "#10B981", "🍽️")
         self.card_vales = self._create_kpi_card("VALES POLICIALES", "0", "#A855F7", "🎟️")
         self.card_deudores = self._create_kpi_card("DEUDORES ACTIVOS", "0", "#EF4444", "🔴")
-        self.card_tarifa = self._create_kpi_card("TARIFA MENÚ", "S/ 12.00", "#6366F1", "⚙️")
+        self.card_tarifa = self._create_kpi_card("TARIFA MENÚ", "S/ 12.00", "#F59E0B", "⚙️")
 
         kpi_layout.addWidget(self.card_tot_tickets)
         kpi_layout.addWidget(self.card_unidad)
@@ -789,8 +789,8 @@ class CalendarioView(QWidget):
         dias_labels = ["LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO", "DOMINGO"]
         for idx, d_name in enumerate(dias_labels):
             is_wend = idx in (5, 6)
-            bg_h = "#1E1B4B" if is_wend else "#1E293B"
-            txt_h = "#C7D2FE" if is_wend else "#94A3B8"
+            bg_h = "#271214" if is_wend else "#18181B"
+            txt_h = "#FCA5A5" if is_wend else "#94A3B8"
             lbl = QLabel(d_name)
             lbl.setAlignment(Qt.AlignCenter)
             lbl.setStyleSheet(f"background-color: {bg_h}; color: {txt_h}; font-size: 11px; font-weight: 900; padding: 6px; border-radius: 6px;")
@@ -819,7 +819,7 @@ class CalendarioView(QWidget):
 
         tb = QHBoxLayout()
         btn_save_all = QPushButton("💾 Guardar Todo en Lote")
-        btn_save_all.setStyleSheet("background: #0284C7; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
+        btn_save_all.setStyleSheet("background: #DC2626; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
         btn_save_all.clicked.connect(self._on_guardar_todo_lista)
         tb.addWidget(btn_save_all)
 
@@ -864,10 +864,10 @@ class CalendarioView(QWidget):
 
         self.kpi_val_entregados = self._create_kpi_card("VALES ENTREGADOS MES", "0", "#F59E0B", "📤")
         self.kpi_val_canjeados = self._create_kpi_card("VALES CANJEADOS (TOTAL)", "0", "#10B981", "📥")
-        self.kpi_val_saldo = self._create_kpi_card("VALES RESTANTES (SALDO)", "0", "#38BDF8", "⚖️")
-        self.kpi_tk_unidad = self._create_kpi_card("TICKETS A UNIDAD", "0", "#0284C7", "👮")
+        self.kpi_val_saldo = self._create_kpi_card("VALES RESTANTES (SALDO)", "0", "#F87171", "⚖️")
+        self.kpi_tk_unidad = self._create_kpi_card("TICKETS A UNIDAD", "0", "#DC2626", "👮")
         self.kpi_tk_local = self._create_kpi_card("TICKETS EN LOCAL", "0", "#34D399", "🍽️")
-        self.kpi_tk_total = self._create_kpi_card("TOTAL TICKETS CONSUMIDOS", "0", "#A5B4FC", "🎫")
+        self.kpi_tk_total = self._create_kpi_card("TOTAL TICKETS CONSUMIDOS", "0", "#FCA5A5", "🎫")
 
         kpi_row.addWidget(self.kpi_val_entregados)
         kpi_row.addWidget(self.kpi_val_canjeados)
@@ -1477,7 +1477,7 @@ class CalendarioView(QWidget):
 
             it_u = QTableWidgetItem(str(d["para_unidad"]))
             it_u.setTextAlignment(Qt.AlignCenter)
-            it_u.setForeground(QColor("#38BDF8"))
+            it_u.setForeground(QColor("#F87171"))
             it_u.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.table_vales.setItem(r, 2, it_u)
 
@@ -1489,7 +1489,7 @@ class CalendarioView(QWidget):
 
             it_tot = QTableWidgetItem(str(d["total_policias"]))
             it_tot.setTextAlignment(Qt.AlignCenter)
-            it_tot.setForeground(QColor("#C7D2FE"))
+            it_tot.setForeground(QColor("#FCA5A5"))
             it_tot.setFont(QFont("Segoe UI", 10, QFont.Bold))
             self.table_vales.setItem(r, 4, it_tot)
 
@@ -1511,7 +1511,7 @@ class CalendarioView(QWidget):
             it_sd.setTextAlignment(Qt.AlignCenter)
             it_sd.setFont(QFont("Segoe UI", 9, QFont.Bold))
             if s_dia > 0:
-                it_sd.setForeground(QColor("#38BDF8"))
+                it_sd.setForeground(QColor("#F87171"))
             elif s_dia < 0:
                 it_sd.setForeground(QColor("#F43F5E"))
             else:

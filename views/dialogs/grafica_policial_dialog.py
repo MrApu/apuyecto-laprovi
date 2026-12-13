@@ -62,7 +62,7 @@ class GraficaPolicialDialog(QDialog):
         top_h = QHBoxLayout()
         v_title = QVBoxLayout()
         lbl_t = QLabel(f"📈 Gráfica de Demanda Policial Diaria — {self.mes:02d}/{self.anio}")
-        lbl_t.setStyleSheet("font-size: 17px; font-weight: 800; color: #38BDF8;")
+        lbl_t.setStyleSheet("font-size: 17px; font-weight: 800; color: #F87171;")
         lbl_sub = QLabel(f"Sede: {self.sede_name} | Comparativa entre Tickets Para Unidad y Consumo en Local")
         lbl_sub.setStyleSheet("font-size: 12px; color: #94A3B8;")
         v_title.addWidget(lbl_t)
@@ -105,11 +105,11 @@ class GraficaPolicialDialog(QDialog):
         x = np.arange(len(dias))
 
         # Stacked bar
-        self.ax.bar(x, unidad, label="👮 Para Unidad PNP", color="#6366F1", width=0.65, alpha=0.95)
-        self.ax.bar(x, local, bottom=unidad, label="🍽️ Consumo en Local", color="#06B6D4", width=0.65, alpha=0.95)
+        self.ax.bar(x, unidad, label="👮 Para Unidad PNP", color="#DC2626", width=0.65, alpha=0.95)
+        self.ax.bar(x, local, bottom=unidad, label="🍽️ Consumo en Local", color="#F59E0B", width=0.65, alpha=0.95)
 
         # Trend line of total
-        self.ax.plot(x, totales, label="— Total Diario", color="#38BDF8", linewidth=2.2, marker='o', markersize=4)
+        self.ax.plot(x, totales, label="— Total Diario", color="#FCA5A5", linewidth=2.2, marker='o', markersize=4)
 
         # Style dark theme
         self.ax.set_facecolor('#111827')

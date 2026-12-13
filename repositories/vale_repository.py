@@ -1,52 +1,25 @@
 from typing import List, Optional
 from database.connection import DatabaseManager
 from models.vale import Vale
-from models.local import LOCAL_CONSOLIDADO
+from models.local import LOCAL_RESTAURANTE
 
 class ValeRepository:
     def __init__(self, db: Optional[DatabaseManager] = None):
         self.db = db or DatabaseManager.get_instance()
 
     def get_by_fecha(self, fecha: str, local_id: str = "restaurante") -> Optional[Vale]:
-        if local_id == LOCAL_CONSOLIDADO:
-            rows = self.db.execute_query("""
-                SELECT NULL as id, fecha, 'consolidado' as local_id,
-                       SUM(vales_entregados) as vales_entregados,
-                       SUM(vales_consumidos) as vales_consumidos,
-                       (SUM(vales_entregados) - SUM(vales_consumidos)) as saldo,
-                       GROUP_CONCAT(observacion, ' | ') as observacion,
-                       MAX(fecha_actualizacion) as fecha_actualizacion
-                FROM vales
-                WHERE fecha = ?
-                GROUP BY fecha
-            """, (fecha,))
-        else:
-            rows = self.db.execute_query(
-                "SELECT * FROM vales WHERE fecha = ? AND local_id = ?",
-                (fecha, local_id)
-            )
+        rows = self.db.execute_query(
+            "SELECT * FROM vales WHERE fecha = ? AND local_id = ?",
+            (fecha, local_id or LOCAL_RESTAURANTE)
+        )
         return self._row_to_entity(rows[0]) if rows else None
 
     def get_by_mes(self, anio: int, mes: int, local_id: str = "restaurante") -> List[Vale]:
         prefix = f"{anio:04d}-{mes:02d}-%"
-        if local_id == LOCAL_CONSOLIDADO:
-            rows = self.db.execute_query("""
-                SELECT NULL as id, fecha, 'consolidado' as local_id,
-                       SUM(vales_entregados) as vales_entregados,
-                       SUM(vales_consumidos) as vales_consumidos,
-                       (SUM(vales_entregados) - SUM(vales_consumidos)) as saldo,
-                       GROUP_CONCAT(observacion, ' | ') as observacion,
-                       MAX(fecha_actualizacion) as fecha_actualizacion
-                FROM vales
-                WHERE fecha LIKE ?
-                GROUP BY fecha
-                ORDER BY fecha ASC
-            """, (prefix,))
-        else:
-            rows = self.db.execute_query(
-                "SELECT * FROM vales WHERE fecha LIKE ? AND local_id = ? ORDER BY fecha ASC",
-                (prefix, local_id)
-            )
+        rows = self.db.execute_query(
+            "SELECT * FROM vales WHERE fecha LIKE ? AND local_id = ? ORDER BY fecha ASC",
+            (prefix, local_id or LOCAL_RESTAURANTE)
+        )
         return [self._row_to_entity(r) for r in rows]
 
     def save(self, vale: Vale) -> int:
@@ -73,22 +46,13 @@ class ValeRepository:
 
     def get_resumen_mes(self, anio: int, mes: int, local_id: str = "restaurante") -> dict:
         prefix = f"{anio:04d}-{mes:02d}-%"
-        if local_id == LOCAL_CONSOLIDADO:
-            rows = self.db.execute_query("""
-                SELECT SUM(vales_entregados) as total_entregados,
-                       SUM(vales_consumidos) as total_consumidos,
-                       (SUM(vales_entregados) - SUM(vales_consumidos)) as saldo_mes
-                FROM vales
-                WHERE fecha LIKE ?
-            """, (prefix,))
-        else:
-            rows = self.db.execute_query("""
-                SELECT SUM(vales_entregados) as total_entregados,
-                       SUM(vales_consumidos) as total_consumidos,
-                       (SUM(vales_entregados) - SUM(vales_consumidos)) as saldo_mes
-                FROM vales
-                WHERE fecha LIKE ? AND local_id = ?
-            """, (prefix, local_id))
+        rows = self.db.execute_query("""
+            SELECT SUM(vales_entregados) as total_entregados,
+                   SUM(vales_consumidos) as total_consumidos,
+                   (SUM(vales_entregados) - SUM(vales_consumidos)) as saldo_mes
+            FROM vales
+            WHERE fecha LIKE ? AND local_id = ?
+        """, (prefix, local_id or LOCAL_RESTAURANTE))
 
         if rows and rows[0]["total_entregados"] is not None:
             r = rows[0]

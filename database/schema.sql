@@ -5,8 +5,7 @@ CREATE TABLE IF NOT EXISTS locales (
 );
 
 INSERT OR IGNORE INTO locales (id, nombre, activo) VALUES 
-('restaurante', 'LA PROVINCIAL RESTAURANTE', 1),
-('fast_food', 'LA PROVINCIAL FAST FOOD', 1);
+('restaurante', 'LA PROVINCIAL RESTAURANTE', 1);
 
 CREATE TABLE IF NOT EXISTS usuarios (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -102,16 +101,6 @@ CREATE TABLE IF NOT EXISTS vales (
     fecha_actualizacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT,
     UNIQUE(fecha, local_id)
-);
-
-CREATE TABLE IF NOT EXISTS fast_food_consumos (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    fecha TEXT NOT NULL UNIQUE,
-    tickets_local INTEGER NOT NULL DEFAULT 0 CHECK (tickets_local >= 0),
-    vales_local INTEGER NOT NULL DEFAULT 0 CHECK (vales_local >= 0),
-    total_consumido INTEGER NOT NULL DEFAULT 0 CHECK (total_consumido >= 0),
-    observacion TEXT,
-    fecha_actualizacion TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE TABLE IF NOT EXISTS pagos_tickets (

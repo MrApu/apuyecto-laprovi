@@ -109,7 +109,7 @@ class ConciliacionView(QWidget):
         kpi_row.setSpacing(10)
         self.kpi_ef = self._crear_kpi_card("💵 CAJA EFECTIVO ESPERADA", "S/ 0.00", "Ing EF - Egr EF", "#10B981")
         self.kpi_yp = self._crear_kpi_card("📱 CAJA YAPE ESPERADA", "S/ 0.00", "Ing YP - Egr YP", "#8B5CF6")
-        self.kpi_tk = self._crear_kpi_card("🎫 TICKETS CAL vs VENTAS", "0 / 0", "Dif: 0 | Cobros: 0", "#3B82F6")
+        self.kpi_tk = self._crear_kpi_card("🎫 TICKETS CAL vs VENTAS", "0 / 0", "Dif: 0 | Cobros: 0", "#EF4444")
         self.kpi_deuda = self._crear_kpi_card("🚨 DEUDAS ACTIVAS PEND.", "0 tk", "S/ 0.00 (0 policías)", "#F59E0B")
         self.kpi_diff = self._crear_kpi_card("⚖️ DIFERENCIAS DETECTADAS", "0", "Estado de cierres diarios", "#EF4444")
 
@@ -278,8 +278,8 @@ class ConciliacionView(QWidget):
             has_alert = d["estado"] != "CUADRADO"
             self.tbl_dias.setItem(idx, 0, self._num_item(d["fecha"], "#FFFFFF", Qt.AlignCenter, True))
             self.tbl_dias.setItem(idx, 1, self._num_item(d["dia_semana"][:3].upper(), "#A1A1AA", Qt.AlignCenter))
-            self.tbl_dias.setItem(idx, 2, self._num_item(str(d["tickets_calendario"]), "#60A5FA", Qt.AlignCenter))
-            self.tbl_dias.setItem(idx, 3, self._num_item(str(d["tickets_ventas"]), "#93C5FD", Qt.AlignCenter))
+            self.tbl_dias.setItem(idx, 2, self._num_item(str(d["tickets_calendario"]), "#F87171", Qt.AlignCenter))
+            self.tbl_dias.setItem(idx, 3, self._num_item(str(d["tickets_ventas"]), "#FCA5A5", Qt.AlignCenter))
 
             dif_color = "#EF4444" if d["diff_tickets"] != 0 else "#71717A"
             self.tbl_dias.setItem(idx, 4, self._num_item(f"{d['diff_tickets']:+d}" if d["diff_tickets"] else "0", dif_color, Qt.AlignCenter, d["diff_tickets"] != 0))
@@ -323,7 +323,7 @@ class ConciliacionView(QWidget):
         self.tbl_diferencias.setRowCount(len(diffs))
         for idx, df in enumerate(diffs):
             sev = df.get("severidad", "ADVERTENCIA")
-            sev_color = "#EF4444" if sev == "ERROR" else ("#F59E0B" if sev == "ADVERTENCIA" else "#60A5FA")
+            sev_color = "#EF4444" if sev == "ERROR" else ("#F59E0B" if sev == "ADVERTENCIA" else "#F87171")
             self.tbl_diferencias.setItem(idx, 0, self._num_item(df["fecha"], "#FFFFFF", Qt.AlignCenter, True))
             self.tbl_diferencias.setItem(idx, 1, self._num_item(sev, sev_color, Qt.AlignCenter, True))
             self.tbl_diferencias.setItem(idx, 2, self._num_item(df["tipo"], "#A1A1AA", Qt.AlignCenter))

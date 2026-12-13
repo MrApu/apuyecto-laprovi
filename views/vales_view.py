@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QFont
 from models.vale import Vale
 from models.vale_policia import ValePolicia
 from models.policia import Policia
-from models.local import LOCAL_RESTAURANTE, LOCAL_CONSOLIDADO, LOCAL_NAMES
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from services.vale_service import ValeService
 from services.ticket_service import TicketService
 from services.policia_service import PoliciaService
@@ -212,7 +212,7 @@ class ValesView(QWidget):
 
         kpi_row.addWidget(self._create_kpi_card_simple("VALES ENTREGADOS (MES)", self.lbl_kpi_vales_dados, "#F59E0B", "📤"))
         kpi_row.addWidget(self._create_kpi_card_simple("VALES CANJEADOS (EFECTUADOS)", self.lbl_kpi_tickets_canjeados, "#10B981", "📥"))
-        kpi_row.addWidget(self._create_kpi_card_simple("SALDO RESTANTE (CUADRE CALENDARIO)", self.lbl_kpi_vales_saldo_mes, "#38BDF8", "⚖️"))
+        kpi_row.addWidget(self._create_kpi_card_simple("SALDO RESTANTE (CUADRE CALENDARIO)", self.lbl_kpi_vales_saldo_mes, "#F87171", "⚖️"))
         kpi_row.addWidget(self._create_kpi_card_simple("OPERACIONES EN EL MES", self.lbl_kpi_policias_atendidos, "#A855F7", "👥"))
         l.addLayout(kpi_row)
 
@@ -263,7 +263,7 @@ class ValesView(QWidget):
         kpi_row = QHBoxLayout()
         self.card_entregados = self._create_kpi_card("VALES ENTREGADOS", "0", "#F59E0B", "📤")
         self.card_canjeados = self._create_kpi_card("VALES CANJEADOS", "0", "#10B981", "📥")
-        self.card_saldo = self._create_kpi_card("SALDO EN CIRCULACIÓN", "0", "#38BDF8", "⚖️")
+        self.card_saldo = self._create_kpi_card("SALDO EN CIRCULACIÓN", "0", "#F87171", "⚖️")
 
         kpi_row.addWidget(self.card_entregados)
         kpi_row.addWidget(self.card_canjeados)
@@ -481,7 +481,7 @@ class ValesView(QWidget):
 
             it_t = QTableWidgetItem(str(vp.tickets_equivalentes))
             it_t.setTextAlignment(Qt.AlignCenter)
-            it_t.setForeground(QColor("#38BDF8"))
+            it_t.setForeground(QColor("#F87171"))
             self.tbl_vales_policias.setItem(r, 6, it_t)
 
             self.tbl_vales_policias.setItem(r, 7, QTableWidgetItem(vp.observacion or "-"))

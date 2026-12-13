@@ -7,7 +7,7 @@ from repositories.mes_repository import MesRepository
 from repositories.compra_repository import CompraRepository
 from repositories.gasto_repository import GastoRepository
 from repositories.pago_personal_repository import PagoPersonalRepository
-from models.local import LOCAL_CONSOLIDADO, LOCAL_RESTAURANTE
+from models.local import LOCAL_RESTAURANTE
 
 class DashboardService:
     def __init__(
@@ -31,11 +31,9 @@ class DashboardService:
         self.personal_repo = personal_repo or PagoPersonalRepository()
 
     def get_dashboard_data(self, anio: int, mes: int, local_id: str = "restaurante") -> Dict[str, Any]:
-        if local_id == LOCAL_CONSOLIDADO:
-            self.ticket_repo.inicializar_dias_mes(anio, mes, "restaurante")
-            self.ticket_repo.inicializar_dias_mes(anio, mes, "fast_food")
-        else:
-            self.ticket_repo.inicializar_dias_mes(anio, mes, local_id)
+        eff_local = local_id or LOCAL_RESTAURANTE
+        self.ticket_repo.inicializar_dias_mes(anio, mes, eff_local)
+        local_id = eff_local
 
         res_ventas = self.venta_repo.get_resumen_mes(anio, mes, local_id)
         res_vales = self.vale_repo.get_resumen_mes(anio, mes, local_id)

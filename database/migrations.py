@@ -246,8 +246,7 @@ def run_v2_migrations(conn: sqlite3.Connection):
     """
     conn.execute("""
         INSERT OR IGNORE INTO locales (id, nombre, activo) VALUES
-        ('restaurante', 'LA PROVINCIAL RESTAURANTE', 1),
-        ('fast_food', 'LA PROVINCIAL FAST FOOD', 1)
+        ('restaurante', 'LA PROVINCIAL RESTAURANTE', 1)
     """)
 
     # 1. Columnas nuevas en tablas existentes antes de chequear FKs
@@ -332,6 +331,23 @@ def run_v2_migrations(conn: sqlite3.Connection):
                 conn.execute(idx_sql)
         finally:
             conn.execute("PRAGMA foreign_keys = ON")
+
+    # 3. Retirar residuos Fast Food manteniendo cualquier registro útil seguro en 'restaurante'
+    conn.execute("DELETE FROM configuracion WHERE clave = 'nombre_local_2'")
+    conn.execute("DROP TABLE IF EXISTS fast_food_consumos")
+    conn.execute(
+        "DELETE FROM tickets_diarios WHERE local_id = 'fast_food' "
+        "AND COALESCE(para_unidad, 0) = 0 AND COALESCE(local, 0) = 0 "
+        "AND COALESCE(total_policias, 0) = 0 AND COALESCE(vales_policiales, 0) = 0"
+    )
+    has_ff_refs = False
+    for tbl in _LOCAL_FK_TABLE_DDL:
+        cnt = conn.execute(f"SELECT COUNT(*) FROM {tbl} WHERE local_id = 'fast_food'").fetchone()[0]
+        if cnt > 0:
+            has_ff_refs = True
+            break
+    if not has_ff_refs:
+        conn.execute("DELETE FROM locales WHERE id = 'fast_food'")
 
     # 3. Sembrar usuarios por defecto si la tabla esta vacia
     cnt_users = conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]

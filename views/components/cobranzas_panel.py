@@ -402,7 +402,7 @@ class CobranzasPanel(QWidget):
                         border: 1px solid #3F3F46; border-radius: 4px;
                         font-size: 11px; padding: 2px 6px;
                     }
-                    QPushButton:hover { background-color: #27272A; border: 1px solid #38BDF8; color: #FFFFFF; }
+                    QPushButton:hover { background-color: #27272A; border: 1px solid #EF4444; color: #FFFFFF; }
                 """)
                 btn_edit.clicked.connect(lambda _, mov=m: self._on_editar_movimiento(mov))
                 act_l.addWidget(btn_edit)

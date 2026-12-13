@@ -167,9 +167,9 @@ class UsuariosView(QWidget):
             it_rol = QTableWidgetItem(ROL_LABELS.get(u.rol, u.rol))
             it_rol.setFont(QFont("Segoe UI", 9, QFont.Bold))
             if u.rol == "ADMINISTRADOR":
-                it_rol.setForeground(QColor("#F87171"))
+                it_rol.setForeground(QColor("#EF4444"))
             elif u.rol == "ENCARGADO":
-                it_rol.setForeground(QColor("#38BDF8"))
+                it_rol.setForeground(QColor("#FBBF24"))
             else:
                 it_rol.setForeground(QColor("#34D399"))
             self.table.setItem(r, 3, it_rol)

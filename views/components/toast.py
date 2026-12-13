@@ -18,7 +18,7 @@ class ToastNotification(QFrame):
         # Color mapping
         themes = {
             "success": ("#064E3B", "#10B981", "#34D399", "✅"),
-            "info": ("#164E63", "#06B6D4", "#67E8F9", "ℹ️"),
+            "info": ("#450A0A", "#EF4444", "#FCA5A5", "ℹ️"),
             "warning": ("#78350F", "#F59E0B", "#FCD34D", "⚠️"),
             "error": ("#881337", "#F43F5E", "#FDA4AF", "❌"),
         }

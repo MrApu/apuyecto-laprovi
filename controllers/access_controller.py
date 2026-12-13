@@ -17,17 +17,17 @@ class AccessController:
       exclusivo en Dashboard Modular BI.
     """
 
-    CONTROL_SEGURIDAD_INDICES: Set[int] = {14, 15, 16}
-    ADMIN_REPORTES_AJUSTES_INDICES: Set[int] = {10, 11, 12, 13}
+    CONTROL_SEGURIDAD_INDICES: Set[int] = {13, 14, 15}
+    ADMIN_REPORTES_AJUSTES_INDICES: Set[int] = {9, 10, 11, 12}
 
     VIEW_REQUIRED_PERMISSION: Dict[int, str] = {
+        9: "ver_reportes_admin",
         10: "ver_reportes_admin",
-        11: "ver_reportes_admin",
-        12: "configurar_sistema",
-        13: "crear_backup",
-        14: "ver_control_seguridad",
-        15: "ver_auditoria",
-        16: "gestionar_usuarios",
+        11: "configurar_sistema",
+        12: "crear_backup",
+        13: "ver_control_seguridad",
+        14: "ver_auditoria",
+        15: "gestionar_usuarios",
     }
 
     def __init__(self, db: Optional[DatabaseManager] = None, auth_service: Optional[AuthService] = None):

@@ -25,7 +25,7 @@ PASO 3 (OPCIONAL): CREAR ACCESO DIRECTO EN EL ESCRITORIO
 --------------------------------------------------------------------------------
 DATOS Y BASE DE DATOS:
 --------------------------------------------------------------------------------
-- Todos tus datos (policías, ventas, tickets, pagos, personal, fast food y configuraciones) se guardan en el archivo:
+- Todos tus datos (policías, ventas, tickets, pagos, personal, tapers y configuraciones) se guardan en el archivo:
   "control_policial.db" ubicado dentro de esta misma carpeta.
 - Las copias de seguridad automáticas y manuales se guardarán en la carpeta:
   "backups_db" dentro de esta carpeta.

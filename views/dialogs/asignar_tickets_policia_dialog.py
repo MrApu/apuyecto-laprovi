@@ -51,7 +51,7 @@ class AsignarTicketsPoliciaDialog(QDialog):
         
         lbl_nombre = QLabel(f"<b>{self.policia_nombre}</b>")
         lbl_nombre.setStyleSheet("font-size: 14px; color: #FFFFFF;")
-        lbl_det = QLabel(f"Código: {self.codigo} | Tickets Actuales: <b style='color:#38BDF8;'>{self.tickets_actuales}</b>")
+        lbl_det = QLabel(f"Código: {self.codigo} | Tickets Actuales: <b style='color:#F87171;'>{self.tickets_actuales}</b>")
         lbl_det.setStyleSheet("font-size: 12px; color: #A1A1AA;")
         
         l_info.addWidget(lbl_nombre)

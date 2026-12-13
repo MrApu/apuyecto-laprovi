@@ -6,7 +6,7 @@ from repositories.auditoria_repository import AuditoriaRepository
 from models.compra import Compra
 from models.gasto import Gasto
 from models.pago_personal import PagoPersonal
-from models.local import LOCAL_CONSOLIDADO
+from models.local import LOCAL_RESTAURANTE
 
 class EgresoService:
     def __init__(
@@ -247,7 +247,7 @@ class EgresoService:
         )
         return True, "Pago de personal eliminado."
 
-    # --- Totales Consolidados de Egresos ---
+    # --- Totales de Egresos ---
     def get_totales_egresos_mes(self, anio: int, mes: int, local_id: Optional[str] = None) -> Dict[str, float]:
         compras = self.compra_repo.get_total_mes(anio, mes, local_id)
         gastos = self.gasto_repo.get_total_mes(anio, mes, local_id)

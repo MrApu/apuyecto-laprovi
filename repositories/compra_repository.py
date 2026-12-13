@@ -1,7 +1,7 @@
 from typing import List, Optional, Tuple, Dict, Any
 from database.connection import DatabaseManager
 from models.compra import Compra
-from models.local import LOCAL_CONSOLIDADO
+from models.local import LOCAL_RESTAURANTE
 
 class CompraRepository:
     def __init__(self, db: Optional[DatabaseManager] = None):
@@ -13,21 +13,15 @@ class CompraRepository:
 
     def get_by_mes(self, anio: int, mes: int, local_id: Optional[str] = None) -> List[Compra]:
         prefix = f"{anio:04d}-{mes:02d}-%"
-        if local_id and local_id != LOCAL_CONSOLIDADO:
-            query = "SELECT * FROM compras WHERE fecha LIKE ? AND local_id = ? ORDER BY fecha ASC, id ASC"
-            rows = self.db.execute_query(query, (prefix, local_id))
-        else:
-            query = "SELECT * FROM compras WHERE fecha LIKE ? ORDER BY fecha ASC, id ASC"
-            rows = self.db.execute_query(query, (prefix,))
+        loc = local_id or LOCAL_RESTAURANTE
+        query = "SELECT * FROM compras WHERE fecha LIKE ? AND local_id = ? ORDER BY fecha ASC, id ASC"
+        rows = self.db.execute_query(query, (prefix, loc))
         return [self._row_to_entity(r) for r in rows]
 
     def get_by_fecha(self, fecha: str, local_id: Optional[str] = None) -> List[Compra]:
-        if local_id and local_id != LOCAL_CONSOLIDADO:
-            query = "SELECT * FROM compras WHERE fecha = ? AND local_id = ? ORDER BY id ASC"
-            rows = self.db.execute_query(query, (fecha, local_id))
-        else:
-            query = "SELECT * FROM compras WHERE fecha = ? ORDER BY id ASC"
-            rows = self.db.execute_query(query, (fecha,))
+        loc = local_id or LOCAL_RESTAURANTE
+        query = "SELECT * FROM compras WHERE fecha = ? AND local_id = ? ORDER BY id ASC"
+        rows = self.db.execute_query(query, (fecha, loc))
         return [self._row_to_entity(r) for r in rows]
 
     def create(self, c: Compra) -> int:
@@ -96,21 +90,15 @@ class CompraRepository:
 
     def get_total_mes(self, anio: int, mes: int, local_id: Optional[str] = None) -> float:
         prefix = f"{anio:04d}-{mes:02d}-%"
-        if local_id and local_id != LOCAL_CONSOLIDADO:
-            query = "SELECT SUM(total) as tot FROM compras WHERE fecha LIKE ? AND local_id = ?"
-            rows = self.db.execute_query(query, (prefix, local_id))
-        else:
-            query = "SELECT SUM(total) as tot FROM compras WHERE fecha LIKE ?"
-            rows = self.db.execute_query(query, (prefix,))
+        loc = local_id or LOCAL_RESTAURANTE
+        query = "SELECT SUM(total) as tot FROM compras WHERE fecha LIKE ? AND local_id = ?"
+        rows = self.db.execute_query(query, (prefix, loc))
         return float(rows[0]["tot"] or 0.0) if rows else 0.0
 
     def get_total_fecha(self, fecha: str, local_id: Optional[str] = None) -> float:
-        if local_id and local_id != LOCAL_CONSOLIDADO:
-            query = "SELECT SUM(total) as tot FROM compras WHERE fecha = ? AND local_id = ?"
-            rows = self.db.execute_query(query, (fecha, local_id))
-        else:
-            query = "SELECT SUM(total) as tot FROM compras WHERE fecha = ?"
-            rows = self.db.execute_query(query, (fecha,))
+        loc = local_id or LOCAL_RESTAURANTE
+        query = "SELECT SUM(total) as tot FROM compras WHERE fecha = ? AND local_id = ?"
+        rows = self.db.execute_query(query, (fecha, loc))
         return float(rows[0]["tot"] or 0.0) if rows else 0.0
 
     @staticmethod

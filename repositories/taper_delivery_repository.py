@@ -1,7 +1,7 @@
 from typing import List, Optional, Dict, Any
 from database.connection import DatabaseManager
 from models.taper_delivery import TaperDelivery
-from models.local import LOCAL_CONSOLIDADO
+from models.local import LOCAL_RESTAURANTE
 
 
 class TaperDeliveryRepository:
@@ -137,7 +137,7 @@ class TaperDeliveryRepository:
         prefix = f"{anio:04d}-{mes:02d}-%"
         query = "SELECT * FROM tapers_delivery WHERE fecha LIKE ?"
         params: List[Any] = [prefix]
-        if local_id and local_id != LOCAL_CONSOLIDADO:
+        if local_id:
             query += " AND local_id = ?"
             params.append(local_id)
         if not incluir_anulados:
@@ -167,7 +167,7 @@ class TaperDeliveryRepository:
             WHERE fecha LIKE ? AND COALESCE(estado, 'ACTIVO') = 'ACTIVO'
         """
         params: List[Any] = [prefix]
-        if local_id and local_id != LOCAL_CONSOLIDADO:
+        if local_id:
             query += " AND local_id = ?"
             params.append(local_id)
         rows = self.db.execute_query(query, tuple(params))
@@ -202,7 +202,7 @@ class TaperDeliveryRepository:
     def get_activos_by_fecha(self, fecha: str, local_id: Optional[str] = None) -> List[TaperDelivery]:
         query = "SELECT * FROM tapers_delivery WHERE fecha = ? AND COALESCE(estado, 'ACTIVO') = 'ACTIVO'"
         params: List[Any] = [fecha]
-        if local_id and local_id != LOCAL_CONSOLIDADO:
+        if local_id:
             query += " AND local_id = ?"
             params.append(local_id)
         query += " ORDER BY id ASC"
@@ -231,7 +231,7 @@ class TaperDeliveryRepository:
             WHERE fecha LIKE ? AND COALESCE(estado, 'ACTIVO') = 'ACTIVO'
         """
         params: List[Any] = [prefix]
-        if local_id and local_id != LOCAL_CONSOLIDADO:
+        if local_id:
             query += " AND local_id = ?"
             params.append(local_id)
         query += " GROUP BY fecha ORDER BY fecha ASC"

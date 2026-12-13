@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QFont, QColor
 
 from models.compra import Compra
-from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_NAMES
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 
 class CompraSimpleDialog(QDialog):
     """
@@ -27,7 +27,7 @@ class CompraSimpleDialog(QDialog):
         self.mes = mes
         self.dia = dia
         self.mostrar_fecha = mostrar_fecha
-        self.default_local = local_id if local_id in (LOCAL_RESTAURANTE, LOCAL_FAST_FOOD) else LOCAL_RESTAURANTE
+        self.default_local = LOCAL_RESTAURANTE
         self.compra = compra
 
         title = "✏️ Editar Compra" if compra else "🛒 Registrar Compra / Insumo"
@@ -95,11 +95,8 @@ class CompraSimpleDialog(QDialog):
 
         # 2. Local
         self.cmb_local = QComboBox()
-        self.cmb_local.addItem("🏢 RESTAURANTE", LOCAL_RESTAURANTE)
-        self.cmb_local.addItem("🍔 FAST FOOD", LOCAL_FAST_FOOD)
-        if self.default_local == LOCAL_FAST_FOOD:
-            self.cmb_local.setCurrentIndex(1)
-        form.addRow("📍 Sede / Local:", self.cmb_local)
+        self.cmb_local.addItem("🏢 LA PROVINCIAL RESTAURANTE", LOCAL_RESTAURANTE)
+        form.addRow("📍 Local:", self.cmb_local)
 
         # 3. Monto Total Gastado (S/) - Destacado
         self.spn_monto = QDoubleSpinBox()

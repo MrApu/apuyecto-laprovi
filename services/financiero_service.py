@@ -13,7 +13,7 @@ from repositories.mes_repository import MesRepository
 from repositories.configuracion_repository import ConfiguracionRepository
 from repositories.cuenta_ticket_repository import CuentaTicketRepository
 from services.cuenta_ticket_service import CuentaTicketService
-from models.local import LOCAL_CONSOLIDADO, LOCAL_RESTAURANTE, LOCAL_FAST_FOOD
+from models.local import LOCAL_RESTAURANTE
 from models.ticket import DIAS_SEMANA_ES
 
 class FinancieroService:

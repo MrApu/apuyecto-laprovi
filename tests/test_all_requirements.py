@@ -12,8 +12,7 @@ from models.venta import VentaDiaria
 from models.compra import Compra
 from models.gasto import Gasto
 from models.pago_personal import PagoPersonal
-from models.fast_food_consumo import FastFoodConsumo
-from models.local import LOCAL_RESTAURANTE, LOCAL_FAST_FOOD, LOCAL_CONSOLIDADO
+from models.local import LOCAL_RESTAURANTE
 
 from services.policia_service import PoliciaService
 from services.mes_service import MesService
@@ -22,7 +21,6 @@ from services.vale_service import ValeService
 from services.pago_service import PagoService
 from services.venta_service import VentaService
 from services.egreso_service import EgresoService
-from services.fast_food_service import FastFoodService
 from services.financiero_service import FinancieroService
 from services.consistency_checker import ConsistencyChecker
 from backups.backup_manager import BackupManager
@@ -205,91 +203,73 @@ def test_10_calculo_venta_total_segun_configuracion(temp_db):
     venta.recalcular()
     assert venta.venta_total == 1978.00
 
-# 11. Consumo Local Fast Food: Tickets = 12, Vales = 8 -> Total consumido = 20.
-def test_11_consumo_local_fast_food(temp_db):
-    ff_service = FastFoodService()
-    ff_service.repo.db = temp_db
-    ok, msg, c = ff_service.guardar_consumo("2026-09-24", tickets_local=12, vales_local=8)
-    assert ok is True
-    assert c.total_consumido == 20
+# 11. Operación unificada únicamente en La Provincial Restaurante (sin Fast Food).
+def test_11_unico_local_restaurante(temp_db):
+    from models.local import LOCALES_NOMBRES
+    assert list(LOCALES_NOMBRES.keys()) == [LOCAL_RESTAURANTE]
+    rows = temp_db.execute_query("SELECT id FROM locales")
+    assert [r["id"] for r in rows] == [LOCAL_RESTAURANTE]
 
-# 12. Separación total de movimientos entre Restaurante y Fast Food.
-def test_12_separacion_total_dos_locales(temp_db):
+# 12. Registro de compras del mes en Restaurante.
+def test_12_compras_restaurante(temp_db):
     egreso_service = EgresoService()
     egreso_service.compra_repo.db = temp_db
     egreso_service.gasto_repo.db = temp_db
     egreso_service.pago_personal_repo.db = temp_db
 
-    # Compra restaurante
     c_rest = Compra(fecha="2026-09-24", local_id=LOCAL_RESTAURANTE, proveedor="CARNES SAC", descripcion="Carne", total=500.0)
     egreso_service.registrar_compra(c_rest)
-
-    # Compra fast food
-    c_ff = Compra(fecha="2026-09-24", local_id=LOCAL_FAST_FOOD, proveedor="PAPAS SAC", descripcion="Papas", total=200.0)
-    egreso_service.registrar_compra(c_ff)
-
     tot_rest = egreso_service.compra_repo.get_total_mes(2026, 9, LOCAL_RESTAURANTE)
-    tot_ff = egreso_service.compra_repo.get_total_mes(2026, 9, LOCAL_FAST_FOOD)
-
     assert tot_rest == 500.0
-    assert tot_ff == 200.0
 
-# 13. Consolidado de ambos locales: Restaurante = 500, Fast Food = 200 -> Consolidado = 700.
-def test_13_consolidado_ambos_locales(temp_db):
+# 13. Suma múltiple de compras del restaurante en el período.
+def test_13_suma_compras_periodo(temp_db):
     egreso_service = EgresoService()
     egreso_service.compra_repo.db = temp_db
     egreso_service.gasto_repo.db = temp_db
     egreso_service.pago_personal_repo.db = temp_db
 
-    c_rest = Compra(fecha="2026-09-24", local_id=LOCAL_RESTAURANTE, proveedor="P1", descripcion="Desc1", total=500.0)
-    c_ff = Compra(fecha="2026-09-24", local_id=LOCAL_FAST_FOOD, proveedor="P2", descripcion="Desc2", total=200.0)
-    egreso_service.registrar_compra(c_rest)
-    egreso_service.registrar_compra(c_ff)
+    egreso_service.registrar_compra(Compra(fecha="2026-09-24", local_id=LOCAL_RESTAURANTE, proveedor="P1", descripcion="Desc1", total=500.0))
+    egreso_service.registrar_compra(Compra(fecha="2026-09-24", local_id=LOCAL_RESTAURANTE, proveedor="P2", descripcion="Desc2", total=200.0))
 
-    tot_cons = egreso_service.compra_repo.get_total_mes(2026, 9, LOCAL_CONSOLIDADO)
-    assert tot_cons == 700.0
+    tot_rest = egreso_service.compra_repo.get_total_mes(2026, 9, LOCAL_RESTAURANTE)
+    assert tot_rest == 700.0
 
-# 14. Compras por local y consolidado.
-def test_14_compras_por_local_y_consolidado(temp_db):
+# 14. Compras por restaurante acumulado mensual.
+def test_14_compras_por_local(temp_db):
     egreso_service = EgresoService()
     egreso_service.compra_repo.db = temp_db
     egreso_service.gasto_repo.db = temp_db
     egreso_service.pago_personal_repo.db = temp_db
 
     egreso_service.registrar_compra(Compra(fecha="2026-09-01", local_id=LOCAL_RESTAURANTE, proveedor="P1", descripcion="D1", total=100.0))
-    egreso_service.registrar_compra(Compra(fecha="2026-09-02", local_id=LOCAL_FAST_FOOD, proveedor="P2", descripcion="D2", total=150.0))
+    egreso_service.registrar_compra(Compra(fecha="2026-09-02", local_id=LOCAL_RESTAURANTE, proveedor="P2", descripcion="D2", total=150.0))
 
-    assert egreso_service.compra_repo.get_total_mes(2026, 9, LOCAL_RESTAURANTE) == 100.0
-    assert egreso_service.compra_repo.get_total_mes(2026, 9, LOCAL_FAST_FOOD) == 150.0
-    assert egreso_service.compra_repo.get_total_mes(2026, 9, LOCAL_CONSOLIDADO) == 250.0
+    assert egreso_service.compra_repo.get_total_mes(2026, 9, LOCAL_RESTAURANTE) == 250.0
 
-# 15. Gastos por local y consolidado.
-def test_15_gastos_por_local_y_consolidado(temp_db):
+# 15. Gastos operativos mensuales en Restaurante.
+def test_15_gastos_restaurante(temp_db):
     egreso_service = EgresoService()
     egreso_service.compra_repo.db = temp_db
     egreso_service.gasto_repo.db = temp_db
     egreso_service.pago_personal_repo.db = temp_db
 
     egreso_service.registrar_gasto(Gasto(fecha="2026-09-05", local_id=LOCAL_RESTAURANTE, categoria="LUZ", descripcion="Luz", monto=80.0))
-    egreso_service.registrar_gasto(Gasto(fecha="2026-09-05", local_id=LOCAL_FAST_FOOD, categoria="AGUA", descripcion="Agua", monto=40.0))
+    egreso_service.registrar_gasto(Gasto(fecha="2026-09-05", local_id=LOCAL_RESTAURANTE, categoria="AGUA", descripcion="Agua", monto=40.0))
 
-    assert egreso_service.gasto_repo.get_total_mes(2026, 9, LOCAL_RESTAURANTE) == 80.0
-    assert egreso_service.gasto_repo.get_total_mes(2026, 9, LOCAL_FAST_FOOD) == 40.0
-    assert egreso_service.gasto_repo.get_total_mes(2026, 9, LOCAL_CONSOLIDADO) == 120.0
+    assert egreso_service.gasto_repo.get_total_mes(2026, 9, LOCAL_RESTAURANTE) == 120.0
 
-# 16. Pagos al personal por local y consolidado.
-def test_16_pagos_personal_por_local_y_consolidado(temp_db):
+# 16. Pagos al personal mensuales en Restaurante.
+def test_16_pagos_personal_restaurante(temp_db):
     egreso_service = EgresoService()
     egreso_service.compra_repo.db = temp_db
     egreso_service.gasto_repo.db = temp_db
     egreso_service.pago_personal_repo.db = temp_db
 
     egreso_service.registrar_pago_personal(PagoPersonal(fecha="2026-09-15", local_id=LOCAL_RESTAURANTE, trabajador="Juan", cargo="Mozo", monto=300.0))
-    egreso_service.registrar_pago_personal(PagoPersonal(fecha="2026-09-15", local_id=LOCAL_FAST_FOOD, trabajador="Pedro", cargo="Cocinero", monto=350.0))
+    egreso_service.registrar_pago_personal(PagoPersonal(fecha="2026-09-15", local_id=LOCAL_RESTAURANTE, trabajador="Pedro", cargo="Cocinero", monto=350.0))
 
-    assert egreso_service.pago_personal_repo.get_total_mes(2026, 9, LOCAL_RESTAURANTE) == 300.0
-    assert egreso_service.pago_personal_repo.get_total_mes(2026, 9, LOCAL_FAST_FOOD) == 350.0
-    assert egreso_service.pago_personal_repo.get_total_mes(2026, 9, LOCAL_CONSOLIDADO) == 650.0
+    assert egreso_service.pago_personal_repo.get_total_mes(2026, 9, LOCAL_RESTAURANTE) == 650.0
 
 # 17. Total Egresos = Compras + Gastos + Pagos al Personal: Compras = 100, Gastos = 50, Personal = 200 -> Egresos = 350.
 def test_17_total_egresos(temp_db):
@@ -410,7 +390,7 @@ def test_23_reporte_anual_12_meses(temp_db):
     fin_service.gasto_repo.db = temp_db
     fin_service.pago_pers_repo.db = temp_db
 
-    anual = fin_service.get_resumen_anual(2026, LOCAL_CONSOLIDADO)
+    anual = fin_service.get_resumen_anual(2026, LOCAL_RESTAURANTE)
     assert len(anual) == 12
     assert anual[0]["mes_nombre"] == "ENERO"
     assert anual[11]["mes_nombre"] == "DICIEMBRE"

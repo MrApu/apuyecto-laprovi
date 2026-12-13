@@ -71,7 +71,7 @@ class HistorialPoliciaDialog(QDialog):
 
         # Total footer
         lbl_tot = QLabel(f"<b>Total histórico acumulado:</b> {tot_acumulado} tickets")
-        lbl_tot.setStyleSheet("font-size: 14px; color: #1F4E78; padding: 6px;")
+        lbl_tot.setStyleSheet("font-size: 14px; color: #F87171; padding: 6px;")
         layout.addWidget(lbl_tot)
 
         # Close button

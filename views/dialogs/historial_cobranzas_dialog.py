@@ -154,7 +154,7 @@ class HistorialCobranzasDialog(QDialog):
         self.lbl_tot_debe = QLabel("0 tk (S/ 0.00)")
         self.lbl_tot_pago = QLabel("0 tk (S/ 0.00)")
 
-        kpi_row.addWidget(self._create_kpi("TOTAL MOVIMIENTOS", self.lbl_tot_reg, "#38BDF8"))
+        kpi_row.addWidget(self._create_kpi("TOTAL MOVIMIENTOS", self.lbl_tot_reg, "#F87171"))
         kpi_row.addWidget(self._create_kpi("HISTÓRICO REGISTRADO COMO DEBE", self.lbl_tot_debe, "#EF4444"))
         kpi_row.addWidget(self._create_kpi("HISTÓRICO REGISTRADO COMO PAGÓ", self.lbl_tot_pago, "#10B981"))
         layout.addLayout(kpi_row)
