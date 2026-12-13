@@ -165,11 +165,14 @@ def test_auth_roles_pin_and_no_startup_login_gate():
     db = DatabaseManager.get_instance()
     auth = AuthService(db=db)
 
-    # Al abrir no exige login y arranca en PERSONAL
+    # Al abrir no exige login y arranca en PERSONAL (sin acceso a Control & Seguridad)
     active = AuthService.get_active_user(db)
     assert active.rol == ROL_PERSONAL
     assert auth.has_permission("operar_diario") is True
-    assert auth.has_permission("ver_conciliacion") is True
+    assert auth.has_permission("ver_control_tapers") is True
+    assert auth.has_permission("ver_manual") is True
+    assert auth.has_permission("ver_control_seguridad") is False
+    assert auth.has_permission("ver_conciliacion") is False
     assert auth.has_permission("editar_registros") is False
     assert auth.has_permission("anular_registros") is False
     assert auth.has_permission("ver_auditoria") is False
@@ -182,19 +185,23 @@ def test_auth_roles_pin_and_no_startup_login_gate():
     intentos = AuditoriaRepository(db).get_recientes(limit=5, accion="INTENTO_PIN_INVALIDO")
     assert len(intentos) >= 1
 
-    # ENCARGADO puede editar/anular/ver auditoría/crear backup, pero NO gestionar usuarios ni restaurar backup
+    # ENCARGADO puede editar/anular/eliminar registros diarios, pero NO tiene Control & Seguridad ni Reportes/Ajustes Admin
     ok_enc, _, enc = auth.authenticate_pin("encargado", "2026", required_permiso="editar_registros")
     assert ok_enc and enc is not None
     assert enc.tiene_permiso("anular_registros") is True
-    assert enc.tiene_permiso("ver_auditoria") is True
-    assert enc.tiene_permiso("crear_backup") is True
+    assert enc.tiene_permiso("ver_control_seguridad") is False
+    assert enc.tiene_permiso("ver_conciliacion") is False
+    assert enc.tiene_permiso("ver_auditoria") is False
+    assert enc.tiene_permiso("ver_reportes_admin") is False
     assert enc.tiene_permiso("restaurar_backup") is False
     assert enc.tiene_permiso("gestionar_usuarios") is False
     assert enc.tiene_permiso("configurar_sistema") is False
 
-    # ADMINISTRADOR tiene control total
+    # ADMINISTRADOR tiene control total incluyendo Control & Seguridad y Reportes Admin
     ok_adm, _, adm = auth.authenticate_pin("admin", "1234", required_permiso="gestionar_usuarios")
     assert ok_adm and adm is not None
+    assert adm.tiene_permiso("ver_control_seguridad") is True
+    assert adm.tiene_permiso("ver_reportes_admin") is True
     assert adm.tiene_permiso("restaurar_backup") is True
     assert adm.tiene_permiso("configurar_sistema") is True
 
@@ -440,13 +447,96 @@ def test_main_window_v2_boots_directly_without_login_gate():
         assert 2 in win.nav_buttons
         assert 5 not in win.nav_buttons
         assert 8 in win.nav_buttons
-        assert 14 in win.nav_buttons  # Conciliación Operativa
+        # Reportes y Ajustes (10..13) ya NO deben estar en el menú lateral
+        for hidden_idx in (10, 11, 12, 13):
+            assert hidden_idx not in win.nav_buttons
+        assert 14 in win.nav_buttons  # Conciliación Operativa (en Control & Seguridad)
         assert 15 in win.nav_buttons  # Auditoría Completa
         assert 16 in win.nav_buttons  # Usuarios y Permisos PIN
-        assert 17 not in win.nav_buttons
-        assert win.stacked.count() == 17
+        assert 17 in win.nav_buttons  # Control Tapers y Canjes (Tabla Imagen 14)
+        assert 18 in win.nav_buttons  # Manual y Guías (Imagen 13)
+        assert win.stacked.count() == 19
+
+        # MVC Accesos: PERSONAL no ve Control & Seguridad ni botón Admin en Dashboard
+        assert win.sec_seguridad.isHidden() is True
+        assert win.view_dashboard.btn_admin_tools.isHidden() is True
+        assert win.access_controller.can_access_view(14) is False
+        assert win.access_controller.can_access_view(11) is False
+
+        # Cambiar a ENCARGADO: sigue sin ver Control & Seguridad ni Reportes Admin
+        ok_enc, _, enc = win.auth_service.authenticate_pin("encargado", "2026")
+        assert ok_enc and enc is not None
+        win.auth_service.set_active_user(enc, win.db)
+        win._actualizar_badge_sesion()
+        assert win.sec_seguridad.isHidden() is True
+        assert win.view_dashboard.btn_admin_tools.isHidden() is True
+        assert win.access_controller.can_access_view(14) is False
+        assert win.access_controller.can_access_view(11) is False
+        assert win.access_controller.can_access_view(17) is True
+        assert win.access_controller.can_access_view(18) is True
+
+        # Cambiar a ADMINISTRADOR: se desbloquean Control & Seguridad y botón Admin del Dashboard
+        ok_adm, _, adm = win.auth_service.authenticate_pin("admin", "1234")
+        assert ok_adm and adm is not None
+        win.auth_service.set_active_user(adm, win.db)
+        win._actualizar_badge_sesion()
+        assert win.sec_seguridad.isHidden() is False
+        assert win.view_dashboard.btn_admin_tools.isHidden() is False
+        assert win.access_controller.can_access_view(14) is True
+        assert win.access_controller.can_access_view(11) is True
     finally:
+        AuthService.reset_session()
         win.close()
+
+
+def test_manual_view_y_control_tapers_tabla_imagen_14():
+    _ensure_qapp()
+    from views.manual_view import ManualView, MANUAL_TOPICS
+    from views.control_tapers_view import ControlTapersView
+
+    # 1. ManualView (Imagen 13): todas las secciones y cambio dinámico de pasos
+    vm = ManualView()
+    assert len(vm.topic_cards) == len(MANUAL_TOPICS)
+    vm.select_topic(3)
+    assert "TAPERS" in vm.lbl_topic_title.text().upper()
+    vm._copiar_campo("PRUEBA-GUIA")
+    assert "PRUEBA-GUIA" in QApplication.clipboard().text()
+
+    # 2. ControlTapersView (Imagen 14): guardar cantidades + montos S/ + totales mes
+    td_srv = TaperDeliveryService()
+    td_srv.guardar_o_actualizar_dia(
+        fecha="2026-12-02",
+        cantidad_tapers=42,
+        pago_efectivo=250.0,
+        pago_yape=170.0,
+        gasto_delivery=20.0,
+        medio_pago_gasto="EFECTIVO",
+        local_id="restaurante",
+        observacion="Canje local + delivery",
+        usuario="personal",
+        rol=ROL_PERSONAL,
+        precio_taper=10.0,
+        tickets_local=1,
+        tickets_delivery=9,
+        tapers_efectivo_cant=25,
+        tapers_yape_cant=17,
+        vales_canjeados_local=20,
+        vales_canjeados_delivery=13,
+    )
+
+    vct = ControlTapersView(service=td_srv)
+    vct.set_local("restaurante")
+    vct.set_periodo(2026, 12)
+    assert vct.table.rowCount() == 32  # 31 días + fila TOTAL MES
+    assert "25 u." in vct.lbl_res_ef.text() and "250.00" in vct.lbl_res_ef.text()
+    assert "17 u." in vct.lbl_res_yp.text() and "170.00" in vct.lbl_res_yp.text()
+    assert "42 u." in vct.lbl_res_tap.text() and "420.00" in vct.lbl_res_tap.text()
+    assert "10 (Loc: 1 | Del: 9)" in vct.lbl_res_tk.text()
+    assert "33 (Loc: 20 | Del: 13)" in vct.lbl_res_canj.text()
+    # Fila TOTAL MES en última fila
+    assert vct.table.item(31, 0).text() == "TOTAL MES"
+    assert vct.table.item(31, 10).text() == "42"
+    assert vct.table.item(31, 11).text() == "10"
 
 
 def test_boton_enviar_reporte_diario_whatsapp_en_ambos_calendarios():

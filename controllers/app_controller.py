@@ -1,7 +1,5 @@
 import sys
 from PySide6.QtWidgets import QApplication
-from views.main_window import MainWindow
-from views.components.scroll_helper import GlobalScrollHelper
 from database.connection import DatabaseManager
 
 class AppController:
@@ -11,6 +9,8 @@ class AppController:
         self.window = None
 
     def run(self):
+        from views.main_window import MainWindow
+        from views.components.scroll_helper import GlobalScrollHelper
         self.app = QApplication(sys.argv)
         self.app.setApplicationName("ControlPolicial")
         self.app.setOrganizationName("PNP")

@@ -280,6 +280,12 @@ def run_v2_migrations(conn: sqlite3.Connection):
         ("pagos_personal", "modificado_por", "TEXT"),
         ("pagos_personal", "motivo_modificacion", "TEXT"),
         ("pagos_personal", "fecha_modificacion", "TEXT"),
+        ("tapers_delivery", "tickets_local", "INTEGER NOT NULL DEFAULT 0"),
+        ("tapers_delivery", "tickets_delivery", "INTEGER NOT NULL DEFAULT 0"),
+        ("tapers_delivery", "tapers_efectivo_cant", "INTEGER NOT NULL DEFAULT 0"),
+        ("tapers_delivery", "tapers_yape_cant", "INTEGER NOT NULL DEFAULT 0"),
+        ("tapers_delivery", "vales_canjeados_local", "INTEGER NOT NULL DEFAULT 0"),
+        ("tapers_delivery", "vales_canjeados_delivery", "INTEGER NOT NULL DEFAULT 0"),
     ]
     for tbl, col, cdef in alter_specs:
         _ensure_column(conn, tbl, col, cdef)

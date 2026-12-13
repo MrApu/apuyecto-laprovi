@@ -10,12 +10,19 @@ class TaperDeliveryRepository:
 
     @staticmethod
     def _row_to_entity(r) -> TaperDelivery:
+        keys = set(r.keys())
         return TaperDelivery(
             id=r["id"],
             fecha=r["fecha"],
             local_id=r["local_id"],
             cantidad_tapers=int(r["cantidad_tapers"] or 0),
             precio_taper=float(r["precio_taper"] or 0.0),
+            tickets_local=int(r["tickets_local"] or 0) if "tickets_local" in keys else 0,
+            tickets_delivery=int(r["tickets_delivery"] or 0) if "tickets_delivery" in keys else 0,
+            tapers_efectivo_cant=int(r["tapers_efectivo_cant"] or 0) if "tapers_efectivo_cant" in keys else 0,
+            tapers_yape_cant=int(r["tapers_yape_cant"] or 0) if "tapers_yape_cant" in keys else 0,
+            vales_canjeados_local=int(r["vales_canjeados_local"] or 0) if "vales_canjeados_local" in keys else 0,
+            vales_canjeados_delivery=int(r["vales_canjeados_delivery"] or 0) if "vales_canjeados_delivery" in keys else 0,
             pago_efectivo=float(r["pago_efectivo"] or 0.0),
             pago_yape=float(r["pago_yape"] or 0.0),
             total_cobrado=float(r["total_cobrado"] or 0.0),
@@ -35,9 +42,11 @@ class TaperDeliveryRepository:
         query = """
             INSERT INTO tapers_delivery (
                 fecha, local_id, cantidad_tapers, precio_taper,
+                tickets_local, tickets_delivery, tapers_efectivo_cant, tapers_yape_cant,
+                vales_canjeados_local, vales_canjeados_delivery,
                 pago_efectivo, pago_yape, total_cobrado, gasto_delivery,
                 medio_pago_gasto, descripcion, estado, creado_por, fecha_registro
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVO', ?, CURRENT_TIMESTAMP)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVO', ?, CURRENT_TIMESTAMP)
         """
         return self.db.execute_non_query(
             query,
@@ -46,6 +55,12 @@ class TaperDeliveryRepository:
                 item.local_id or "restaurante",
                 int(item.cantidad_tapers or 0),
                 float(item.precio_taper or 0.0),
+                int(item.tickets_local or 0),
+                int(item.tickets_delivery or 0),
+                int(item.tapers_efectivo_cant or 0),
+                int(item.tapers_yape_cant or 0),
+                int(item.vales_canjeados_local or 0),
+                int(item.vales_canjeados_delivery or 0),
                 item.pago_efectivo,
                 item.pago_yape,
                 item.total_cobrado,
@@ -63,6 +78,8 @@ class TaperDeliveryRepository:
         query = """
             UPDATE tapers_delivery
             SET fecha = ?, local_id = ?, cantidad_tapers = ?, precio_taper = ?,
+                tickets_local = ?, tickets_delivery = ?, tapers_efectivo_cant = ?, tapers_yape_cant = ?,
+                vales_canjeados_local = ?, vales_canjeados_delivery = ?,
                 pago_efectivo = ?, pago_yape = ?, total_cobrado = ?, gasto_delivery = ?,
                 medio_pago_gasto = ?, descripcion = ?, modificado_por = ?,
                 motivo_modificacion = ?, fecha_modificacion = CURRENT_TIMESTAMP
@@ -75,6 +92,12 @@ class TaperDeliveryRepository:
                 item.local_id or "restaurante",
                 int(item.cantidad_tapers or 0),
                 float(item.precio_taper or 0.0),
+                int(item.tickets_local or 0),
+                int(item.tickets_delivery or 0),
+                int(item.tapers_efectivo_cant or 0),
+                int(item.tapers_yape_cant or 0),
+                int(item.vales_canjeados_local or 0),
+                int(item.vales_canjeados_delivery or 0),
                 item.pago_efectivo,
                 item.pago_yape,
                 item.total_cobrado,
@@ -128,6 +151,12 @@ class TaperDeliveryRepository:
         query = """
             SELECT
                 COALESCE(SUM(cantidad_tapers), 0) as tot_tapers,
+                COALESCE(SUM(tickets_local), 0) as tot_tk_local,
+                COALESCE(SUM(tickets_delivery), 0) as tot_tk_delivery,
+                COALESCE(SUM(tapers_efectivo_cant), 0) as tot_tap_ef_cant,
+                COALESCE(SUM(tapers_yape_cant), 0) as tot_tap_yp_cant,
+                COALESCE(SUM(vales_canjeados_local), 0) as tot_canj_local,
+                COALESCE(SUM(vales_canjeados_delivery), 0) as tot_canj_delivery,
                 COALESCE(SUM(pago_efectivo), 0.0) as tot_efectivo,
                 COALESCE(SUM(pago_yape), 0.0) as tot_yape,
                 COALESCE(SUM(total_cobrado), 0.0) as tot_cobrado,
@@ -145,8 +174,22 @@ class TaperDeliveryRepository:
         r = rows[0] if rows else None
         tot_cob = float(r["tot_cobrado"] or 0.0) if r else 0.0
         tot_gasto = float(r["tot_gasto"] or 0.0) if r else 0.0
+        tk_loc = int(r["tot_tk_local"] or 0) if r else 0
+        tk_del = int(r["tot_tk_delivery"] or 0) if r else 0
+        tap_ef = int(r["tot_tap_ef_cant"] or 0) if r else 0
+        tap_yp = int(r["tot_tap_yp_cant"] or 0) if r else 0
+        canj_loc = int(r["tot_canj_local"] or 0) if r else 0
+        canj_del = int(r["tot_canj_delivery"] or 0) if r else 0
         return {
             "total_tapers": int(r["tot_tapers"] or 0) if r else 0,
+            "tickets_local": tk_loc,
+            "tickets_delivery": tk_del,
+            "total_tickets": tk_loc + tk_del,
+            "tapers_efectivo_cant": tap_ef,
+            "tapers_yape_cant": tap_yp,
+            "vales_canjeados_local": canj_loc,
+            "vales_canjeados_delivery": canj_del,
+            "total_vales_canjeados": canj_loc + canj_del,
             "pago_efectivo": float(r["tot_efectivo"] or 0.0) if r else 0.0,
             "pago_yape": float(r["tot_yape"] or 0.0) if r else 0.0,
             "total_cobrado": tot_cob,
@@ -170,6 +213,13 @@ class TaperDeliveryRepository:
         query = """
             SELECT fecha,
                    COALESCE(SUM(cantidad_tapers), 0) as cant_tapers,
+                   COALESCE(AVG(NULLIF(precio_taper, 0)), 0.0) as precio_taper,
+                   COALESCE(SUM(tickets_local), 0) as tk_local,
+                   COALESCE(SUM(tickets_delivery), 0) as tk_deliv,
+                   COALESCE(SUM(tapers_efectivo_cant), 0) as tap_ef_cant,
+                   COALESCE(SUM(tapers_yape_cant), 0) as tap_yp_cant,
+                   COALESCE(SUM(vales_canjeados_local), 0) as canj_local,
+                   COALESCE(SUM(vales_canjeados_delivery), 0) as canj_deliv,
                    COALESCE(SUM(pago_efectivo), 0.0) as pago_ef,
                    COALESCE(SUM(pago_yape), 0.0) as pago_yp,
                    COALESCE(SUM(total_cobrado), 0.0) as tot_cobrado,
@@ -190,13 +240,32 @@ class TaperDeliveryRepository:
         mapa: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             cant = int(r["cant_tapers"] or 0)
+            tk_loc = int(r["tk_local"] or 0)
+            tk_del = int(r["tk_deliv"] or 0)
+            tap_ef_c = int(r["tap_ef_cant"] or 0)
+            tap_yp_c = int(r["tap_yp_cant"] or 0)
+            canj_loc = int(r["canj_local"] or 0)
+            canj_del = int(r["canj_deliv"] or 0)
             ef = round(float(r["pago_ef"] or 0.0), 2)
             yp = round(float(r["pago_yp"] or 0.0), 2)
             cob = round(float(r["tot_cobrado"] or 0.0), 2)
             gasto = round(float(r["gasto_deliv"] or 0.0), 2)
+            tot_tap_efectivo_yape = tap_ef_c + tap_yp_c
+            eff_tapers = tot_tap_efectivo_yape if tot_tap_efectivo_yape > 0 else cant
+            tot_deliv_cant = eff_tapers if eff_tapers > 0 else tk_del
             mapa[r["fecha"]] = {
                 "fecha": r["fecha"],
-                "cantidad_tapers": cant,
+                "cantidad_tapers": eff_tapers,
+                "precio_taper": round(float(r["precio_taper"] or 0.0), 2),
+                "tickets_local": tk_loc,
+                "tickets_delivery": tk_del,
+                "total_tickets": tk_loc + tk_del,
+                "tapers_efectivo_cant": tap_ef_c,
+                "tapers_yape_cant": tap_yp_c,
+                "vales_canjeados_local": canj_loc,
+                "vales_canjeados_delivery": canj_del,
+                "total_vales_canjeados": canj_loc + canj_del,
+                "total_delivery": tot_deliv_cant,
                 "pago_efectivo": ef,
                 "pago_yape": yp,
                 "total_cobrado": cob,

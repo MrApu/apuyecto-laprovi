@@ -1,0 +1,745 @@
+import calendar
+from datetime import date, datetime
+from typing import Any, Dict, List, Optional
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
+    QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
+from backups.backup_manager import BackupManager
+from models.local import LOCAL_CONSOLIDADO, LOCAL_FAST_FOOD, LOCAL_NAMES, LOCAL_RESTAURANTE
+from models.ticket import DIAS_SEMANA_ES
+from repositories.configuracion_repository import ConfiguracionRepository
+from services.auth_service import AuthService
+from services.taper_delivery_service import TaperDeliveryService
+from views.components.toast import ToastManager
+from views.dialogs.motivo_dialog import MotivoDialog
+
+
+class EditarDiaControlTapersDialog(QDialog):
+    """Modal para editar un día específico del Control de Tapers, Tickets y Canjes (Imagen 14)."""
+
+    def __init__(
+        self,
+        fecha_str: str,
+        dia_sem: str,
+        local_id: str,
+        precio_taper_ref: float = 1.0,
+        row_data: Optional[Dict[str, Any]] = None,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.fecha_str = fecha_str
+        self.dia_sem = dia_sem
+        self.local_id = local_id
+        self.precio_taper_ref = max(0.0, float(precio_taper_ref or 0.0))
+        self.row_data = row_data or {}
+        self.motivo_edicion: Optional[str] = None
+        self._syncing_calc = False
+
+        self.setWindowTitle(f"🍱 Editar Control Tapers y Canjes — {fecha_str} ({dia_sem})")
+        self.setMinimumWidth(520)
+        self.setStyleSheet("""
+            QDialog { background-color: #0B0F19; color: #F8FAFC; }
+            QLabel { color: #E2E8F0; font-size: 12px; font-weight: 700; }
+            QSpinBox, QDoubleSpinBox, QLineEdit, QComboBox {
+                background-color: #18181B; color: #FFFFFF;
+                border: 1px solid #3F3F46; border-radius: 6px;
+                padding: 6px 8px; font-size: 13px; font-weight: 700;
+            }
+            QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus { border: 1px solid #F59E0B; }
+            QCheckBox { color: #FCD34D; font-size: 11px; font-weight: 700; }
+        """)
+        self._init_ui()
+        self._cargar_valores()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
+
+        hdr = QFrame()
+        hdr.setStyleSheet(
+            "QFrame { background-color: #111827; border-left: 4px solid #F59E0B; "
+            "border-radius: 8px; padding: 8px; }"
+        )
+        hl = QHBoxLayout(hdr)
+        lbl_f = QLabel(f"📅 {self.dia_sem.upper()} {self.fecha_str}")
+        lbl_f.setStyleSheet("color: #FFFFFF; font-size: 15px; font-weight: 900; border: none;")
+        lbl_s = QLabel(f"Sede: {LOCAL_NAMES.get(self.local_id, self.local_id.upper())}")
+        lbl_s.setStyleSheet("color: #FBBF24; font-size: 11px; font-weight: 800; border: none;")
+        hl.addWidget(lbl_f)
+        hl.addStretch()
+        hl.addWidget(lbl_s)
+        layout.addWidget(hdr)
+
+        grid = QGridLayout()
+        grid.setSpacing(8)
+
+        # Tickets Local & Ticket Delivery
+        grid.addWidget(QLabel("🍽️ Local (Personas/Local):"), 0, 0)
+        self.spn_tk_local = QSpinBox()
+        self.spn_tk_local.setRange(0, 9999)
+        self.spn_tk_local.valueChanged.connect(self._recalcular_resumen)
+        grid.addWidget(self.spn_tk_local, 0, 1)
+
+        grid.addWidget(QLabel("🛵 Ticket Delivery:"), 0, 2)
+        self.spn_tk_delivery = QSpinBox()
+        self.spn_tk_delivery.setRange(0, 9999)
+        self.spn_tk_delivery.valueChanged.connect(self._recalcular_resumen)
+        grid.addWidget(self.spn_tk_delivery, 0, 3)
+
+        # Vales/Tickets Canjeados en Local y Delivery
+        grid.addWidget(QLabel("🎟️ Canjeados en Local:"), 1, 0)
+        self.spn_canj_local = QSpinBox()
+        self.spn_canj_local.setRange(0, 9999)
+        self.spn_canj_local.valueChanged.connect(self._recalcular_resumen)
+        grid.addWidget(self.spn_canj_local, 1, 1)
+
+        grid.addWidget(QLabel("🎟️ Canjeados en Delivery:"), 1, 2)
+        self.spn_canj_delivery = QSpinBox()
+        self.spn_canj_delivery.setRange(0, 9999)
+        self.spn_canj_delivery.valueChanged.connect(self._recalcular_resumen)
+        grid.addWidget(self.spn_canj_delivery, 1, 3)
+
+        # Auto calcular monto S/ desde precio referencia
+        self.chk_auto_soles = QCheckBox(
+            f"Auto-calcular S/ según precio ref. (S/ {self.precio_taper_ref:,.2f} × cant.)"
+        )
+        self.chk_auto_soles.setChecked(self.precio_taper_ref > 0)
+        grid.addWidget(self.chk_auto_soles, 2, 0, 1, 4)
+
+        # Tapers Efectivo (Cant y Monto S/)
+        grid.addWidget(QLabel("📦 Tapers Efectivo (Cant.):"), 3, 0)
+        self.spn_tap_ef_cant = QSpinBox()
+        self.spn_tap_ef_cant.setRange(0, 9999)
+        self.spn_tap_ef_cant.valueChanged.connect(self._on_cant_ef_changed)
+        grid.addWidget(self.spn_tap_ef_cant, 3, 1)
+
+        grid.addWidget(QLabel("💵 Efectivo (Cuánto es S/):"), 3, 2)
+        self.spn_pago_ef = QDoubleSpinBox()
+        self.spn_pago_ef.setRange(0.0, 999999.0)
+        self.spn_pago_ef.setDecimals(2)
+        self.spn_pago_ef.setPrefix("S/ ")
+        self.spn_pago_ef.valueChanged.connect(self._recalcular_resumen)
+        grid.addWidget(self.spn_pago_ef, 3, 3)
+
+        # Tapers Yape (Cant y Monto S/)
+        grid.addWidget(QLabel("📦 Tapers Yape (Cant.):"), 4, 0)
+        self.spn_tap_yp_cant = QSpinBox()
+        self.spn_tap_yp_cant.setRange(0, 9999)
+        self.spn_tap_yp_cant.valueChanged.connect(self._on_cant_yp_changed)
+        grid.addWidget(self.spn_tap_yp_cant, 4, 1)
+
+        grid.addWidget(QLabel("📱 Yape (Cuánto es S/):"), 4, 2)
+        self.spn_pago_yp = QDoubleSpinBox()
+        self.spn_pago_yp.setRange(0.0, 999999.0)
+        self.spn_pago_yp.setDecimals(2)
+        self.spn_pago_yp.setPrefix("S/ ")
+        self.spn_pago_yp.valueChanged.connect(self._recalcular_resumen)
+        grid.addWidget(self.spn_pago_yp, 4, 3)
+
+        # Gasto delivery y medio
+        grid.addWidget(QLabel("💸 Gasto Delivery (S/):"), 5, 0)
+        self.spn_gasto_deliv = QDoubleSpinBox()
+        self.spn_gasto_deliv.setRange(0.0, 999999.0)
+        self.spn_gasto_deliv.setDecimals(2)
+        self.spn_gasto_deliv.setPrefix("S/ ")
+        self.spn_gasto_deliv.valueChanged.connect(self._recalcular_resumen)
+        grid.addWidget(self.spn_gasto_deliv, 5, 1)
+
+        grid.addWidget(QLabel("💳 Medio Pago Gasto:"), 5, 2)
+        self.cmb_medio = QComboBox()
+        self.cmb_medio.addItems(["EFECTIVO", "YAPE", "TRANSFERENCIA"])
+        grid.addWidget(self.cmb_medio, 5, 3)
+
+        layout.addLayout(grid)
+
+        layout.addWidget(QLabel("📝 Observación:"))
+        self.txt_obs = QLineEdit()
+        self.txt_obs.setPlaceholderText("Ej: 33 tickets canjeados anterior mes, pedido pendiente...")
+        layout.addWidget(self.txt_obs)
+
+        self.lbl_resumen = QLabel("")
+        self.lbl_resumen.setWordWrap(True)
+        self.lbl_resumen.setStyleSheet(
+            "background-color: #141414; border: 1px solid #27272A; color: #FDE68A; "
+            "border-radius: 6px; padding: 8px; font-size: 12px; font-weight: 800;"
+        )
+        layout.addWidget(self.lbl_resumen)
+
+        btns = QHBoxLayout()
+        btn_cancel = QPushButton("Cancelar")
+        btn_cancel.setCursor(Qt.PointingHandCursor)
+        btn_cancel.setStyleSheet(
+            "background: #1F2937; color: #D1D5DB; border: 1px solid #374151; "
+            "padding: 8px 14px; border-radius: 6px; font-weight: 700;"
+        )
+        btn_cancel.clicked.connect(self.reject)
+        btns.addWidget(btn_cancel)
+        btns.addStretch()
+
+        btn_save = QPushButton("💾 Guardar Cambios")
+        btn_save.setCursor(Qt.PointingHandCursor)
+        btn_save.setStyleSheet(
+            "background: #DC2626; color: #FFFFFF; border: 1px solid #EF4444; "
+            "padding: 8px 18px; border-radius: 6px; font-weight: 900;"
+        )
+        btn_save.clicked.connect(self._on_guardar)
+        btns.addWidget(btn_save)
+        layout.addLayout(btns)
+
+    def _cargar_valores(self):
+        d = self.row_data
+        self._syncing_calc = True
+        self.spn_tk_local.setValue(int(d.get("tickets_local", 0) or 0))
+        self.spn_tk_delivery.setValue(int(d.get("tickets_delivery", 0) or 0))
+        self.spn_canj_local.setValue(int(d.get("vales_canjeados_local", 0) or 0))
+        self.spn_canj_delivery.setValue(int(d.get("vales_canjeados_delivery", 0) or 0))
+        self.spn_tap_ef_cant.setValue(int(d.get("tapers_efectivo_cant", 0) or 0))
+        self.spn_tap_yp_cant.setValue(int(d.get("tapers_yape_cant", 0) or 0))
+        self.spn_pago_ef.setValue(float(d.get("pago_efectivo", 0.0) or 0.0))
+        self.spn_pago_yp.setValue(float(d.get("pago_yape", 0.0) or 0.0))
+        self.spn_gasto_deliv.setValue(float(d.get("gasto_delivery", 0.0) or 0.0))
+        idx_m = self.cmb_medio.findText(str(d.get("medio_pago_gasto", "EFECTIVO")).upper())
+        if idx_m >= 0:
+            self.cmb_medio.setCurrentIndex(idx_m)
+        self.txt_obs.setText(str(d.get("descripcion", "") or ""))
+        self._syncing_calc = False
+
+        self._orig_sig = (
+            self.spn_tk_local.value(),
+            self.spn_tk_delivery.value(),
+            self.spn_canj_local.value(),
+            self.spn_canj_delivery.value(),
+            self.spn_tap_ef_cant.value(),
+            self.spn_tap_yp_cant.value(),
+            round(self.spn_pago_ef.value(), 2),
+            round(self.spn_pago_yp.value(), 2),
+            round(self.spn_gasto_deliv.value(), 2),
+        )
+        self._tenia_datos = any(v > 0 for v in self._orig_sig)
+        self._recalcular_resumen()
+
+    def _on_cant_ef_changed(self, val: int):
+        if not self._syncing_calc and self.chk_auto_soles.isChecked() and self.precio_taper_ref > 0:
+            self.spn_pago_ef.setValue(round(val * self.precio_taper_ref, 2))
+        self._recalcular_resumen()
+
+    def _on_cant_yp_changed(self, val: int):
+        if not self._syncing_calc and self.chk_auto_soles.isChecked() and self.precio_taper_ref > 0:
+            self.spn_pago_yp.setValue(round(val * self.precio_taper_ref, 2))
+        self._recalcular_resumen()
+
+    def _recalcular_resumen(self):
+        tot_tk = self.spn_tk_local.value() + self.spn_tk_delivery.value()
+        tot_canj = self.spn_canj_local.value() + self.spn_canj_delivery.value()
+        tot_tap = self.spn_tap_ef_cant.value() + self.spn_tap_yp_cant.value()
+        tot_deliv = tot_tap if tot_tap > 0 else self.spn_tk_delivery.value()
+        tot_soles = round(self.spn_pago_ef.value() + self.spn_pago_yp.value(), 2)
+        self.lbl_resumen.setText(
+            f"📦 Tapers: {tot_tap} u. | 🚚 Total Delivery: {tot_deliv} | "
+            f"🎫 Tickets: {tot_tk} | 🎟️ Canjeados (Loc+Del): {tot_canj}\n"
+            f"💵 Efectivo: S/ {self.spn_pago_ef.value():,.2f} + 📱 Yape: S/ {self.spn_pago_yp.value():,.2f} = "
+            f"💰 TOTAL COBRADO: S/ {tot_soles:,.2f}"
+        )
+
+    def _on_guardar(self):
+        nuevos = (
+            self.spn_tk_local.value(),
+            self.spn_tk_delivery.value(),
+            self.spn_canj_local.value(),
+            self.spn_canj_delivery.value(),
+            self.spn_tap_ef_cant.value(),
+            self.spn_tap_yp_cant.value(),
+            round(self.spn_pago_ef.value(), 2),
+            round(self.spn_pago_yp.value(), 2),
+            round(self.spn_gasto_deliv.value(), 2),
+        )
+        if self._tenia_datos and nuevos != self._orig_sig:
+            actor = AuthService().require_permission(
+                self, "editar_registros", f"Editar control de tapers del {self.fecha_str}"
+            )
+            if not actor:
+                return
+            dlg_m = MotivoDialog(
+                titulo="Motivo de Modificación",
+                descripcion=f"Editando registro previo del {self.fecha_str}. Indique el motivo obligatorio:",
+                parent=self,
+            )
+            if dlg_m.exec() != QDialog.Accepted:
+                return
+            self.motivo_edicion = dlg_m.get_motivo()
+            BackupManager().crear_backup_preventivo("editar_control_tapers")
+        self.accept()
+
+    def get_data(self) -> Dict[str, Any]:
+        return {
+            "fecha": self.fecha_str,
+            "tickets_local": self.spn_tk_local.value(),
+            "tickets_delivery": self.spn_tk_delivery.value(),
+            "vales_canjeados_local": self.spn_canj_local.value(),
+            "vales_canjeados_delivery": self.spn_canj_delivery.value(),
+            "tapers_efectivo_cant": self.spn_tap_ef_cant.value(),
+            "tapers_yape_cant": self.spn_tap_yp_cant.value(),
+            "pago_efectivo": round(self.spn_pago_ef.value(), 2),
+            "pago_yape": round(self.spn_pago_yp.value(), 2),
+            "gasto_delivery": round(self.spn_gasto_deliv.value(), 2),
+            "medio_pago_gasto": self.cmb_medio.currentText(),
+            "observacion": self.txt_obs.text().strip() or None,
+            "motivo": self.motivo_edicion,
+        }
+
+
+class ControlTapersView(QWidget):
+    """
+    Tabla mensual editable tipo Excel (referencia Imagen 14) en botón aparte,
+    sin alterar Calendario Financiero ni Calendario Tickets:
+    - Tapers EFECTIVO / Tapers YAPE en cantidad y en Soles ('cuánto es').
+    - Tickets Local (personas/local), TICKET Delivery y VALES Canjeados (Local + Delivery).
+    - Total DELIVERY, Total TAPERS, Total TICKETS y fila fija TOTAL MES.
+    """
+
+    datos_actualizados = Signal()
+
+    def __init__(self, service: Optional[TaperDeliveryService] = None, parent=None):
+        super().__init__(parent)
+        self.service = service or TaperDeliveryService()
+        self.config_repo = ConfiguracionRepository(self.service.repo.db)
+        hoy = datetime.now()
+        self.current_local = LOCAL_RESTAURANTE
+        self.current_anio = hoy.year
+        self.current_mes = hoy.month
+        self.rows_mes: List[Dict[str, Any]] = []
+        self._init_ui()
+        self.cargar_datos()
+
+    def set_local(self, local_id: str):
+        self.current_local = local_id
+        self.lbl_local.setText(f"📍 Sede: {LOCAL_NAMES.get(local_id, local_id.upper())}")
+        self.cargar_datos()
+
+    def set_periodo(self, anio: int, mes: int):
+        self.current_anio = anio
+        self.current_mes = mes
+        self.lbl_title.setText(f"🍱 CONTROL DE TAPERS, TICKETS Y CANJES — {mes:02d}/{anio}")
+        self.cargar_datos()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+
+        # Header
+        header = QHBoxLayout()
+        self.lbl_title = QLabel(
+            f"🍱 CONTROL DE TAPERS, TICKETS Y CANJES — {self.current_mes:02d}/{self.current_anio}"
+        )
+        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: 900; color: #FFFFFF;")
+        header.addWidget(self.lbl_title)
+
+        self.lbl_local = QLabel(f"📍 Sede: {LOCAL_NAMES.get(self.current_local, 'RESTAURANTE')}")
+        self.lbl_local.setStyleSheet(
+            "background: #18181B; color: #FBBF24; border: 1px solid #F59E0B; "
+            "padding: 5px 10px; border-radius: 6px; font-weight: 800; font-size: 11px;"
+        )
+        header.addWidget(self.lbl_local)
+        header.addStretch()
+
+        header.addWidget(QLabel("💵 Precio Taper Ref.:"))
+        self.spn_precio_taper = QDoubleSpinBox()
+        self.spn_precio_taper.setRange(0.0, 999.0)
+        self.spn_precio_taper.setDecimals(2)
+        self.spn_precio_taper.setPrefix("S/ ")
+        self.spn_precio_taper.setValue(self.config_repo.get_float("precio_taper_unitario", 1.0))
+        self.spn_precio_taper.setStyleSheet(
+            "background: #18181B; color: #FDE68A; border: 1px solid #3F3F46; "
+            "border-radius: 6px; padding: 4px 8px; font-weight: 800;"
+        )
+        self.spn_precio_taper.valueChanged.connect(self._on_precio_changed)
+        header.addWidget(self.spn_precio_taper)
+
+        btn_wa = QPushButton("📲 WhatsApp Cuadro")
+        btn_wa.setCursor(Qt.PointingHandCursor)
+        btn_wa.setStyleSheet(
+            "background: #047857; color: #FFFFFF; font-weight: 800; padding: 6px 12px; border-radius: 6px;"
+        )
+        btn_wa.clicked.connect(self._copiar_whatsapp)
+        header.addWidget(btn_wa)
+
+        btn_excel = QPushButton("📥 Exportar Excel")
+        btn_excel.setCursor(Qt.PointingHandCursor)
+        btn_excel.setStyleSheet(
+            "background: #1D4ED8; color: #FFFFFF; font-weight: 800; padding: 6px 12px; border-radius: 6px;"
+        )
+        btn_excel.clicked.connect(self._exportar_excel)
+        header.addWidget(btn_excel)
+
+        btn_edit_sel = QPushButton("✏️ Editar Día")
+        btn_edit_sel.setCursor(Qt.PointingHandCursor)
+        btn_edit_sel.setStyleSheet(
+            "background: #DC2626; color: #FFFFFF; font-weight: 900; padding: 6px 14px; border-radius: 6px;"
+        )
+        btn_edit_sel.clicked.connect(self._on_editar_seleccionado)
+        header.addWidget(btn_edit_sel)
+
+        layout.addLayout(header)
+
+        # Cuadro Superior estilo Imagen 14 (Tapers EFECTIVO, Tapers YAPE + Totales S/)
+        top_box = QFrame()
+        top_box.setStyleSheet(
+            "QFrame { background-color: #141414; border: 1px solid #27272A; "
+            "border-left: 4px solid #1E40AF; border-radius: 8px; }"
+        )
+        tb_ly = QHBoxLayout(top_box)
+        tb_ly.setContentsMargins(14, 8, 14, 8)
+        tb_ly.setSpacing(18)
+
+        self.lbl_res_ef = QLabel("Tapers EFECTIVO: 0 u. (S/ 0.00)")
+        self.lbl_res_ef.setStyleSheet("color: #34D399; font-size: 13px; font-weight: 900; border: none;")
+        self.lbl_res_yp = QLabel("Tapers YAPE: 0 u. (S/ 0.00)")
+        self.lbl_res_yp.setStyleSheet("color: #A78BFA; font-size: 13px; font-weight: 900; border: none;")
+        self.lbl_res_tap = QLabel("Total TAPERS: 0 u. (S/ 0.00)")
+        self.lbl_res_tap.setStyleSheet("color: #FDE68A; font-size: 13px; font-weight: 900; border: none;")
+        self.lbl_res_tk = QLabel("Total TICKETS: 0 (Loc: 0 | Del: 0)")
+        self.lbl_res_tk.setStyleSheet("color: #38BDF8; font-size: 12px; font-weight: 800; border: none;")
+        self.lbl_res_canj = QLabel("VALES Canjeados: 0 (Loc: 0 | Del: 0)")
+        self.lbl_res_canj.setStyleSheet("color: #F472B6; font-size: 12px; font-weight: 800; border: none;")
+
+        for lbl in (self.lbl_res_ef, self.lbl_res_yp, self.lbl_res_tap, self.lbl_res_tk, self.lbl_res_canj):
+            tb_ly.addWidget(lbl)
+        tb_ly.addStretch()
+        layout.addWidget(top_box)
+
+        # Tabla Mensual estilo Excel Imagen 14
+        self.table = QTableWidget()
+        headers = [
+            "Fecha", "Día", "Local\n(pers./loc)", "TICKET\ndelivery",
+            "Tapers\nEF (u.)", "Efectivo\n(S/)",
+            "Tapers\nYP (u.)", "Yape\n(S/)",
+            "VALES\ncanjeados\n(Loc+Del)", "Total\nDELIVERY", "Total\nTAPERS",
+            "Total\nTICKETS", "Total\nCobrado S/", "Observación", "Acción"
+        ]
+        self.table.setColumnCount(len(headers))
+        self.table.setHorizontalHeaderLabels(headers)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        hdr = self.table.horizontalHeader()
+        for c in range(len(headers)):
+            hdr.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(13, QHeaderView.Stretch)
+        self.table.setStyleSheet("""
+            QTableWidget {
+                background-color: #0F172A;
+                alternate-background-color: #131C31;
+                gridline-color: #1E293B;
+                color: #F8FAFC;
+                border: 1px solid #334155;
+                border-radius: 6px;
+            }
+            QHeaderView::section {
+                background-color: #1E3A8A;
+                color: #FFFFFF;
+                font-weight: 900;
+                font-size: 11px;
+                padding: 6px;
+                border: 1px solid #1E40AF;
+            }
+        """)
+        self.table.cellDoubleClicked.connect(lambda r, _c: self._editar_fila(r))
+        layout.addWidget(self.table, 1)
+
+    def _on_precio_changed(self, val: float):
+        try:
+            self.config_repo.set_valor(
+                "precio_taper_unitario",
+                f"{val:.2f}",
+                usuario="USUARIO",
+                motivo="Precio de referencia taper actualizado",
+            )
+        except Exception:
+            pass
+
+    @staticmethod
+    def _cell(txt: str, color: str = "#E2E8F0", align=Qt.AlignCenter, bold: bool = False, bg: Optional[str] = None) -> QTableWidgetItem:
+        it = QTableWidgetItem(txt)
+        it.setTextAlignment(align)
+        it.setForeground(QColor(color))
+        if bg:
+            it.setBackground(QColor(bg))
+        if bold:
+            f = it.font()
+            f.setBold(True)
+            it.setFont(f)
+        return it
+
+    def cargar_datos(self):
+        anio, mes, local = self.current_anio, self.current_mes, self.current_local
+        num_dias = calendar.monthrange(anio, mes)[1]
+        mapa = self.service.get_mapa_mes(anio, mes, local_id=local)
+
+        self.rows_mes = []
+        tot_tk_loc = tot_tk_del = 0
+        tot_ef_cant = tot_yp_cant = 0
+        tot_canj_loc = tot_canj_del = 0
+        tot_deliv_col = tot_tap_col = tot_tk_col = 0
+        tot_pago_ef = tot_pago_yp = tot_cobrado = 0.0
+
+        hoy_str = date.today().strftime("%Y-%m-%d")
+        row_hoy = -1
+
+        for d_num in range(1, num_dias + 1):
+            f_iso = f"{anio:04d}-{mes:02d}-{d_num:02d}"
+            dt = datetime(anio, mes, d_num)
+            dia_sem = DIAS_SEMANA_ES[dt.weekday()].lower()
+            info = mapa.get(f_iso, {})
+
+            tk_loc = int(info.get("tickets_local", 0) or 0)
+            tk_del = int(info.get("tickets_delivery", 0) or 0)
+            ef_cant = int(info.get("tapers_efectivo_cant", 0) or 0)
+            yp_cant = int(info.get("tapers_yape_cant", 0) or 0)
+            pago_ef = round(float(info.get("pago_efectivo", 0.0) or 0.0), 2)
+            pago_yp = round(float(info.get("pago_yape", 0.0) or 0.0), 2)
+            canj_loc = int(info.get("vales_canjeados_local", 0) or 0)
+            canj_del = int(info.get("vales_canjeados_delivery", 0) or 0)
+            canj_tot = canj_loc + canj_del
+            tot_tap = (ef_cant + yp_cant) if (ef_cant + yp_cant) > 0 else int(info.get("cantidad_tapers", 0) or 0)
+            tot_deliv = tot_tap if tot_tap > 0 else tk_del
+            tot_tk = tk_loc + tk_del
+            cob_tot = round(pago_ef + pago_yp, 2)
+
+            if f_iso == hoy_str:
+                row_hoy = d_num - 1
+
+            self.rows_mes.append({
+                "fecha": f_iso,
+                "fecha_disp": dt.strftime("%d/%m/%Y"),
+                "dia_semana": dia_sem,
+                "tickets_local": tk_loc,
+                "tickets_delivery": tk_del,
+                "tapers_efectivo_cant": ef_cant,
+                "pago_efectivo": pago_ef,
+                "tapers_yape_cant": yp_cant,
+                "pago_yape": pago_yp,
+                "vales_canjeados_local": canj_loc,
+                "vales_canjeados_delivery": canj_del,
+                "vales_canjeados_total": canj_tot,
+                "total_delivery": tot_deliv,
+                "total_tapers": tot_tap,
+                "total_tickets": tot_tk,
+                "total_cobrado": cob_tot,
+                "gasto_delivery": float(info.get("gasto_delivery", 0.0) or 0.0),
+                "medio_pago_gasto": info.get("medio_pago_gasto", "EFECTIVO"),
+                "descripcion": info.get("descripcion", ""),
+            })
+
+            tot_tk_loc += tk_loc
+            tot_tk_del += tk_del
+            tot_ef_cant += ef_cant
+            tot_yp_cant += yp_cant
+            tot_canj_loc += canj_loc
+            tot_canj_del += canj_del
+            tot_deliv_col += tot_deliv
+            tot_tap_col += tot_tap
+            tot_tk_col += tot_tk
+            tot_pago_ef = round(tot_pago_ef + pago_ef, 2)
+            tot_pago_yp = round(tot_pago_yp + pago_yp, 2)
+            tot_cobrado = round(tot_cobrado + cob_tot, 2)
+
+        # Render resumen superior
+        tot_canj_mes = tot_canj_loc + tot_canj_del
+        self.lbl_res_ef.setText(f"Tapers EFECTIVO: {tot_ef_cant} u. (S/ {tot_pago_ef:,.2f})")
+        self.lbl_res_yp.setText(f"Tapers YAPE: {tot_yp_cant} u. (S/ {tot_pago_yp:,.2f})")
+        self.lbl_res_tap.setText(f"Total TAPERS: {tot_tap_col} u. (S/ {tot_cobrado:,.2f})")
+        self.lbl_res_tk.setText(f"Total TICKETS: {tot_tk_col} (Loc: {tot_tk_loc} | Del: {tot_tk_del})")
+        self.lbl_res_canj.setText(f"VALES Canjeados: {tot_canj_mes} (Loc: {tot_canj_loc} | Del: {tot_canj_del})")
+
+        # Render filas + fila TOTAL MES
+        self.table.setUpdatesEnabled(False)
+        self.table.setRowCount(len(self.rows_mes) + 1)
+
+        for r, d in enumerate(self.rows_mes):
+            es_hoy = (d["fecha"] == hoy_str)
+            f_txt = f"📍 {d['fecha_disp']}" if es_hoy else d["fecha_disp"]
+            self.table.setItem(r, 0, self._cell(f_txt, "#F87171" if es_hoy else "#FFFFFF", bold=es_hoy))
+            self.table.setItem(r, 1, self._cell(d["dia_semana"], "#94A3B8"))
+            self.table.setItem(r, 2, self._cell(str(d["tickets_local"])))
+            self.table.setItem(r, 3, self._cell(str(d["tickets_delivery"]), "#38BDF8"))
+            self.table.setItem(r, 4, self._cell(str(d["tapers_efectivo_cant"]), "#6EE7B7"))
+            self.table.setItem(r, 5, self._cell(f"S/ {d['pago_efectivo']:,.2f}", "#34D399", Qt.AlignRight | Qt.AlignVCenter))
+            self.table.setItem(r, 6, self._cell(str(d["tapers_yape_cant"]), "#C4B5FD"))
+            self.table.setItem(r, 7, self._cell(f"S/ {d['pago_yape']:,.2f}", "#A78BFA", Qt.AlignRight | Qt.AlignVCenter))
+            canj_str = (
+                f"{d['vales_canjeados_total']} ({d['vales_canjeados_local']}+{d['vales_canjeados_delivery']})"
+                if (d["vales_canjeados_local"] > 0 and d["vales_canjeados_delivery"] > 0)
+                else str(d["vales_canjeados_total"])
+            )
+            self.table.setItem(r, 8, self._cell(canj_str, "#F472B6"))
+            self.table.setItem(r, 9, self._cell(str(d["total_delivery"]), "#FBBF24", bold=True))
+            self.table.setItem(r, 10, self._cell(str(d["total_tapers"]), "#FDE68A", bold=True))
+            self.table.setItem(r, 11, self._cell(str(d["total_tickets"]), "#60A5FA", bold=True))
+            self.table.setItem(r, 12, self._cell(f"S/ {d['total_cobrado']:,.2f}", "#FFFFFF", Qt.AlignRight | Qt.AlignVCenter, bold=True))
+            self.table.setItem(r, 13, self._cell(d["descripcion"] or "", "#CBD5E1", Qt.AlignLeft | Qt.AlignVCenter))
+
+            btn_ed = QPushButton("✏️ Editar")
+            btn_ed.setCursor(Qt.PointingHandCursor)
+            btn_ed.setStyleSheet(
+                "QPushButton { background: #18181B; color: #FFFFFF; border: 1px solid #3F3F46; "
+                "border-radius: 4px; font-size: 11px; font-weight: 700; padding: 3px 8px; } "
+                "QPushButton:hover { border-color: #F59E0B; color: #FBBF24; }"
+            )
+            btn_ed.clicked.connect(lambda _=False, row_idx=r: self._editar_fila(row_idx))
+            self.table.setCellWidget(r, 14, btn_ed)
+
+        # Fila TOTAL MES (última fila fija estilo Imagen 14)
+        tr = len(self.rows_mes)
+        bg_tot = "#1E293B"
+        self.table.setItem(tr, 0, self._cell("TOTAL MES", "#FFFFFF", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 1, self._cell("—", "#94A3B8", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 2, self._cell(str(tot_tk_loc), "#FFFFFF", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 3, self._cell(str(tot_tk_del), "#38BDF8", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 4, self._cell(str(tot_ef_cant), "#6EE7B7", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 5, self._cell(f"S/ {tot_pago_ef:,.2f}", "#34D399", Qt.AlignRight | Qt.AlignVCenter, bold=True, bg=bg_tot))
+        self.table.setItem(tr, 6, self._cell(str(tot_yp_cant), "#C4B5FD", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 7, self._cell(f"S/ {tot_pago_yp:,.2f}", "#A78BFA", Qt.AlignRight | Qt.AlignVCenter, bold=True, bg=bg_tot))
+        self.table.setItem(tr, 8, self._cell(f"{tot_canj_mes}", "#F472B6", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 9, self._cell(str(tot_deliv_col), "#FBBF24", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 10, self._cell(str(tot_tap_col), "#FDE68A", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 11, self._cell(str(tot_tk_col), "#60A5FA", bold=True, bg=bg_tot))
+        self.table.setItem(tr, 12, self._cell(f"S/ {tot_cobrado:,.2f}", "#10B981", Qt.AlignRight | Qt.AlignVCenter, bold=True, bg=bg_tot))
+        self.table.setItem(tr, 13, self._cell("Totales consolidados del mes", "#94A3B8", Qt.AlignLeft | Qt.AlignVCenter, bold=True, bg=bg_tot))
+        self.table.setItem(tr, 14, self._cell("", "#94A3B8", bg=bg_tot))
+
+        self.table.setUpdatesEnabled(True)
+        if row_hoy >= 0:
+            it_h = self.table.item(row_hoy, 0)
+            if it_h:
+                self.table.scrollToItem(it_h)
+
+    def _on_editar_seleccionado(self):
+        row = self.table.currentRow()
+        if row < 0 or row >= len(self.rows_mes):
+            QMessageBox.information(self, "Aviso", "Seleccione una fila de fecha para editar.")
+            return
+        self._editar_fila(row)
+
+    def _editar_fila(self, row: int):
+        if row < 0 or row >= len(self.rows_mes):
+            return
+        d = self.rows_mes[row]
+        eff_local = LOCAL_RESTAURANTE if self.current_local == LOCAL_CONSOLIDADO else self.current_local
+        dlg = EditarDiaControlTapersDialog(
+            fecha_str=d["fecha"],
+            dia_sem=d["dia_semana"],
+            local_id=eff_local,
+            precio_taper_ref=self.spn_precio_taper.value(),
+            row_data=d,
+            parent=self,
+        )
+        if dlg.exec() == QDialog.Accepted:
+            data = dlg.get_data()
+            actor = AuthService.get_active_user(self.service.repo.db)
+            cant_total = data["tapers_efectivo_cant"] + data["tapers_yape_cant"]
+            ok, msg, _ = self.service.guardar_o_actualizar_dia(
+                fecha=data["fecha"],
+                cantidad_tapers=cant_total,
+                pago_efectivo=data["pago_efectivo"],
+                pago_yape=data["pago_yape"],
+                gasto_delivery=data["gasto_delivery"],
+                medio_pago_gasto=data["medio_pago_gasto"],
+                local_id=eff_local,
+                observacion=data["observacion"],
+                usuario=actor.username,
+                rol=actor.rol,
+                motivo=data["motivo"],
+                precio_taper=self.spn_precio_taper.value(),
+                tickets_local=data["tickets_local"],
+                tickets_delivery=data["tickets_delivery"],
+                tapers_efectivo_cant=data["tapers_efectivo_cant"],
+                tapers_yape_cant=data["tapers_yape_cant"],
+                vales_canjeados_local=data["vales_canjeados_local"],
+                vales_canjeados_delivery=data["vales_canjeados_delivery"],
+            )
+            if ok:
+                ToastManager.show_success(f"Control de Tapers ({data['fecha']}) guardado", self)
+                self.cargar_datos()
+                self.datos_actualizados.emit()
+            else:
+                QMessageBox.warning(self, "Error", msg)
+
+    def _copiar_whatsapp(self):
+        sede = LOCAL_NAMES.get(self.current_local, self.current_local.upper())
+        txt = (
+            f"🍱 *CONTROL MENSUAL DE TAPERS, TICKETS Y CANJES — {sede}*\n"
+            f"📅 *Período:* {self.current_mes:02d}/{self.current_anio}\n"
+            f"───────────────────────────\n"
+            f"💵 *{self.lbl_res_ef.text()}*\n"
+            f"📱 *{self.lbl_res_yp.text()}*\n"
+            f"📦 *{self.lbl_res_tap.text()}*\n"
+            f"🎫 *{self.lbl_res_tk.text()}*\n"
+            f"🎟️ *{self.lbl_res_canj.text()}*\n"
+            f"🌟 *LA PROVINCIAL*"
+        )
+        QApplication.clipboard().setText(txt)
+        ToastManager.show_success("📋 Resumen de Control Tapers copiado para WhatsApp", self)
+
+    def _exportar_excel(self):
+        default_name = f"Control_Tapers_{self.current_local}_{self.current_anio}_{self.current_mes:02d}.xlsx"
+        path, _ = QFileDialog.getSaveFileName(self, "Guardar Control Tapers Excel", default_name, "Excel (*.xlsx)")
+        if not path:
+            return
+        try:
+            import openpyxl
+            from openpyxl.styles import Font, PatternFill
+
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "Control_Tapers"
+
+            headers = [
+                "Fecha", "Día", "Local (pers/loc)", "TICKET delivery",
+                "Efectivo (tapers)", "Efectivo (S/)", "Yape (tapers)", "Yape (S/)",
+                "VALES canjeados", "Total DELIVERY", "Total TAPERS", "Total TICKETS",
+                "Total S/", "Observación",
+            ]
+            ws.append(headers)
+            hdr_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+            hdr_font = Font(color="FFFFFF", bold=True)
+            for cell in ws[1]:
+                cell.fill = hdr_fill
+                cell.font = hdr_font
+
+            for d in self.rows_mes:
+                ws.append([
+                    d["fecha_disp"], d["dia_semana"], d["tickets_local"], d["tickets_delivery"],
+                    d["tapers_efectivo_cant"], d["pago_efectivo"], d["tapers_yape_cant"], d["pago_yape"],
+                    d["vales_canjeados_total"], d["total_delivery"], d["total_tapers"],
+                    d["total_tickets"], d["total_cobrado"], d["descripcion"],
+                ])
+
+            ws.append([
+                "TOTAL MES", "",
+                sum(d["tickets_local"] for d in self.rows_mes),
+                sum(d["tickets_delivery"] for d in self.rows_mes),
+                sum(d["tapers_efectivo_cant"] for d in self.rows_mes),
+                sum(d["pago_efectivo"] for d in self.rows_mes),
+                sum(d["tapers_yape_cant"] for d in self.rows_mes),
+                sum(d["pago_yape"] for d in self.rows_mes),
+                sum(d["vales_canjeados_total"] for d in self.rows_mes),
+                sum(d["total_delivery"] for d in self.rows_mes),
+                sum(d["total_tapers"] for d in self.rows_mes),
+                sum(d["total_tickets"] for d in self.rows_mes),
+                sum(d["total_cobrado"] for d in self.rows_mes),
+                "",
+            ])
+            wb.save(path)
+            ToastManager.show_success("📥 Excel de Control de Tapers exportado", self)
+        except Exception as e:
+            QMessageBox.warning(self, "Error al exportar", str(e))

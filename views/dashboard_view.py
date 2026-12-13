@@ -1,8 +1,8 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QFrame,
-    QScrollArea, QPushButton, QSizePolicy, QApplication
+    QScrollArea, QPushButton, QSizePolicy, QApplication, QMenu
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from datetime import datetime
 from typing import Optional, Dict, Any, List
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -126,6 +126,8 @@ class DashboardView(QWidget):
     - Gráficos HD interactivos integrados al diseño corporativo
     """
 
+    admin_modulo_solicitado = Signal(int)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.dashboard_service = DashboardService()
@@ -192,6 +194,29 @@ class DashboardView(QWidget):
         """)
         self.btn_toggle_all.clicked.connect(self._toggle_all_sections)
         header_box.addWidget(self.btn_toggle_all)
+
+        # Botón compacto exclusivo de Administrador para Reportes y Ajustes del Sistema
+        self.btn_admin_tools = QPushButton("⚙️ Reportes y Ajustes (Admin)")
+        self.btn_admin_tools.setCursor(Qt.PointingHandCursor)
+        self.btn_admin_tools.setToolTip("Opciones exclusivas de Administrador: Reportes PDF/Excel, Observaciones, Precios y Backups")
+        self.btn_admin_tools.setStyleSheet("""
+            QPushButton {
+                background-color: #271214;
+                color: #FCA5A5;
+                font-weight: 800;
+                font-size: 11px;
+                padding: 7px 12px;
+                border-radius: 8px;
+                border: 1px solid #DC2626;
+            }
+            QPushButton:hover {
+                background-color: #7F1D1D;
+                color: #FFFFFF;
+            }
+        """)
+        self.btn_admin_tools.clicked.connect(self._abrir_menu_admin)
+        self.btn_admin_tools.setVisible(False)
+        header_box.addWidget(self.btn_admin_tools)
 
         self.btn_whatsapp = QPushButton("📲 Copiar WhatsApp")
         self.btn_whatsapp.setStyleSheet("""
@@ -636,6 +661,57 @@ class DashboardView(QWidget):
         for spine in ax.spines.values():
             spine.set_color('#262626')
             spine.set_linewidth(1)
+
+    def set_admin_mode(self, is_admin: bool):
+        if hasattr(self, "btn_admin_tools"):
+            self.btn_admin_tools.setVisible(bool(is_admin))
+
+    def _abrir_menu_admin(self):
+        menu = QMenu(self)
+        menu.setStyleSheet("""
+            QMenu {
+                background-color: #141414;
+                color: #FFFFFF;
+                border: 1px solid #DC2626;
+                border-radius: 8px;
+                padding: 6px;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            QMenu::item {
+                padding: 8px 14px;
+                border-radius: 4px;
+            }
+            QMenu::item:selected {
+                background-color: #DC2626;
+                color: #FFFFFF;
+            }
+            QMenu::separator {
+                height: 1px;
+                background: #27272A;
+                margin: 4px 6px;
+            }
+        """)
+        for label, idx in [
+            ("📄 Reportes y Exportación (PDF/Excel)", 11),
+            ("📝 Bitácora de Observaciones", 10),
+            ("⚙️ Configuración de Precios y Tarifas", 12),
+            ("💾 Copias de Seguridad SQLite", 13),
+        ]:
+            act = menu.addAction(label)
+            act.triggered.connect(lambda _=False, i=idx: self.admin_modulo_solicitado.emit(i))
+
+        menu.addSeparator()
+        for label, idx in [
+            ("⚖️ Conciliación Operativa", 14),
+            ("📜 Auditoría de Cambios", 15),
+            ("👥 Usuarios y Permisos PIN", 16),
+        ]:
+            act = menu.addAction(label)
+            act.triggered.connect(lambda _=False, i=idx: self.admin_modulo_solicitado.emit(i))
+
+        pos = self.btn_admin_tools.mapToGlobal(self.btn_admin_tools.rect().bottomLeft())
+        menu.exec(pos)
 
     def _on_refresh_clicked(self):
         self.cargar_datos()

@@ -17,12 +17,16 @@ ROL_LABELS: Dict[str, str] = {
 PERMISOS_POR_ROL: Dict[str, FrozenSet[str]] = {
     ROL_ADMIN: frozenset({
         "ver_dashboard",
+        "ver_manual",
+        "ver_control_tapers",
         "operar_diario",
         "editar_registros",
         "anular_registros",
         "eliminar_registros",
+        "ver_control_seguridad",
         "ver_conciliacion",
         "ver_auditoria",
+        "ver_reportes_admin",
         "crear_backup",
         "restaurar_backup",
         "configurar_sistema",
@@ -31,18 +35,18 @@ PERMISOS_POR_ROL: Dict[str, FrozenSet[str]] = {
     }),
     ROL_ENCARGADO: frozenset({
         "ver_dashboard",
+        "ver_manual",
+        "ver_control_tapers",
         "operar_diario",
         "editar_registros",
         "anular_registros",
         "eliminar_registros",
-        "ver_conciliacion",
-        "ver_auditoria",
-        "crear_backup",
     }),
     ROL_PERSONAL: frozenset({
         "ver_dashboard",
+        "ver_manual",
+        "ver_control_tapers",
         "operar_diario",
-        "ver_conciliacion",
     }),
 }
 

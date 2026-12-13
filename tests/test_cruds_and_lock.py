@@ -106,3 +106,8 @@ def test_all_views_have_no_edit_triggers():
     from views.usuarios_view import UsuariosView
     v_usr = UsuariosView()
     assert v_usr.table.editTriggers() == QTableWidget.NoEditTriggers
+
+    # 18. ControlTapersView (Tabla Excel Imagen 14)
+    from views.control_tapers_view import ControlTapersView
+    v_ct = ControlTapersView()
+    assert v_ct.table.editTriggers() == QTableWidget.NoEditTriggers

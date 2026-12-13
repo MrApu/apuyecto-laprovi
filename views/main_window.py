@@ -27,7 +27,10 @@ from views.backup_view import BackupView
 from views.conciliacion_view import ConciliacionView
 from views.auditoria_view import AuditoriaView
 from views.usuarios_view import UsuariosView
+from views.control_tapers_view import ControlTapersView
+from views.manual_view import ManualView
 
+from controllers.access_controller import AccessController
 from views.dialogs.nuevo_mes_dialog import NuevoMesDialog
 from views.dialogs.import_summary_dialog import ImportSummaryDialog
 from views.dialogs.spotlight_search_dialog import SpotlightSearchDialog
@@ -156,6 +159,7 @@ class MainWindow(QMainWindow):
         self.mes_service = MesService()
         self.db = DatabaseManager.get_instance()
         self.auth_service = AuthService(db=self.db)
+        self.access_controller = AccessController(db=self.db, auth_service=self.auth_service)
         self.backup_manager = BackupManager(db=self.db)
         self._estado_sesion_protegida = self.backup_manager.iniciar_sesion_protegida()
         self.excel_importer = ExcelImporter()
@@ -266,6 +270,41 @@ class MainWindow(QMainWindow):
         self.breadcrumbs[0] = "Dashboard Modular BI"
         nav_layout.addWidget(self.btn_dashboard_top)
 
+        # ==========================================
+        # MANUAL Y TUTORIALES (ACCESO GENERAL)
+        # ==========================================
+        self.btn_manual_top = QPushButton("📘 Manual y Guías de Uso")
+        self.btn_manual_top.setCheckable(True)
+        self.btn_manual_top.setCursor(Qt.PointingHandCursor)
+        self.btn_manual_top.setStyleSheet("""
+            QPushButton {
+                background-color: #0F172A;
+                color: #93C5FD;
+                text-align: left;
+                padding: 9px 14px;
+                font-size: 12px;
+                font-weight: 800;
+                border: 1px solid #1E3A8A;
+                border-left: 4px solid #3B82F6;
+                border-radius: 8px;
+            }
+            QPushButton:hover {
+                background-color: #172554;
+                color: #FFFFFF;
+                border: 1px solid #3B82F6;
+            }
+            QPushButton:checked {
+                background-color: #1D4ED8;
+                color: #FFFFFF;
+                border: 1px solid #60A5FA;
+            }
+        """)
+        self.btn_manual_top.clicked.connect(lambda: self._cambiar_vista(18))
+        self.btn_group.addButton(self.btn_manual_top, 18)
+        self.nav_buttons[18] = self.btn_manual_top
+        self.breadcrumbs[18] = "Tutoriales y Guías > Manual del Sistema"
+        nav_layout.addWidget(self.btn_manual_top)
+
         dash_sep = QFrame()
         dash_sep.setFrameShape(QFrame.HLine)
         dash_sep.setStyleSheet("background-color: #27272A; max-height: 1px; border: none; margin: 4px 0px;")
@@ -282,10 +321,11 @@ class MainWindow(QMainWindow):
         # ==========================================
         # GRUPO 2: CONTROL POLICIAL PNP (SIN COBRANZAS, INTEGRADO EN CALENDARIO TICKETS)
         # ==========================================
-        sec_pol = CollapsibleCategory("Control Policial", "👮", "3", is_expanded=True)
+        sec_pol = CollapsibleCategory("Control Policial", "👮", "4", is_expanded=True)
         self._add_nav_item(sec_pol, "📋 Base de Datos PNP", 1, "Control Policial > Base de Datos de Efectivos")
         self._add_nav_item(sec_pol, "🎫 Matriz Mensual Tickets", 3, "Control Policial > Control Mensual por Efectivo")
         self._add_nav_item(sec_pol, "🎟️ Vales Policiales", 4, "Control Policial > Vales y Canjes")
+        self._add_nav_item(sec_pol, "🍱 Control Tapers y Canjes", 17, "Control Policial > Control Tapers, Tickets y Delivery")
         nav_layout.addWidget(sec_pol)
 
         # ==========================================
@@ -297,24 +337,17 @@ class MainWindow(QMainWindow):
         self._add_nav_item(sec_ventas, "🍔 Consumo Fast Food", 9, "Ventas & Gastos > Control Consumo Fast Food")
         nav_layout.addWidget(sec_ventas)
 
-        # ==========================================
-        # GRUPO 4: REPORTES & SISTEMA
-        # ==========================================
-        sec_admin = CollapsibleCategory("Reportes & Ajustes", "⚙️", "4", is_expanded=False)
-        self._add_nav_item(sec_admin, "📄 Reportes y Exportación", 11, "Reportes & Ajustes > Reportes PDF y Excel")
-        self._add_nav_item(sec_admin, "📝 Bitácora Observaciones", 10, "Reportes & Ajustes > Observaciones y Novedades")
-        self._add_nav_item(sec_admin, "⚙️ Configuración Precios", 12, "Reportes & Ajustes > Configuración del Sistema")
-        self._add_nav_item(sec_admin, "💾 Copias de Seguridad", 13, "Reportes & Ajustes > Respaldo y Backups")
-        nav_layout.addWidget(sec_admin)
+        # Nota MVC: 'Reportes & Ajustes' (Observaciones #10, Reportes #11, Config #12, Backups #13)
+        # fue retirado del menú lateral y movido al botón compacto de Administrador en Dashboard Modular BI.
 
         # ==========================================
-        # GRUPO 5: CONTROL & SEGURIDAD (V2.0)
+        # GRUPO 4: CONTROL & SEGURIDAD (EXCLUSIVO ADMINISTRADOR — OCULTO PARA ENCARGADO Y PERSONAL)
         # ==========================================
-        sec_seguridad = CollapsibleCategory("Control & Seguridad", "🛡️", "5", is_expanded=True)
-        self._add_nav_item(sec_seguridad, "⚖️ Conciliación Operativa", 14, "Control & Seguridad > Conciliación de Operaciones")
-        self._add_nav_item(sec_seguridad, "📜 Auditoría de Cambios", 15, "Control & Seguridad > Auditoría Completa")
-        self._add_nav_item(sec_seguridad, "👥 Usuarios y Permisos PIN", 16, "Control & Seguridad > Usuarios y Roles PIN")
-        nav_layout.addWidget(sec_seguridad)
+        self.sec_seguridad = CollapsibleCategory("Control & Seguridad", "🛡️", "3", is_expanded=True)
+        self._add_nav_item(self.sec_seguridad, "⚖️ Conciliación Operativa", 14, "Control & Seguridad > Conciliación de Operaciones")
+        self._add_nav_item(self.sec_seguridad, "📜 Auditoría de Cambios", 15, "Control & Seguridad > Auditoría Completa")
+        self._add_nav_item(self.sec_seguridad, "👥 Usuarios y Permisos PIN", 16, "Control & Seguridad > Usuarios y Roles PIN")
+        nav_layout.addWidget(self.sec_seguridad)
 
         nav_layout.addStretch()
         nav_scroll.setWidget(nav_content)
@@ -516,6 +549,8 @@ class MainWindow(QMainWindow):
         self.view_conciliacion = ConciliacionView()
         self.view_auditoria = AuditoriaView()
         self.view_usuarios = UsuariosView()
+        self.view_control_tapers = ControlTapersView()
+        self.view_manual = ManualView()
 
         self.stacked.addWidget(self.view_dashboard)        # 0
         self.stacked.addWidget(self.view_policias)         # 1
@@ -534,10 +569,19 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.view_conciliacion)     # 14
         self.stacked.addWidget(self.view_auditoria)        # 15
         self.stacked.addWidget(self.view_usuarios)         # 16
+        self.stacked.addWidget(self.view_control_tapers)   # 17
+        self.stacked.addWidget(self.view_manual)           # 18
 
-        # Sincronización cruzada en tiempo real entre Vales, Calendario Tickets, Calendario Financiero y Dashboard
+        self.breadcrumbs[10] = "Admin Dashboard > Bitácora Observaciones"
+        self.breadcrumbs[11] = "Admin Dashboard > Reportes y Exportación"
+        self.breadcrumbs[12] = "Admin Dashboard > Configuración Precios"
+        self.breadcrumbs[13] = "Admin Dashboard > Copias de Seguridad"
+
+        # Sincronización cruzada en tiempo real entre Vales, Calendario Tickets, Control Tapers, Calendario Financiero y Dashboard
         self.view_vales.vales_actualizados.connect(self._sync_desde_vales)
         self.view_calendario.datos_actualizados.connect(self._sync_desde_calendario)
+        self.view_control_tapers.datos_actualizados.connect(self._sync_desde_calendario)
+        self.view_dashboard.admin_modulo_solicitado.connect(self._cambiar_vista)
 
         right_layout.addWidget(self.stacked)
         main_layout.addWidget(right_panel)
@@ -554,10 +598,10 @@ class MainWindow(QMainWindow):
             self._refresh_single_view(cur_idx)
 
     def _sync_desde_calendario(self):
-        for idx in (0, 4, 8, 14):
+        for idx in (0, 2, 4, 8, 14, 17):
             self._view_loaded_state.pop(idx, None)
         cur_idx = self.stacked.currentIndex()
-        if cur_idx in (0, 4, 8, 14):
+        if cur_idx in (0, 2, 4, 8, 14, 17):
             self._refresh_single_view(cur_idx)
 
     def toggle_fullscreen(self):
@@ -680,11 +724,19 @@ class MainWindow(QMainWindow):
             )
         if hasattr(self, "btn_lock_pin"):
             self.btn_lock_pin.setVisible(user.rol in (ROL_ADMIN, ROL_ENCARGADO))
+        if hasattr(self, "access_controller"):
+            self.access_controller.apply_role_visibility(self, getattr(self, "view_dashboard", None))
+            cur_idx = self.stacked.currentIndex() if hasattr(self, "stacked") else 0
+            if cur_idx > 0 and not self.access_controller.can_access_view(cur_idx, user):
+                self.stacked.setCurrentIndex(0)
+                if 0 in self.nav_buttons:
+                    self.nav_buttons[0].setChecked(True)
+                self.lbl_breadcrumb.setText("📌 Dashboard Modular BI")
 
     def _on_toggle_sesion_pin(self):
         from views.dialogs.pin_auth_dialog import PinAuthDialog
         user = AuthService.get_active_user(self.db)
-        permiso_obj = "gestionar_usuarios" if user.rol == ROL_ENCARGADO else "editar_registros"
+        permiso_obj = "ver_control_seguridad" if user.rol == ROL_ENCARGADO else "editar_registros"
         dlg = PinAuthDialog(
             auth_service=self.auth_service,
             required_permiso=permiso_obj,
@@ -706,20 +758,12 @@ class MainWindow(QMainWindow):
 
     def _cambiar_vista(self, index: int):
         prev_idx = self.stacked.currentIndex()
-        if index == 15:
-            actor = self.auth_service.require_permission(self, "ver_auditoria", "Consultar auditoría de cambios")
-            if not actor:
-                if prev_idx in self.nav_buttons:
-                    self.nav_buttons[prev_idx].setChecked(True)
-                self._actualizar_badge_sesion()
-                return
-        elif index == 16:
-            actor = self.auth_service.require_permission(self, "gestionar_usuarios", "Gestionar usuarios y pines")
-            if not actor:
-                if prev_idx in self.nav_buttons:
-                    self.nav_buttons[prev_idx].setChecked(True)
-                self._actualizar_badge_sesion()
-                return
+        ok_nav, _actor = self.access_controller.authorize_view_navigation(self, index)
+        if not ok_nav:
+            if prev_idx in self.nav_buttons:
+                self.nav_buttons[prev_idx].setChecked(True)
+            self._actualizar_badge_sesion()
+            return
 
         self.stacked.setCurrentIndex(index)
         b_text = self.breadcrumbs.get(index, "Panel Principal")
