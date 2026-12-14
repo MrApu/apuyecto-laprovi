@@ -11,35 +11,6 @@ from views.components.toast import ToastManager
 
 MANUAL_TOPICS: List[Dict[str, Any]] = [
     {
-        "id": "dashboard_roles",
-        "icon": "📊",
-        "titulo": "DASHBOARD Y ROLES MVC",
-        "subtitulo": "Indicadores BI de La Provincial Restaurante y accesos Personal, Encargado y Administrador.",
-        "badge": "INICIO Y ACCESOS",
-        "clave_titulo": "Atajos y niveles de acceso en el sistema (MVC)",
-        "clave_desc": "El sistema abre directo para operar el día. Usa el botón de usuario arriba a la derecha o estos atajos:",
-        "campos": [
-            ("Atajos rápidos de teclado", "F11 = Pantalla completa  |  Ctrl+K = Buscador rápido de policías o módulos"),
-            ("Niveles de permiso", "Personal: registro diario | Encargado: editar/anular con motivo | Administrador: Control & Seguridad, Reportes y Ajustes"),
-        ],
-        "bloque_izq_titulo": "Cómo consultar el negocio",
-        "bloque_izq_sub": "Vista mensual de La Provincial",
-        "pasos_izq": [
-            "Selecciona el Año y Mes en el selector superior o haz clic en '➕ Abrir Mes' para crear un nuevo período.",
-            "En el Dashboard Modular BI revisa ingresos (Efectivo, Yape, Tickets PNP) y egresos (Compras, Personal), separados de tickets.",
-            "Consulta rápidamente utilidad, margen y flujo de caja en las gráficas diarias y de torta del Restaurante.",
-            "Si eres Administrador e ingresas tu PIN arriba, aparecerá el botón '⚙️ Reportes y Ajustes (Admin)' en el Dashboard y el grupo '🛡️ Control & Seguridad' en el menú.",
-        ],
-        "bloque_der_titulo": "Seguridad por roles y protección BD",
-        "bloque_der_sub": "Sin pantalla bloqueante al abrir",
-        "pasos_der": [
-            "Personal Autorizado puede registrar cobros, ventas, tickets y vales diarios apenas abre el sistema.",
-            "Para corregir o anular registros ya guardados, el sistema pide PIN de Encargado o Administrador + motivo obligatorio.",
-            "El rol Encargado NO ve 'Control & Seguridad' ni los ajustes de sistema (exclusivo de Administrador).",
-            "Solo el Administrador gestiona usuarios, tarifas, copias de seguridad, auditoría y conciliación operativa.",
-        ],
-    },
-    {
         "id": "calendario_financiero",
         "icon": "📆",
         "titulo": "CALENDARIO FINANCIERO",
@@ -93,7 +64,7 @@ MANUAL_TOPICS: List[Dict[str, Any]] = [
         "pasos_der": [
             "Entra a la subpestaña '💰 Cobranzas' dentro del Calendario de Tickets y busca al policía por nombre, apellido o código.",
             "Registra '➕ Debe Tickets' o '💵 Pagó Tickets' (indicando medio: Efectivo o Yape).",
-            "Para corregir o anular un movimiento equivocado usa ✏️ o ⛔ (requiere PIN de Encargado/Administrador + motivo obligatorio).",
+            "Para corregir o anular un movimiento equivocado usa ✏️ o ⛔ (solicita autorización y motivo obligatorio).",
             "Pulsa '📜 Historial Debe / Pagó' para consultar todo el historial inmutable (nunca se borra).",
         ],
     },
@@ -122,7 +93,7 @@ MANUAL_TOPICS: List[Dict[str, Any]] = [
         "pasos_der": [
             "No puedes editar celdas por accidente al hacer clic; para modificar un día pulsa '✏️ Editar' en su fila (o doble clic).",
             "En el modal del día ajusta Tickets Local, Ticket Delivery, Vales Canjeados en Local/Delivery, Tapers Efectivo, Tapers Yape y el monto en S/.",
-            "Si ya existían montos previos y realizas un cambio, el sistema pedirá PIN y motivo para dejar huella en auditoría.",
+            "Si ya existían montos previos y realizas un cambio, el sistema solicitará autorización y motivo del ajuste.",
             "Usa '📲 WhatsApp Tapers' o '📥 Exportar Excel' para compartir el cuadro del mes completo.",
         ],
     },
@@ -172,7 +143,7 @@ MANUAL_TOPICS: List[Dict[str, Any]] = [
         "pasos_izq": [
             "En '📈 Ventas Diarias (EF/YP)' digita el efectivo y Yape de mostrador de cada fecha y presiona '💾 Guardar Todo'.",
             "Las columnas de tickets se rellenan automáticamente desde el Calendario Tickets sin mezclarlas en el saldo neto operativo.",
-            "Para modificar un día ya cerrado anteriormente, el sistema pedirá autorización PIN + motivo obligatorio.",
+            "Para modificar un día ya cerrado anteriormente, el sistema solicitará autorización y motivo del cambio.",
             "También puedes ver el total diario consolidado en el Calendario Financiero.",
         ],
         "bloque_der_titulo": "Compras, Gastos Operativos y Personal",
@@ -180,8 +151,8 @@ MANUAL_TOPICS: List[Dict[str, Any]] = [
         "pasos_der": [
             "En '💸 Egresos' usa las pestañas Compras, Gastos Generales o Pagos al Personal según el egreso.",
             "Registra el monto, fecha del comprobante y si se pagó en Efectivo o Yape.",
-            "Para editar o eliminar un egreso ya guardado usa los botones '✏️ Editar' o '🗑️ Eliminar' (protegido con PIN + respaldo preventivo).",
-            "Toda edición o eliminación queda registrada en la Auditoría visible por el Administrador.",
+            "Para editar o eliminar un egreso ya guardado usa los botones '✏️ Editar' o '🗑️ Eliminar' con autorización.",
+            "Las modificaciones quedan registradas con fecha y motivo para control interno.",
         ],
     },
 ]

@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from typing import Optional, List
 from models.policia import Policia
+from services.auth_service import AuthService
 from services.policia_service import PoliciaService
 from services.ticket_service import TicketService
 from views.dialogs.policia_dialog import PoliciaDialog
@@ -268,11 +269,16 @@ class PoliciasView(QWidget):
             self._abrir_dialogo_edicion(self.policias[row])
 
     def _abrir_dialogo_edicion(self, pol: Policia):
+        actor = AuthService(db=self.policia_service.repo.db).require_permission(
+            self, "editar_base_datos", f"Editar efectivo {pol.codigo} en Base de Datos PNP"
+        )
+        if not actor:
+            return
         areas = self.policia_service.get_areas()
         dlg = PoliciaDialog(self, policia=pol, areas_disponibles=areas)
         if dlg.exec():
             pol_mod = dlg.get_datos()
-            ok, msg = self.policia_service.actualizar_policia(pol_mod)
+            ok, msg = self.policia_service.actualizar_policia(pol_mod, usuario=actor.username)
             if ok:
                 QMessageBox.information(self, "Éxito", msg)
                 self._actualizar_areas_combo()
@@ -286,6 +292,11 @@ class PoliciasView(QWidget):
         dlg.exec()
 
     def _inactivar_policia(self, policia_id: int):
+        actor = AuthService(db=self.policia_service.repo.db).require_permission(
+            self, "editar_base_datos", f"Inactivar policía ID #{policia_id} en Base de Datos PNP"
+        )
+        if not actor:
+            return
         resp = QMessageBox.question(
             self,
             "Confirmar Inactivación",
@@ -293,14 +304,19 @@ class PoliciasView(QWidget):
             QMessageBox.Yes | QMessageBox.No
         )
         if resp == QMessageBox.Yes:
-            ok, msg = self.policia_service.inactivar_policia(policia_id)
+            ok, msg = self.policia_service.inactivar_policia(policia_id, usuario=actor.username)
             if ok:
                 self.cargar_datos()
             else:
                 QMessageBox.warning(self, "Error", msg)
 
     def _reactivar_policia(self, policia_id: int):
-        ok, msg = self.policia_service.reactivar_policia(policia_id)
+        actor = AuthService(db=self.policia_service.repo.db).require_permission(
+            self, "editar_base_datos", f"Reactivar policía ID #{policia_id} en Base de Datos PNP"
+        )
+        if not actor:
+            return
+        ok, msg = self.policia_service.reactivar_policia(policia_id, usuario=actor.username)
         if ok:
             self.cargar_datos()
         else:

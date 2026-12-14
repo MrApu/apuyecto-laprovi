@@ -349,15 +349,26 @@ def run_v2_migrations(conn: sqlite3.Connection):
     if not has_ff_refs:
         conn.execute("DELETE FROM locales WHERE id = 'fast_food'")
 
-    # 3. Sembrar usuarios por defecto si la tabla esta vacia
+    # 4. Sembrar usuarios por defecto o actualizar PINs de fabrica si no fueron personalizados
     cnt_users = conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]
     if cnt_users == 0:
         defaults = [
-            ("admin", "Administrador Principal", "ADMINISTRADOR", hash_pin("1234")),
-            ("encargado", "Encargado de Turno", "ENCARGADO", hash_pin("2026")),
+            ("admin", "Administrador Principal", "ADMINISTRADOR", hash_pin("8336")),
+            ("encargado", "Encargado de Turno", "ENCARGADO", hash_pin("2526")),
             ("personal", "Personal Autorizado", "PERSONAL", hash_pin("0000")),
         ]
         conn.executemany(
             "INSERT INTO usuarios (username, nombre_completo, rol, pin_hash, activo) VALUES (?, ?, ?, ?, 1)",
             defaults
+        )
+    else:
+        conn.execute(
+            "UPDATE usuarios SET pin_hash = ?, fecha_actualizacion = CURRENT_TIMESTAMP "
+            "WHERE LOWER(username) = 'admin' AND rol = 'ADMINISTRADOR' AND pin_hash = ?",
+            (hash_pin("8336"), hash_pin("1234")),
+        )
+        conn.execute(
+            "UPDATE usuarios SET pin_hash = ?, fecha_actualizacion = CURRENT_TIMESTAMP "
+            "WHERE LOWER(username) = 'encargado' AND rol = 'ENCARGADO' AND pin_hash = ?",
+            (hash_pin("2526"), hash_pin("2026")),
         )

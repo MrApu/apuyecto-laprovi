@@ -269,6 +269,12 @@ class MarcarPoliciaDiaDialog(QDialog):
         p = self.policias_dict.get(p_id) if p_id else None
         if not p:
             return
+        from services.auth_service import AuthService
+        actor = AuthService(db=self.db).require_permission(
+            self, "editar_base_datos", f"Editar policía {p.codigo} en Base de Datos PNP"
+        )
+        if not actor:
+            return
         dlg = PoliciaDialog(self, policia=p)
         if dlg.exec() == QDialog.Accepted:
             mod_p = dlg.get_policia()
@@ -1065,6 +1071,12 @@ class DetalleDiaDialog(QDialog):
         p = self.policia_service.get_by_id(policia_id)
         if not p:
             return
+        from services.auth_service import AuthService
+        actor = AuthService(db=self.db).require_permission(
+            self, "editar_base_datos", f"Editar policía {p.codigo} en Base de Datos PNP"
+        )
+        if not actor:
+            return
         dlg = PoliciaDialog(self, policia=p)
         if dlg.exec() == QDialog.Accepted:
             mod_p = dlg.get_policia()
@@ -1094,6 +1106,12 @@ class DetalleDiaDialog(QDialog):
         compra = self.egreso_service.get_compra_by_id(compra_id)
         if not compra:
             return
+        from services.auth_service import AuthService
+        actor = AuthService(db=self.db).require_permission(
+            self, "editar_registros", f"Editar compra #{compra.id}"
+        )
+        if not actor:
+            return
         dlg = CompraSimpleDialog(parent=self, compra=compra, mostrar_fecha=False)
         if dlg.exec() == QDialog.Accepted:
             mod_compra = dlg.get_compra()
@@ -1105,6 +1123,12 @@ class DetalleDiaDialog(QDialog):
                 QMessageBox.warning(self, "Error", msg)
 
     def _on_eliminar_compra(self, compra_id: int):
+        from services.auth_service import AuthService
+        actor = AuthService(db=self.db).require_permission(
+            self, "eliminar_registros", f"Eliminar compra #{compra_id}"
+        )
+        if not actor:
+            return
         resp = QMessageBox.question(
             self,
             "Confirmar Eliminación",

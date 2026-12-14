@@ -53,7 +53,9 @@ class PinAuthDialog(QDialog):
         cl.setSpacing(4)
         lbl_t = QLabel("🔒 ACCIÓN PROTEGIDA POR ROL")
         lbl_t.setStyleSheet("color: #EF4444; font-size: 13px; font-weight: 900;")
-        lbl_d = QLabel(f"Se requiere autorización (Administrador o Encargado) para:\n• {self.action_label}")
+        candidates = self.auth_service.get_authorized_candidates(self.required_permiso)
+        roles_str = "Administrador" if candidates and all(u.rol == "ADMINISTRADOR" for u in candidates) else "Encargado o Administrador"
+        lbl_d = QLabel(f"Se requiere autorización ({roles_str}) para:\n• {self.action_label}")
         lbl_d.setWordWrap(True)
         lbl_d.setStyleSheet("color: #E4E4E7; font-size: 12px; font-weight: 600;")
         cl.addWidget(lbl_t)
@@ -62,7 +64,6 @@ class PinAuthDialog(QDialog):
 
         layout.addWidget(QLabel("Operador que autoriza:"))
         self.cmb_user = QComboBox()
-        candidates = self.auth_service.get_authorized_candidates(self.required_permiso)
         for u in candidates:
             rol_txt = ROL_LABELS.get(u.rol, u.rol)
             self.cmb_user.addItem(f"{u.nombre_completo} ({u.username} · {rol_txt})", u.username)
@@ -71,7 +72,7 @@ class PinAuthDialog(QDialog):
         layout.addWidget(QLabel("PIN de Seguridad:"))
         self.txt_pin = QLineEdit()
         self.txt_pin.setEchoMode(QLineEdit.Password)
-        self.txt_pin.setPlaceholderText("Ingrese su PIN (ej. Admin 1234 / Encargado 2026)")
+        self.txt_pin.setPlaceholderText("Ingrese su PIN de seguridad")
         self.txt_pin.returnPressed.connect(self._validar)
         layout.addWidget(self.txt_pin)
 

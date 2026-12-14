@@ -91,7 +91,7 @@ class UsuariosView(QWidget):
     """
     Módulo de Usuarios, Roles y Control de Permisos (Versión 2.0):
     - Administrador, Encargado y Personal Autorizado.
-    - PINs por defecto configurables: Admin (1234), Encargado (2026), Personal (0000).
+    - Administración de PINs de seguridad y permisos por rol.
     """
     def __init__(self, auth_service: Optional[AuthService] = None, parent=None):
         super().__init__(parent)

@@ -175,6 +175,7 @@ def test_auth_roles_pin_and_no_startup_login_gate():
     assert auth.has_permission("ver_manual") is True
     assert auth.has_permission("ver_control_seguridad") is False
     assert auth.has_permission("ver_conciliacion") is False
+    assert auth.has_permission("editar_base_datos") is False
     assert auth.has_permission("editar_registros") is False
     assert auth.has_permission("anular_registros") is False
     assert auth.has_permission("ver_auditoria") is False
@@ -187,25 +188,37 @@ def test_auth_roles_pin_and_no_startup_login_gate():
     intentos = AuditoriaRepository(db).get_recientes(limit=5, accion="INTENTO_PIN_INVALIDO")
     assert len(intentos) >= 1
 
-    # ENCARGADO puede editar/anular/eliminar registros diarios, pero NO tiene Control & Seguridad ni Reportes/Ajustes Admin
-    ok_enc, _, enc = auth.authenticate_pin("encargado", "2026", required_permiso="editar_registros")
+    # ENCARGADO (PIN 2526) puede editar Base de Datos PNP y registros diarios, pero NO backups ni auditoría
+    ok_enc, _, enc = auth.authenticate_pin("encargado", "2526", required_permiso="editar_base_datos")
     assert ok_enc and enc is not None
+    assert enc.tiene_permiso("editar_registros") is True
     assert enc.tiene_permiso("anular_registros") is True
     assert enc.tiene_permiso("ver_control_seguridad") is False
     assert enc.tiene_permiso("ver_conciliacion") is False
     assert enc.tiene_permiso("ver_auditoria") is False
     assert enc.tiene_permiso("ver_reportes_admin") is False
+    assert enc.tiene_permiso("crear_backup") is False
     assert enc.tiene_permiso("restaurar_backup") is False
     assert enc.tiene_permiso("gestionar_usuarios") is False
     assert enc.tiene_permiso("configurar_sistema") is False
 
-    # ADMINISTRADOR tiene control total incluyendo Control & Seguridad y Reportes Admin
-    ok_adm, _, adm = auth.authenticate_pin("admin", "1234", required_permiso="gestionar_usuarios")
+    # ADMINISTRADOR (PIN 8336) tiene control total incluyendo backups, auditoría y Control & Seguridad
+    ok_adm, _, adm = auth.authenticate_pin("admin", "8336", required_permiso="gestionar_usuarios")
     assert ok_adm and adm is not None
     assert adm.tiene_permiso("ver_control_seguridad") is True
     assert adm.tiene_permiso("ver_reportes_admin") is True
+    assert adm.tiene_permiso("ver_auditoria") is True
+    assert adm.tiene_permiso("crear_backup") is True
     assert adm.tiene_permiso("restaurar_backup") is True
     assert adm.tiene_permiso("configurar_sistema") is True
+
+    # PinAuthDialog NO debe mostrar ejemplos ni pistas de PIN
+    from views.dialogs.pin_auth_dialog import PinAuthDialog
+    dlg_pin = PinAuthDialog(auth_service=auth, required_permiso="editar_base_datos", action_label="Editar Policía")
+    ph = dlg_pin.txt_pin.placeholderText().lower()
+    for forbidden in ("1234", "2026", "2526", "8336", "ej."):
+        assert forbidden not in ph
+    dlg_pin.close()
 
     # Crear nuevo usuario operador
     ok_new, msg_new, _ = auth.crear_usuario("cajero2", "Luis Cajero", ROL_ENCARGADO, "4321", actor=adm)
@@ -463,8 +476,8 @@ def test_main_window_v2_boots_directly_without_login_gate():
         assert win.access_controller.can_access_view(13) is False
         assert win.access_controller.can_access_view(10) is False
 
-        # Cambiar a ENCARGADO: sigue sin ver Control & Seguridad ni Reportes Admin
-        ok_enc, _, enc = win.auth_service.authenticate_pin("encargado", "2026")
+        # Cambiar a ENCARGADO (PIN 2526): puede editar BD PNP, pero sigue sin ver Control & Seguridad ni Backups/Auditoría
+        ok_enc, _, enc = win.auth_service.authenticate_pin("encargado", "2526")
         assert ok_enc and enc is not None
         win.auth_service.set_active_user(enc, win.db)
         win._actualizar_badge_sesion()
@@ -474,9 +487,10 @@ def test_main_window_v2_boots_directly_without_login_gate():
         assert win.access_controller.can_access_view(10) is False
         assert win.access_controller.can_access_view(16) is True
         assert win.access_controller.can_access_view(17) is True
+        assert enc.tiene_permiso("editar_base_datos") is True
 
-        # Cambiar a ADMINISTRADOR: se desbloquean Control & Seguridad y botón Admin del Dashboard
-        ok_adm, _, adm = win.auth_service.authenticate_pin("admin", "1234")
+        # Cambiar a ADMINISTRADOR (PIN 8336): se desbloquean Control & Seguridad y botón Admin del Dashboard
+        ok_adm, _, adm = win.auth_service.authenticate_pin("admin", "8336")
         assert ok_adm and adm is not None
         win.auth_service.set_active_user(adm, win.db)
         win._actualizar_badge_sesion()
@@ -494,10 +508,11 @@ def test_manual_view_y_control_tapers_tabla_imagen_14():
     from views.manual_view import ManualView, MANUAL_TOPICS
     from views.control_tapers_view import ControlTapersView
 
-    # 1. ManualView (Imagen 13): todas las secciones y cambio dinámico de pasos
+    # 1. ManualView: sin Dashboard MVC / roles / PIN y con navegación dinámica de pasos
     vm = ManualView()
     assert len(vm.topic_cards) == len(MANUAL_TOPICS)
-    vm.select_topic(3)
+    assert not any("MVC" in t["titulo"].upper() or "DASHBOARD Y ROLES" in t["titulo"].upper() for t in MANUAL_TOPICS)
+    vm.select_topic(2)
     assert "TAPERS" in vm.lbl_topic_title.text().upper()
     vm._copiar_campo("PRUEBA-GUIA")
     assert "PRUEBA-GUIA" in QApplication.clipboard().text()

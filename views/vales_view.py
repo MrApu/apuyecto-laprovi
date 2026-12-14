@@ -15,6 +15,7 @@ from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from services.vale_service import ValeService
 from services.ticket_service import TicketService
 from services.policia_service import PoliciaService
+from services.auth_service import AuthService
 from views.components.toast import ToastManager
 from views.dialogs.vale_dialog import ValeRapidoDialog
 from views.dialogs.vale_policia_dialog import ValePoliciaDialog
@@ -570,6 +571,11 @@ class ValesView(QWidget):
                 ToastManager.show_warning(msg, self)
 
     def _editar_vale_policia(self, vale: ValePolicia):
+        actor = AuthService(db=self.vale_service.repo.db).require_permission(
+            self, "editar_registros", f"Editar vale policial #{vale.id}"
+        )
+        if not actor:
+            return
         if not self.policias_activos:
             self.policias_activos = self.policia_service.get_all(solo_activos=True)
         dlg = ValePoliciaDialog(policias=self.policias_activos, vale=vale, parent=self)
@@ -593,6 +599,11 @@ class ValesView(QWidget):
                 ToastManager.show_warning(msg, self)
 
     def _eliminar_vale_policia(self, vale_id: int):
+        actor = AuthService(db=self.vale_service.repo.db).require_permission(
+            self, "eliminar_registros", f"Eliminar vale policial #{vale_id}"
+        )
+        if not actor:
+            return
         resp = QMessageBox.question(
             self,
             "Confirmar Eliminación",
