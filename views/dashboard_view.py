@@ -195,10 +195,10 @@ class DashboardView(QWidget):
         self.btn_toggle_all.clicked.connect(self._toggle_all_sections)
         header_box.addWidget(self.btn_toggle_all)
 
-        # Botón compacto exclusivo de Administrador para Reportes y Ajustes del Sistema
-        self.btn_admin_tools = QPushButton("⚙️ Reportes y Ajustes (Admin)")
+        # Botón compacto exclusivo de apu para Reportes y Ajustes del Sistema
+        self.btn_admin_tools = QPushButton("⚙️ Reportes y Ajustes (apu)")
         self.btn_admin_tools.setCursor(Qt.PointingHandCursor)
-        self.btn_admin_tools.setToolTip("Opciones exclusivas de Administrador: Reportes PDF/Excel, Observaciones, Precios y Backups")
+        self.btn_admin_tools.setToolTip("Opciones de apu: Reportes PDF/Excel, Observaciones, Precios y Backups")
         self.btn_admin_tools.setStyleSheet("""
             QPushButton {
                 background-color: #271214;

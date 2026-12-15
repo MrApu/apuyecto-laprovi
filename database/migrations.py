@@ -353,8 +353,8 @@ def run_v2_migrations(conn: sqlite3.Connection):
     cnt_users = conn.execute("SELECT COUNT(*) FROM usuarios").fetchone()[0]
     if cnt_users == 0:
         defaults = [
-            ("admin", "Administrador Principal", "ADMINISTRADOR", hash_pin("8336")),
-            ("encargado", "Encargado de Turno", "ENCARGADO", hash_pin("2526")),
+            ("apu", "apu", "ADMINISTRADOR", hash_pin("8336")),
+            ("caja1", "Caja 1", "ENCARGADO", hash_pin("2526")),
             ("personal", "Invitado (Solo Lectura)", "PERSONAL", hash_pin("0000")),
         ]
         conn.executemany(
@@ -364,14 +364,24 @@ def run_v2_migrations(conn: sqlite3.Connection):
     else:
         conn.execute(
             "UPDATE usuarios SET pin_hash = ?, fecha_actualizacion = CURRENT_TIMESTAMP "
-            "WHERE LOWER(username) = 'admin' AND rol = 'ADMINISTRADOR' AND pin_hash = ?",
+            "WHERE LOWER(username) IN ('admin', 'apu') AND rol = 'ADMINISTRADOR' AND pin_hash = ?",
             (hash_pin("8336"), hash_pin("1234")),
         )
+        if not conn.execute("SELECT 1 FROM usuarios WHERE LOWER(username) = 'apu'").fetchone():
+            conn.execute(
+                "UPDATE usuarios SET username = 'apu', nombre_completo = 'apu', fecha_actualizacion = CURRENT_TIMESTAMP "
+                "WHERE LOWER(username) = 'admin' AND rol = 'ADMINISTRADOR'"
+            )
         conn.execute(
             "UPDATE usuarios SET pin_hash = ?, fecha_actualizacion = CURRENT_TIMESTAMP "
-            "WHERE LOWER(username) = 'encargado' AND rol = 'ENCARGADO' AND pin_hash = ?",
+            "WHERE LOWER(username) IN ('encargado', 'caja1') AND rol = 'ENCARGADO' AND pin_hash = ?",
             (hash_pin("2526"), hash_pin("2026")),
         )
+        if not conn.execute("SELECT 1 FROM usuarios WHERE LOWER(username) = 'caja1'").fetchone():
+            conn.execute(
+                "UPDATE usuarios SET username = 'caja1', nombre_completo = 'Caja 1', fecha_actualizacion = CURRENT_TIMESTAMP "
+                "WHERE LOWER(username) = 'encargado' AND rol = 'ENCARGADO'"
+            )
         conn.execute(
             "UPDATE usuarios SET nombre_completo = 'Invitado (Solo Lectura)', fecha_actualizacion = CURRENT_TIMESTAMP "
             "WHERE LOWER(username) = 'personal' AND rol = 'PERSONAL' AND nombre_completo = 'Personal Autorizado'"

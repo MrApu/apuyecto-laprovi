@@ -73,6 +73,21 @@ class AuthService:
         activos = self.repo.get_all(solo_activos=True)
         return [u for u in activos if u.tiene_permiso(permiso)]
 
+    def get_visible_candidates(self, permiso: str) -> List[Usuario]:
+        """Retorna únicamente candidatos visibles (oculta usuarios ADMINISTRADOR como apu)."""
+        return [u for u in self.get_authorized_candidates(permiso) if u.rol != ROL_ADMIN]
+
+    def authenticate_hidden_admin_pin(self, pin: str, required_permiso: Optional[str] = None) -> Optional[Usuario]:
+        """Autentica de forma silenciosa al usuario administrador oculto ('apu') sin exponerlo en listas."""
+        if not pin or not pin.strip():
+            return None
+        hashed = hash_pin(pin)
+        for u in self.repo.get_all(solo_activos=True):
+            if u.rol == ROL_ADMIN and u.pin_hash == hashed:
+                if not required_permiso or u.tiene_permiso(required_permiso):
+                    return u
+        return None
+
     def authenticate_pin(self, username: str, pin: str, required_permiso: Optional[str] = None) -> Tuple[bool, str, Optional[Usuario]]:
         if not username or not pin or not pin.strip():
             return False, "Ingrese usuario y PIN.", None
@@ -170,8 +185,8 @@ class AuthService:
         dup = self.repo.get_by_username(username)
         if dup and dup.id != user_id:
             return False, f"El nombre de usuario '{username}' ya está en uso."
-        if actual.username.lower() == "admin" and (rol != ROL_ADMIN or not activo):
-            return False, "El usuario 'admin' principal no puede desactivarse ni cambiar de rol."
+        if actual.username.lower() in ("admin", "apu") and (rol != ROL_ADMIN or not activo):
+            return False, "El usuario maestro ('apu') no puede desactivarse ni cambiar de rol."
 
         antes = {"username": actual.username, "nombre_completo": actual.nombre_completo, "rol": actual.rol, "activo": actual.activo}
         actual.username = username

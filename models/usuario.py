@@ -9,7 +9,7 @@ ROL_PERSONAL = "PERSONAL"
 ROLES_VALIDOS = (ROL_ADMIN, ROL_ENCARGADO, ROL_PERSONAL)
 
 ROL_LABELS: Dict[str, str] = {
-    ROL_ADMIN: "Administrador",
+    ROL_ADMIN: "apu",
     ROL_ENCARGADO: "Encargado",
     ROL_PERSONAL: "Invitado (Solo Lectura)",
 }

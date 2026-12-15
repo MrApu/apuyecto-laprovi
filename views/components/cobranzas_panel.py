@@ -399,7 +399,7 @@ class CobranzasPanel(QWidget):
                 act_l.setSpacing(4)
 
                 btn_edit = QPushButton("✏️")
-                btn_edit.setToolTip("Editar este movimiento (requiere PIN Encargado/Admin y motivo)")
+                btn_edit.setToolTip("Editar este movimiento (requiere PIN de Caja 1 / Encargado y motivo)")
                 btn_edit.setCursor(Qt.PointingHandCursor)
                 btn_edit.setStyleSheet("""
                     QPushButton {

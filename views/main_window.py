@@ -456,7 +456,7 @@ class MainWindow(QMainWindow):
 
         # Sesión Invitado / Desbloqueo PIN (sin pantalla bloqueante al arranque)
         self.btn_sesion_pin = QPushButton("🔒 Invitado (Solo Lectura)")
-        self.btn_sesion_pin.setToolTip("Modo Invitado (Solo Lectura) — Ingresa PIN de Encargado o Administrador para editar")
+        self.btn_sesion_pin.setToolTip("Modo Invitado (Solo Lectura) — Ingresa PIN de Caja 1 para editar")
         self.btn_sesion_pin.setCursor(Qt.PointingHandCursor)
         self.btn_sesion_pin.clicked.connect(self._on_toggle_sesion_pin)
         top_layout.addWidget(self.btn_sesion_pin)
@@ -571,7 +571,7 @@ class MainWindow(QMainWindow):
 
         self.lbl_guest_banner = QLabel(
             "🔒 MODO INVITADO (SOLO LECTURA) — Visualizando datos sin permisos de edición. "
-            "Haz clic en '🔒 Invitado (Solo Lectura)' arriba para ingresar PIN y habilitar edición."
+            "Haz clic en '🔒 Invitado (Solo Lectura)' arriba para ingresar PIN de Caja 1."
         )
         self.lbl_guest_banner.setStyleSheet(
             "background-color: #18181B; color: #FDE68A; border-bottom: 1px solid #B45309; "
@@ -717,18 +717,21 @@ class MainWindow(QMainWindow):
         if user.rol == ROL_ADMIN:
             bg, bd, txt_col = "#7F1D1D", "#DC2626", "#FFFFFF"
             prefix = "👑"
-            tip = "Administrador con acceso total (Control, Seguridad y Respaldos)"
+            badge_txt = f"{prefix} {user.nombre_completo or 'apu'}"
+            tip = "Sesión apu activa con control total"
         elif user.rol == ROL_ENCARGADO:
             bg, bd, txt_col = "#451A03", "#F59E0B", "#FDE68A"
             prefix = "🔑"
-            tip = "Encargado autorizado para operación diaria y edición de registros"
+            badge_txt = f"{prefix} {user.nombre_completo or 'Caja 1'}"
+            tip = "Caja 1 (Encargado) autorizado para operación diaria y edición de registros"
         else:
             bg, bd, txt_col = "#18181B", "#B45309", "#FDE68A"
             prefix = "🔒"
-            tip = "Modo Invitado (Solo Lectura) — Haz clic para ingresar PIN de Encargado o Administrador"
+            badge_txt = f"{prefix} {rol_lbl}"
+            tip = "Modo Invitado (Solo Lectura) — Haz clic para ingresar PIN de Caja 1"
 
         if hasattr(self, "btn_sesion_pin"):
-            self.btn_sesion_pin.setText(f"{prefix} {rol_lbl}")
+            self.btn_sesion_pin.setText(badge_txt)
             self.btn_sesion_pin.setToolTip(tip)
             self.btn_sesion_pin.setStyleSheet(
                 f"QPushButton {{ background-color: {bg}; color: {txt_col}; border: 1px solid {bd}; "
@@ -748,19 +751,18 @@ class MainWindow(QMainWindow):
 
     def _on_toggle_sesion_pin(self):
         from views.dialogs.pin_auth_dialog import PinAuthDialog
-        user = AuthService.get_active_user(self.db)
-        permiso_obj = "ver_control_seguridad" if user.rol == ROL_ENCARGADO else "editar_registros"
+        # Mantener visible únicamente a Caja 1 (Encargado); el PIN de 'apu' funciona de forma invisible
         dlg = PinAuthDialog(
             auth_service=self.auth_service,
-            required_permiso=permiso_obj,
-            action_label="Elevar nivel de autorización en sesión",
+            required_permiso="editar_registros",
+            action_label="Desbloquear sesión operativa (Caja 1)",
             parent=self,
         )
         if dlg.exec() and dlg.authorized_user:
             self.auth_service.set_active_user(dlg.authorized_user, self.db)
             self._actualizar_badge_sesion()
             ToastManager.show_success(
-                f"Sesión activa: {dlg.authorized_user.nombre_completo} ({ROL_LABELS.get(dlg.authorized_user.rol, dlg.authorized_user.rol)})",
+                f"Sesión activa: {dlg.authorized_user.nombre_completo}",
                 self,
             )
 

@@ -90,7 +90,7 @@ class UsuarioFormDialog(QDialog):
 class UsuariosView(QWidget):
     """
     Módulo de Usuarios, Roles y Control de Permisos (Versión 2.0):
-    - Administrador, Encargado e Invitado (Solo Lectura).
+    - apu (control total oculto en ventanas PIN), Caja 1 (Encargado) e Invitado (Solo Lectura).
     - Administración de PINs de seguridad y permisos por rol.
     """
     def __init__(self, auth_service: Optional[AuthService] = None, parent=None):
@@ -130,8 +130,8 @@ class UsuariosView(QWidget):
         il.setSpacing(4)
         lbl_i = QLabel(
             "🛡️ <b>Niveles de Acceso:</b> "
-            "<b>Administrador</b> (acceso total, Control & Seguridad, auditoría, backups y configuración) · "
-            "<b>Encargado</b> (operación diaria y edición/anulación de registros con PIN y motivo) · "
+            "<b>apu</b> (acceso total oculto en ventanas PIN, Control & Seguridad, auditoría, backups y configuración) · "
+            "<b>Caja 1 (Encargado)</b> (operación diaria y edición/anulación de registros con PIN y motivo) · "
             "<b>Invitado (Solo Lectura)</b> (solo visualización de vistas y datos; requiere PIN para editar)."
         )
         lbl_i.setWordWrap(True)

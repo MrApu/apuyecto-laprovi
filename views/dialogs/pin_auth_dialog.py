@@ -9,7 +9,9 @@ from models.usuario import Usuario, ROL_LABELS
 
 class PinAuthDialog(QDialog):
     """
-    Modal de autorización por PIN para operaciones restringidas a Encargado / Administrador.
+    Modal de autorización por PIN:
+    - Muestra únicamente a Caja 1 (Encargado) en la lista visible.
+    - Permite el ingreso discreto del PIN maestro oculto ('apu') sin exponer que existe administrador.
     """
     def __init__(
         self,
@@ -51,11 +53,16 @@ class PinAuthDialog(QDialog):
         card.setStyleSheet("background-color: #141414; border-left: 4px solid #DC2626; border-radius: 6px; padding: 10px;")
         cl = QVBoxLayout(card)
         cl.setSpacing(4)
-        lbl_t = QLabel("🔒 ACCIÓN PROTEGIDA POR ROL")
+        lbl_t = QLabel("🔒 ACCIÓN PROTEGIDA POR PIN")
         lbl_t.setStyleSheet("color: #EF4444; font-size: 13px; font-weight: 900;")
-        candidates = self.auth_service.get_authorized_candidates(self.required_permiso)
-        roles_str = "Administrador" if candidates and all(u.rol == "ADMINISTRADOR" for u in candidates) else "Encargado o Administrador"
-        lbl_d = QLabel(f"Se requiere autorización ({roles_str}) para:\n• {self.action_label}")
+        candidates = self.auth_service.get_visible_candidates(self.required_permiso)
+        if not candidates:
+            # Si la acción es restringida, mantener visible únicamente al Encargado (ocultando al admin)
+            candidates = [
+                u for u in self.auth_service.repo.get_all(solo_activos=True)
+                if u.rol == "ENCARGADO"
+            ]
+        lbl_d = QLabel(f"Se requiere autorización (Encargado) para:\n• {self.action_label}")
         lbl_d.setWordWrap(True)
         lbl_d.setStyleSheet("color: #E4E4E7; font-size: 12px; font-weight: 600;")
         cl.addWidget(lbl_t)
@@ -66,7 +73,7 @@ class PinAuthDialog(QDialog):
         self.cmb_user = QComboBox()
         for u in candidates:
             rol_txt = ROL_LABELS.get(u.rol, u.rol)
-            self.cmb_user.addItem(f"{u.nombre_completo} ({u.username} · {rol_txt})", u.username)
+            self.cmb_user.addItem(f"{u.nombre_completo} ({rol_txt})", u.username)
         layout.addWidget(self.cmb_user)
 
         layout.addWidget(QLabel("PIN de Seguridad:"))
@@ -102,6 +109,13 @@ class PinAuthDialog(QDialog):
     def _validar(self):
         username = self.cmb_user.currentData()
         pin = self.txt_pin.text()
+        hidden_admin = self.auth_service.authenticate_hidden_admin_pin(pin, required_permiso=self.required_permiso)
+        if hidden_admin is not None:
+            self.authorized_user = hidden_admin
+            self.keep_session_active = self.chk_keep.isChecked() if self.allow_keep_session else False
+            self.accept()
+            return
+
         ok, msg, user = self.auth_service.authenticate_pin(username, pin, required_permiso=self.required_permiso)
         if not ok:
             QMessageBox.warning(self, "Acceso Denegado", msg)

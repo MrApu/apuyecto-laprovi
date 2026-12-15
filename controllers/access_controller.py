@@ -129,7 +129,7 @@ class AccessController:
         actor = self.auth_service.require_permission(
             parent_widget,
             req,
-            "Acceder a módulo exclusivo de Administrador",
+            "Acceder a módulo de control restringido",
         )
         if not actor:
             return False, None

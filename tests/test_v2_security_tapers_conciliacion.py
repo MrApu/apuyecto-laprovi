@@ -184,14 +184,15 @@ def test_auth_roles_pin_and_no_startup_login_gate():
     assert auth.has_permission("gestionar_usuarios") is False
 
     # PIN inválido registrado en auditoría
-    ok_bad, msg_bad, usr_bad = auth.authenticate_pin("encargado", "9999", required_permiso="editar_registros")
+    ok_bad, msg_bad, usr_bad = auth.authenticate_pin("caja1", "9999", required_permiso="editar_registros")
     assert ok_bad is False and usr_bad is None
     intentos = AuditoriaRepository(db).get_recientes(limit=5, accion="INTENTO_PIN_INVALIDO")
     assert len(intentos) >= 1
 
-    # ENCARGADO (PIN 2526) puede editar Base de Datos PNP y registros diarios, pero NO backups ni auditoría
-    ok_enc, _, enc = auth.authenticate_pin("encargado", "2526", required_permiso="editar_base_datos")
+    # ENCARGADO Caja 1 (PIN 2526) puede editar Base de Datos PNP y registros diarios, pero NO backups ni auditoría
+    ok_enc, _, enc = auth.authenticate_pin("caja1", "2526", required_permiso="editar_base_datos")
     assert ok_enc and enc is not None
+    assert enc.nombre_completo == "Caja 1"
     assert enc.tiene_permiso("editar_registros") is True
     assert enc.tiene_permiso("anular_registros") is True
     assert enc.tiene_permiso("ver_control_seguridad") is False
@@ -203,9 +204,10 @@ def test_auth_roles_pin_and_no_startup_login_gate():
     assert enc.tiene_permiso("gestionar_usuarios") is False
     assert enc.tiene_permiso("configurar_sistema") is False
 
-    # ADMINISTRADOR (PIN 8336) tiene control total incluyendo backups, auditoría y Control & Seguridad
-    ok_adm, _, adm = auth.authenticate_pin("admin", "8336", required_permiso="gestionar_usuarios")
+    # ADMINISTRADOR oculto 'apu' (PIN 8336) tiene control total incluyendo backups, auditoría y Control & Seguridad
+    ok_adm, _, adm = auth.authenticate_pin("apu", "8336", required_permiso="gestionar_usuarios")
     assert ok_adm and adm is not None
+    assert adm.nombre_completo == "apu"
     assert adm.tiene_permiso("ver_control_seguridad") is True
     assert adm.tiene_permiso("ver_reportes_admin") is True
     assert adm.tiene_permiso("ver_auditoria") is True
@@ -213,12 +215,25 @@ def test_auth_roles_pin_and_no_startup_login_gate():
     assert adm.tiene_permiso("restaurar_backup") is True
     assert adm.tiene_permiso("configurar_sistema") is True
 
-    # PinAuthDialog NO debe mostrar ejemplos ni pistas de PIN
+    # PinAuthDialog NO debe mostrar ejemplos ni pistas de PIN, y DEBE ocultar al usuario admin 'apu'
     from views.dialogs.pin_auth_dialog import PinAuthDialog
     dlg_pin = PinAuthDialog(auth_service=auth, required_permiso="editar_base_datos", action_label="Editar Policía")
     ph = dlg_pin.txt_pin.placeholderText().lower()
     for forbidden in ("1234", "2026", "2526", "8336", "ej."):
         assert forbidden not in ph
+    combo_items = [dlg_pin.cmb_user.itemText(i) for i in range(dlg_pin.cmb_user.count())]
+    combo_data = [dlg_pin.cmb_user.itemData(i) for i in range(dlg_pin.cmb_user.count())]
+    assert combo_data == ["caja1"]
+    assert len(combo_items) == 1
+    assert "Caja 1" in combo_items[0]
+    assert not any("apu" in t.lower() or "admin" in t.lower() for t in combo_items)
+
+    # Ingresar el PIN maestro oculto (8336) en ese mismo cuadro autentica silenciosamente a 'apu'
+    dlg_pin.txt_pin.setText("8336")
+    dlg_pin._validar()
+    assert dlg_pin.authorized_user is not None
+    assert dlg_pin.authorized_user.username == "apu"
+    assert dlg_pin.authorized_user.rol == ROL_ADMIN
     dlg_pin.close()
 
     # Crear nuevo usuario operador
@@ -550,11 +565,12 @@ def test_main_window_v2_boots_directly_without_login_gate():
         dlg_tap_ro = EditarDiaControlTapersDialog("2026-12-01", "Martes", "restaurante", parent=win, readonly=True)
         assert dlg_tap_ro.btn_save.isEnabled() is False
 
-        # Cambiar a ENCARGADO (PIN 2526): desbloquea operación y edición de BD PNP, pero sigue sin ver Control & Seguridad ni Backups/Auditoría
-        ok_enc, _, enc = win.auth_service.authenticate_pin("encargado", "2526")
+        # Cambiar a ENCARGADO Caja 1 (PIN 2526): desbloquea operación y edición de BD PNP, pero sigue sin ver Control & Seguridad ni Backups/Auditoría
+        ok_enc, _, enc = win.auth_service.authenticate_pin("caja1", "2526")
         assert ok_enc and enc is not None
         win.auth_service.set_active_user(enc, win.db)
         win._actualizar_badge_sesion()
+        assert "Caja 1" in win.btn_sesion_pin.text()
         assert win.sec_seguridad.isHidden() is True
         assert win.view_dashboard.btn_admin_tools.isHidden() is True
         assert win.access_controller.can_access_view(13) is False
@@ -576,11 +592,12 @@ def test_main_window_v2_boots_directly_without_login_gate():
         if 0 in win.view_calendario.spin_widgets:
             assert win.view_calendario.spin_widgets[0]["unidad"].isReadOnly() is False
 
-        # Cambiar a ADMINISTRADOR (PIN 8336): se desbloquean Control & Seguridad y botón Admin del Dashboard
-        ok_adm, _, adm = win.auth_service.authenticate_pin("admin", "8336")
+        # Cambiar a apu oculto (PIN 8336): se desbloquean Control & Seguridad y botón Reportes/Ajustes (apu)
+        ok_adm, _, adm = win.auth_service.authenticate_pin("apu", "8336")
         assert ok_adm and adm is not None
         win.auth_service.set_active_user(adm, win.db)
         win._actualizar_badge_sesion()
+        assert "apu" in win.btn_sesion_pin.text()
         assert win.sec_seguridad.isHidden() is False
         assert win.view_dashboard.btn_admin_tools.isHidden() is False
         assert win.access_controller.can_access_view(13) is True

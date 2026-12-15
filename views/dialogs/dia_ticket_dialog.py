@@ -529,7 +529,7 @@ class DiaTicketDialog(QDialog):
 
         if self.readonly:
             lbl_ro = QLabel(
-                "🔒 MODO INVITADO (SOLO LECTURA) — Ingresa PIN de Encargado o Administrador para editar este día."
+                "🔒 MODO INVITADO (SOLO LECTURA) — Ingresa PIN de Caja 1 (Encargado) para editar este día."
             )
             lbl_ro.setWordWrap(True)
             lbl_ro.setStyleSheet(
