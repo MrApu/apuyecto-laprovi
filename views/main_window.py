@@ -456,15 +456,15 @@ class MainWindow(QMainWindow):
         self.btn_importar_excel.clicked.connect(self._on_importar_excel)
         top_layout.addWidget(self.btn_importar_excel)
 
-        # Sesión Operador / Desbloqueo PIN (sin pantalla bloqueante al arranque)
-        self.btn_sesion_pin = QPushButton("👤 Personal Autorizado")
-        self.btn_sesion_pin.setToolTip("Elevar sesión con PIN de Encargado o Administrador")
+        # Sesión Invitado / Desbloqueo PIN (sin pantalla bloqueante al arranque)
+        self.btn_sesion_pin = QPushButton("🔒 Invitado (Solo Lectura)")
+        self.btn_sesion_pin.setToolTip("Modo Invitado (Solo Lectura) — Ingresa PIN de Encargado o Administrador para editar")
         self.btn_sesion_pin.setCursor(Qt.PointingHandCursor)
         self.btn_sesion_pin.clicked.connect(self._on_toggle_sesion_pin)
         top_layout.addWidget(self.btn_sesion_pin)
 
         self.btn_lock_pin = QPushButton("🔒")
-        self.btn_lock_pin.setToolTip("Volver a sesión básica de Personal Autorizado")
+        self.btn_lock_pin.setToolTip("Volver a modo Invitado (Solo Lectura)")
         self.btn_lock_pin.setCursor(Qt.PointingHandCursor)
         self.btn_lock_pin.setStyleSheet(
             "QPushButton { background: #18181B; color: #F59E0B; border: 1px solid #3F3F46; "
@@ -569,6 +569,17 @@ class MainWindow(QMainWindow):
         self.view_calendario.datos_actualizados.connect(self._sync_desde_calendario)
         self.view_control_tapers.datos_actualizados.connect(self._sync_desde_calendario)
         self.view_dashboard.admin_modulo_solicitado.connect(self._cambiar_vista)
+
+        self.lbl_guest_banner = QLabel(
+            "🔒 MODO INVITADO (SOLO LECTURA) — Visualizando datos sin permisos de edición. "
+            "Haz clic en '🔒 Invitado (Solo Lectura)' arriba para ingresar PIN y habilitar edición."
+        )
+        self.lbl_guest_banner.setStyleSheet(
+            "background-color: #18181B; color: #FDE68A; border-bottom: 1px solid #B45309; "
+            "padding: 5px 14px; font-size: 11px; font-weight: 700;"
+        )
+        self.lbl_guest_banner.setVisible(False)
+        right_layout.addWidget(self.lbl_guest_banner)
 
         right_layout.addWidget(self.stacked)
         main_layout.addWidget(right_panel)
@@ -689,21 +700,37 @@ class MainWindow(QMainWindow):
         post_ver = self.db.get_state_version()
         self._view_loaded_state[index] = (self.current_anio, self.current_mes, self.current_local, post_ver)
 
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        ro_tip = "Modo Invitado (Solo Lectura): ingresa PIN para habilitar"
+        if hasattr(self, "btn_nuevo_mes"):
+            self.btn_nuevo_mes.setEnabled(not self._readonly_mode)
+            self.btn_nuevo_mes.setToolTip(ro_tip if self._readonly_mode else "Abrir nuevo período mensual")
+        if hasattr(self, "btn_importar_excel"):
+            self.btn_importar_excel.setEnabled(not self._readonly_mode)
+            self.btn_importar_excel.setToolTip(ro_tip if self._readonly_mode else "Importar registros desde archivo Excel")
+        if hasattr(self, "lbl_guest_banner"):
+            self.lbl_guest_banner.setVisible(self._readonly_mode)
+
     def _actualizar_badge_sesion(self):
         user = AuthService.get_active_user(self.db)
         rol_lbl = ROL_LABELS.get(user.rol, user.rol)
         if user.rol == ROL_ADMIN:
             bg, bd, txt_col = "#7F1D1D", "#DC2626", "#FFFFFF"
             prefix = "👑"
+            tip = "Administrador con acceso total (Control, Seguridad y Respaldos)"
         elif user.rol == ROL_ENCARGADO:
             bg, bd, txt_col = "#451A03", "#F59E0B", "#FDE68A"
             prefix = "🔑"
+            tip = "Encargado autorizado para operación diaria y edición de registros"
         else:
-            bg, bd, txt_col = "#18181B", "#3F3F46", "#D4D4D8"
-            prefix = "👤"
+            bg, bd, txt_col = "#18181B", "#B45309", "#FDE68A"
+            prefix = "🔒"
+            tip = "Modo Invitado (Solo Lectura) — Haz clic para ingresar PIN de Encargado o Administrador"
 
         if hasattr(self, "btn_sesion_pin"):
             self.btn_sesion_pin.setText(f"{prefix} {rol_lbl}")
+            self.btn_sesion_pin.setToolTip(tip)
             self.btn_sesion_pin.setStyleSheet(
                 f"QPushButton {{ background-color: {bg}; color: {txt_col}; border: 1px solid {bd}; "
                 f"padding: 6px 10px; border-radius: 6px; font-weight: 800; font-size: 11px; }} "
@@ -741,7 +768,7 @@ class MainWindow(QMainWindow):
     def _on_lock_sesion_pin(self):
         AuthService.lock_to_personal(self.db)
         self._actualizar_badge_sesion()
-        ToastManager.show_info("🔒 Sesión bloqueada a Personal Autorizado", self)
+        ToastManager.show_info("🔒 Sesión bloqueada a Invitado (Solo Lectura)", self)
 
     def _cambiar_vista(self, index: int):
         prev_idx = self.stacked.currentIndex()
@@ -782,6 +809,8 @@ class MainWindow(QMainWindow):
             dlg.exec()
 
     def _on_crear_nuevo_mes(self):
+        if not self.access_controller.ensure_write_access(self, "Abrir nuevo mes contable", db=self.db):
+            return
         dlg = NuevoMesDialog(self)
         if dlg.exec():
             anio, mes, precio = dlg.get_datos()
@@ -795,6 +824,8 @@ class MainWindow(QMainWindow):
                 ToastManager.show_error(msg, self)
 
     def _on_importar_excel(self):
+        if not self.access_controller.ensure_write_access(self, "Importar registros desde Excel", db=self.db):
+            return
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             "Seleccionar Archivo Excel de Control",

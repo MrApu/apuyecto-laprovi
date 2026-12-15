@@ -9,6 +9,7 @@ from typing import Optional, Callable, Tuple, Dict, Any
 from models.ticket import TicketDiario, DIAS_SEMANA_ES
 from models.vale import Vale
 from datetime import datetime
+from controllers.access_controller import AccessController
 import inspect
 
 class DiaTicketDialog(QDialog):
@@ -27,7 +28,8 @@ class DiaTicketDialog(QDialog):
         parent=None,
         on_save_callback: Optional[Callable] = None,
         tiene_siguiente: bool = False,
-        taper_info: Optional[Dict[str, Any]] = None
+        taper_info: Optional[Dict[str, Any]] = None,
+        readonly: bool = False,
     ):
         super().__init__(parent)
         self.ticket_diario = ticket_diario
@@ -35,7 +37,13 @@ class DiaTicketDialog(QDialog):
         self.taper_info = taper_info or {}
         self.on_save_callback = on_save_callback
         self.tiene_siguiente = tiene_siguiente
-        self.setWindowTitle(f"Control Diario de Tickets, Vales y Tapers — {ticket_diario.fecha}")
+        self.readonly = bool(readonly)
+        self._quick_buttons = []
+        self.setWindowTitle(
+            f"👁️ Solo Lectura — Tickets, Vales y Tapers — {ticket_diario.fecha}"
+            if self.readonly else
+            f"Control Diario de Tickets, Vales y Tapers — {ticket_diario.fecha}"
+        )
         screen = self.screen() or QGuiApplication.primaryScreen()
         if screen:
             avail = screen.availableGeometry()
@@ -260,10 +268,12 @@ class DiaTicketDialog(QDialog):
             btn = QPushButton(f"+{inc}")
             btn.setProperty("class", "QuickBtn")
             btn.clicked.connect(lambda _, delta=inc: self._add_unidad(delta))
+            self._quick_buttons.append(btn)
             h_u.addWidget(btn)
         btn_dec_u = QPushButton("-1")
         btn_dec_u.setProperty("class", "QuickBtn")
         btn_dec_u.clicked.connect(lambda: self._add_unidad(-1))
+        self._quick_buttons.append(btn_dec_u)
         h_u.addWidget(btn_dec_u)
 
         sec1_layout.addLayout(h_u)
@@ -285,10 +295,12 @@ class DiaTicketDialog(QDialog):
             btn = QPushButton(f"+{inc}")
             btn.setProperty("class", "QuickBtn")
             btn.clicked.connect(lambda _, delta=inc: self._add_local(delta))
+            self._quick_buttons.append(btn)
             h_l.addWidget(btn)
         btn_dec_l = QPushButton("-1")
         btn_dec_l.setProperty("class", "QuickBtn")
         btn_dec_l.clicked.connect(lambda: self._add_local(-1))
+        self._quick_buttons.append(btn_dec_l)
         h_l.addWidget(btn_dec_l)
 
         sec2_layout.addLayout(h_l)
@@ -316,10 +328,12 @@ class DiaTicketDialog(QDialog):
             btn = QPushButton(f"+{inc}")
             btn.setProperty("class", "QuickBtn")
             btn.clicked.connect(lambda _, delta=inc: self._add_vales_entregados(delta))
+            self._quick_buttons.append(btn)
             h_vent.addWidget(btn)
         btn_dec_vent = QPushButton("-1")
         btn_dec_vent.setProperty("class", "QuickBtn")
         btn_dec_vent.clicked.connect(lambda: self._add_vales_entregados(-1))
+        self._quick_buttons.append(btn_dec_vent)
         h_vent.addWidget(btn_dec_vent)
         sec3_layout.addLayout(h_vent)
 
@@ -338,10 +352,12 @@ class DiaTicketDialog(QDialog):
             btn = QPushButton(f"+{inc}")
             btn.setProperty("class", "QuickBtn")
             btn.clicked.connect(lambda _, delta=inc: self._add_vales_canjeados(delta))
+            self._quick_buttons.append(btn)
             h_vcanj.addWidget(btn)
         btn_dec_vcanj = QPushButton("-1")
         btn_dec_vcanj.setProperty("class", "QuickBtn")
         btn_dec_vcanj.clicked.connect(lambda: self._add_vales_canjeados(-1))
+        self._quick_buttons.append(btn_dec_vcanj)
         h_vcanj.addWidget(btn_dec_vcanj)
         sec3_layout.addLayout(h_vcanj)
 
@@ -389,10 +405,12 @@ class DiaTicketDialog(QDialog):
             btn_t = QPushButton(f"+{inc}")
             btn_t.setProperty("class", "QuickBtn")
             btn_t.clicked.connect(lambda _, delta=inc: self._add_tapers(delta))
+            self._quick_buttons.append(btn_t)
             h_tap_hdr.addWidget(btn_t)
         btn_dec_t = QPushButton("-1")
         btn_dec_t.setProperty("class", "QuickBtn")
         btn_dec_t.clicked.connect(lambda: self._add_tapers(-1))
+        self._quick_buttons.append(btn_dec_t)
         h_tap_hdr.addWidget(btn_dec_t)
         tapers_ly.addLayout(h_tap_hdr)
 
@@ -509,7 +527,41 @@ class DiaTicketDialog(QDialog):
         self.btn_guardar.clicked.connect(self._on_guardar_y_cerrar)
         btn_layout.addWidget(self.btn_guardar)
 
+        if self.readonly:
+            lbl_ro = QLabel(
+                "🔒 MODO INVITADO (SOLO LECTURA) — Ingresa PIN de Encargado o Administrador para editar este día."
+            )
+            lbl_ro.setWordWrap(True)
+            lbl_ro.setStyleSheet(
+                "background-color: #18181B; color: #FDE68A; border: 1px solid #B45309; "
+                "border-radius: 6px; padding: 6px 10px; font-size: 11px; font-weight: 800;"
+            )
+            body_layout.insertWidget(0, lbl_ro)
+
         main_layout.addWidget(self.footer_frame)
+
+        if self.readonly:
+            AccessController.apply_readonly_widgets(
+                True,
+                buttons=[
+                    *self._quick_buttons,
+                    self.btn_guardar,
+                    getattr(self, "btn_siguiente", None),
+                ],
+                inputs=[
+                    self.spn_unidad,
+                    self.spn_local,
+                    self.spn_vales_entregados,
+                    self.spn_vales_canjeados,
+                    self.spn_tapers,
+                    self.spn_taper_efectivo,
+                    self.spn_taper_yape,
+                    self.spn_gasto_delivery,
+                    self.cmb_medio_delivery,
+                    self.txt_obs,
+                    self.txt_motivo,
+                ],
+            )
 
     def _cargar_datos(self):
         td = self.ticket_diario
@@ -676,6 +728,8 @@ class DiaTicketDialog(QDialog):
         }
 
     def _ejecutar_guardado(self):
+        if getattr(self, "readonly", False):
+            return
         td = self._obtener_ticket_modificado()
         tapers_data = self.get_tapers_data()
         if self.on_save_callback:
@@ -701,6 +755,8 @@ class DiaTicketDialog(QDialog):
         self.guardado.emit(td)
 
     def _autorizar_modificacion_si_corresponde(self) -> bool:
+        if getattr(self, "readonly", False):
+            return False
         self._commit_spinboxes()
         nuevos = (
             self.spn_unidad.value(),

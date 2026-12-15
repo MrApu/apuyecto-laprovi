@@ -476,7 +476,7 @@ class DetalleDiaDialog(QDialog):
     - Sin gastos operativos redundantes.
     - Botón de 1-Clic para copiar reporte formateado a WhatsApp.
     """
-    def __init__(self, anio: int, mes: int, dia: int, local_id: str = "restaurante", parent=None):
+    def __init__(self, anio: int, mes: int, dia: int, local_id: str = "restaurante", parent=None, readonly: Optional[bool] = None):
         super().__init__(parent)
         self.anio = anio
         self.mes = mes
@@ -489,6 +489,8 @@ class DetalleDiaDialog(QDialog):
         self.egreso_service = EgresoService()
         self.policia_service = PoliciaService()
         self.sede_name = LOCAL_NAMES.get(local_id, local_id.upper())
+        from controllers.access_controller import AccessController
+        self.readonly = AccessController(db=self.db).is_guest_readonly() if readonly is None else bool(readonly)
 
         self.setWindowTitle(f"🔍 Bitácora del Día — {self.fecha_str} ({self.sede_name})")
         screen = self.screen() or QGuiApplication.primaryScreen()
@@ -546,6 +548,17 @@ class DetalleDiaDialog(QDialog):
         header.addWidget(btn_close)
 
         layout.addLayout(header)
+
+        if self.readonly:
+            lbl_ro = QLabel(
+                "🔒 MODO INVITADO (SOLO LECTURA) — Visualización de bitácora sin permisos para agregar, editar o eliminar."
+            )
+            lbl_ro.setWordWrap(True)
+            lbl_ro.setStyleSheet(
+                "background-color: #18181B; color: #FDE68A; border: 1px solid #B45309; "
+                "border-radius: 6px; padding: 6px 10px; font-size: 11px; font-weight: 800;"
+            )
+            layout.addWidget(lbl_ro)
 
         # Scrollable Body Container (so small screens never hide tables or buttons)
         self.scroll_area = QScrollArea()
@@ -615,8 +628,8 @@ class DetalleDiaDialog(QDialog):
         t1_bar.addWidget(self.lbl_cnt_pol)
         t1_bar.addStretch()
 
-        btn_add_pol = QPushButton("➕ Marcar Efectivo PNP")
-        btn_add_pol.setStyleSheet("""
+        self.btn_add_pol = QPushButton("➕ Marcar Efectivo PNP")
+        self.btn_add_pol.setStyleSheet("""
             QPushButton {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #991B1B, stop:1 #DC2626);
                 color: #FFFFFF;
@@ -630,8 +643,9 @@ class DetalleDiaDialog(QDialog):
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7F1D1D, stop:1 #B91C1C);
             }
         """)
-        btn_add_pol.clicked.connect(self._on_agregar_policia)
-        t1_bar.addWidget(btn_add_pol)
+        self.btn_add_pol.clicked.connect(self._on_agregar_policia)
+        self.btn_add_pol.setEnabled(not self.readonly)
+        t1_bar.addWidget(self.btn_add_pol)
         t1_layout.addLayout(t1_bar)
 
         self.table_policias = QTableWidget()
@@ -659,8 +673,8 @@ class DetalleDiaDialog(QDialog):
         t2_bar.addWidget(self.lbl_cnt_comp)
         t2_bar.addStretch()
 
-        btn_add_comp = QPushButton("➕ Registrar Compra / Insumo")
-        btn_add_comp.setStyleSheet("""
+        self.btn_add_comp = QPushButton("➕ Registrar Compra / Insumo")
+        self.btn_add_comp.setStyleSheet("""
             QPushButton {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #991B1B, stop:1 #DC2626);
                 color: #FFFFFF;
@@ -674,8 +688,9 @@ class DetalleDiaDialog(QDialog):
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7F1D1D, stop:1 #B91C1C);
             }
         """)
-        btn_add_comp.clicked.connect(self._on_agregar_compra)
-        t2_bar.addWidget(btn_add_comp)
+        self.btn_add_comp.clicked.connect(self._on_agregar_compra)
+        self.btn_add_comp.setEnabled(not self.readonly)
+        t2_bar.addWidget(self.btn_add_comp)
         t2_layout.addLayout(t2_bar)
 
         self.table_compras = QTableWidget()
@@ -703,8 +718,8 @@ class DetalleDiaDialog(QDialog):
         t3_bar.addWidget(self.lbl_cnt_pers)
         t3_bar.addStretch()
 
-        btn_add_pers = QPushButton("➕ Registrar Pago Personal")
-        btn_add_pers.setStyleSheet("""
+        self.btn_add_pers = QPushButton("➕ Registrar Pago Personal")
+        self.btn_add_pers.setStyleSheet("""
             QPushButton {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #991B1B, stop:1 #DC2626);
                 color: #FFFFFF;
@@ -718,8 +733,9 @@ class DetalleDiaDialog(QDialog):
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7F1D1D, stop:1 #B91C1C);
             }
         """)
-        btn_add_pers.clicked.connect(self._on_agregar_personal)
-        t3_bar.addWidget(btn_add_pers)
+        self.btn_add_pers.clicked.connect(self._on_agregar_personal)
+        self.btn_add_pers.setEnabled(not self.readonly)
+        t3_bar.addWidget(self.btn_add_pers)
         t3_layout.addLayout(t3_bar)
 
         self.table_personal = QTableWidget()
@@ -883,6 +899,7 @@ class DetalleDiaDialog(QDialog):
             """)
             p_id = p["id"]
             btn_edit_pol.clicked.connect(lambda ch, pid=p_id: self._on_editar_policia(pid))
+            btn_edit_pol.setEnabled(not self.readonly)
             layout_pol.addWidget(btn_edit_pol)
 
             btn_del_pol = QPushButton("🗑️")
@@ -903,6 +920,7 @@ class DetalleDiaDialog(QDialog):
                 }
             """)
             btn_del_pol.clicked.connect(lambda ch, pid=p_id: self._on_desmarcar_policia(pid))
+            btn_del_pol.setEnabled(not self.readonly)
             layout_pol.addWidget(btn_del_pol)
             self.table_policias.setCellWidget(r, 4, action_pol)
 
@@ -949,6 +967,7 @@ class DetalleDiaDialog(QDialog):
             """)
             c_id = c["id"]
             btn_edit_c.clicked.connect(lambda ch, cid=c_id: self._on_editar_compra(cid))
+            btn_edit_c.setEnabled(not self.readonly)
             layout_comp.addWidget(btn_edit_c)
 
             btn_del_c = QPushButton("🗑️")
@@ -969,6 +988,7 @@ class DetalleDiaDialog(QDialog):
                 }
             """)
             btn_del_c.clicked.connect(lambda ch, cid=c_id: self._on_eliminar_compra(cid))
+            btn_del_c.setEnabled(not self.readonly)
             layout_comp.addWidget(btn_del_c)
             self.table_compras.setCellWidget(r, 4, action_comp)
 
@@ -1008,6 +1028,7 @@ class DetalleDiaDialog(QDialog):
             """)
             pr_id = pr["id"]
             btn_del.clicked.connect(lambda ch, prid=pr_id: self._on_eliminar_personal(prid))
+            btn_del.setEnabled(not self.readonly)
             self.table_personal.setCellWidget(r, 5, btn_del)
 
         self.lbl_cnt_pers.setText(f"Total Pagos Personal: S/ {total_personal:,.2f}")
@@ -1045,6 +1066,11 @@ class DetalleDiaDialog(QDialog):
     # Acciones de Efectivos PNP
     # ---------------------------------------------
     def _on_agregar_policia(self):
+        from controllers.access_controller import AccessController
+        if not AccessController(db=self.db).ensure_write_access(
+            self, "Marcar efectivo PNP en este día", permiso="operar_diario"
+        ):
+            return
         if not self.mes_id:
             QMessageBox.warning(self, "Atención", "No se encontró el registro del mes activo.")
             return
@@ -1055,6 +1081,11 @@ class DetalleDiaDialog(QDialog):
             self._cargar_datos()
 
     def _on_desmarcar_policia(self, policia_id: int):
+        from controllers.access_controller import AccessController
+        if not AccessController(db=self.db).ensure_write_access(
+            self, "Desmarcar efectivo PNP de este día", permiso="eliminar_registros"
+        ):
+            return
         resp = QMessageBox.question(
             self,
             "Confirmar",
@@ -1091,6 +1122,11 @@ class DetalleDiaDialog(QDialog):
     # Acciones de Compras e Insumos
     # ---------------------------------------------
     def _on_agregar_compra(self):
+        from controllers.access_controller import AccessController
+        if not AccessController(db=self.db).ensure_write_access(
+            self, "Registrar compra / insumo del día", permiso="operar_diario"
+        ):
+            return
         target_local = self.local_id or LOCAL_RESTAURANTE
         dlg = CompraSimpleDialog(parent=self, anio=self.anio, mes=self.mes, local_id=target_local, dia=self.dia)
         if dlg.exec() == QDialog.Accepted:
@@ -1147,6 +1183,11 @@ class DetalleDiaDialog(QDialog):
     # Acciones de Pagos al Personal
     # ---------------------------------------------
     def _on_agregar_personal(self):
+        from controllers.access_controller import AccessController
+        if not AccessController(db=self.db).ensure_write_access(
+            self, "Registrar pago a personal del día", permiso="operar_diario"
+        ):
+            return
         dlg = RegistrarPagoPersonalDialog(self.fecha_str, self.local_id, parent=self)
         if dlg.exec() == QDialog.Accepted:
             pago = dlg.get_pago()
@@ -1158,6 +1199,11 @@ class DetalleDiaDialog(QDialog):
                 QMessageBox.warning(self, "Error", msg)
 
     def _on_eliminar_personal(self, pago_id: int):
+        from controllers.access_controller import AccessController
+        if not AccessController(db=self.db).ensure_write_access(
+            self, f"Eliminar pago a personal #{pago_id}", permiso="eliminar_registros"
+        ):
+            return
         resp = QMessageBox.question(
             self,
             "Confirmar Eliminación",

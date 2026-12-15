@@ -16,6 +16,9 @@ from repositories.compra_repository import CompraRepository
 from repositories.gasto_repository import GastoRepository
 from repositories.pago_personal_repository import PagoPersonalRepository
 
+from controllers.access_controller import AccessController
+
+
 class VentasView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -25,6 +28,7 @@ class VentasView(QWidget):
         self.compra_repo = CompraRepository()
         self.gasto_repo = GastoRepository()
         self.personal_repo = PagoPersonalRepository()
+        self._readonly_mode = AccessController(db=self.venta_service.repo.db).is_guest_readonly()
 
         self.current_local = LOCAL_RESTAURANTE
         hoy = datetime.now()
@@ -67,6 +71,7 @@ class VentasView(QWidget):
         self.btn_guardar_todo = QPushButton("💾 Guardar Ventas del Mes")
         self.btn_guardar_todo.setProperty("class", "PrimaryBtn")
         self.btn_guardar_todo.clicked.connect(self._on_guardar_todo)
+        self.btn_guardar_todo.setEnabled(not self._readonly_mode)
         header_box.addWidget(self.btn_guardar_todo)
 
         layout.addLayout(header_box)
@@ -154,6 +159,7 @@ class VentasView(QWidget):
             dsp_ef.setDecimals(2)
             dsp_ef.setPrefix("S/ ")
             dsp_ef.setValue(efectivo_val)
+            AccessController.apply_readonly_widgets(self._readonly_mode, inputs=[dsp_ef])
             dsp_ef.valueChanged.connect(lambda _, row=r: self._on_input_changed(row))
             self.table.setCellWidget(r, 1, dsp_ef)
 
@@ -163,6 +169,7 @@ class VentasView(QWidget):
             dsp_yp.setDecimals(2)
             dsp_yp.setPrefix("S/ ")
             dsp_yp.setValue(yape_val)
+            AccessController.apply_readonly_widgets(self._readonly_mode, inputs=[dsp_yp])
             dsp_yp.valueChanged.connect(lambda _, row=r: self._on_input_changed(row))
             self.table.setCellWidget(r, 2, dsp_yp)
 
@@ -318,7 +325,22 @@ class VentasView(QWidget):
             f"SALDO NETO (Sin Tickets): <span style='color:{color_saldo};'>S/ {saldo_neto_mes:,.2f}</span> ({rentabilidad:.1f}% rentabilidad)"
         )
 
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        inputs = []
+        for w in getattr(self, "widgets", {}).values():
+            inputs.extend([w.get("efectivo"), w.get("yape")])
+        AccessController.apply_readonly_widgets(
+            self._readonly_mode,
+            buttons=[getattr(self, "btn_guardar_todo", None)],
+            inputs=inputs,
+        )
+
     def _on_guardar_todo(self):
+        if not AccessController(db=self.venta_service.repo.db).ensure_write_access(
+            self, "Guardar registro diario de ventas", permiso="operar_diario"
+        ):
+            return
         from services.auth_service import AuthService
         from views.dialogs.motivo_dialog import MotivoDialog
         from backups.backup_manager import BackupManager

@@ -16,6 +16,7 @@ from services.vale_service import ValeService
 from services.ticket_service import TicketService
 from services.policia_service import PoliciaService
 from services.auth_service import AuthService
+from controllers.access_controller import AccessController
 from views.components.toast import ToastManager
 from views.dialogs.vale_dialog import ValeRapidoDialog
 from views.dialogs.vale_policia_dialog import ValePoliciaDialog
@@ -37,6 +38,9 @@ class ValesView(QWidget):
         self.current_anio = hoy.year
         self.current_mes = hoy.month
         self.current_local = LOCAL_RESTAURANTE
+        self._readonly_mode = AccessController(db=self.vale_service.repo.db).is_guest_readonly()
+        self._vales_pol_action_btns: List[QPushButton] = []
+        self._daily_edit_btns: List[QPushButton] = []
         self.vales: List[Vale] = []
         self.vales_map: Dict[str, Vale] = {}
         self.vales_policias_data: List[ValePolicia] = []
@@ -71,6 +75,7 @@ class ValesView(QWidget):
             border-radius: 6px;
         """)
         self.btn_nuevo_vale_policia.clicked.connect(lambda: self._on_nuevo_vale_policia("ENTREGA"))
+        self.btn_nuevo_vale_policia.setEnabled(not self._readonly_mode)
         header_box.addWidget(self.btn_nuevo_vale_policia)
 
         self.btn_efectuar_canje = QPushButton("📥 Efectuar Canje de Vales")
@@ -84,9 +89,11 @@ class ValesView(QWidget):
             border: 1px solid #10B981;
         """)
         self.btn_efectuar_canje.clicked.connect(lambda: self._on_nuevo_vale_policia("CANJE"))
+        self.btn_efectuar_canje.setEnabled(not self._readonly_mode)
         header_box.addWidget(self.btn_efectuar_canje)
 
         self.btn_editar_sel = QPushButton("✏️ Editar Día")
+        self.btn_editar_sel.setEnabled(not self._readonly_mode)
         self.btn_editar_sel.setCursor(Qt.PointingHandCursor)
         self.btn_editar_sel.setStyleSheet("""
             QPushButton {
@@ -107,6 +114,7 @@ class ValesView(QWidget):
 
         self.btn_guardar_todo = QPushButton("💾 Cuadrar y Guardar Lote")
         self.btn_guardar_todo.setCursor(Qt.PointingHandCursor)
+        self.btn_guardar_todo.setEnabled(not self._readonly_mode)
         self.btn_guardar_todo.setStyleSheet("""
             background-color: #10B981;
             color: #FFFFFF;
@@ -178,8 +186,10 @@ class ValesView(QWidget):
         self.txt_buscar_vale.textChanged.connect(self._filtrar_vales_policias)
         top_h.addWidget(self.txt_buscar_vale, 3)
 
-        btn_add = QPushButton("📤 Nueva Entrega")
+        self.btn_add = QPushButton("📤 Nueva Entrega")
+        btn_add = self.btn_add
         btn_add.setCursor(Qt.PointingHandCursor)
+        btn_add.setEnabled(not self._readonly_mode)
         btn_add.setStyleSheet("""
             background-color: #DC2626;
             color: #FFFFFF;
@@ -190,8 +200,10 @@ class ValesView(QWidget):
         btn_add.clicked.connect(lambda: self._on_nuevo_vale_policia("ENTREGA"))
         top_h.addWidget(btn_add, 1)
 
-        btn_canj = QPushButton("📥 Efectuar Canje")
+        self.btn_canj = QPushButton("📥 Efectuar Canje")
+        btn_canj = self.btn_canj
         btn_canj.setCursor(Qt.PointingHandCursor)
+        btn_canj.setEnabled(not self._readonly_mode)
         btn_canj.setStyleSheet("""
             background-color: #047857;
             color: #FFFFFF;
@@ -365,6 +377,7 @@ class ValesView(QWidget):
 
         self.table.setRowCount(len(con_vales))
         self.widgets = {}
+        self._daily_edit_btns = []
 
         for r, d in enumerate(con_vales):
             fecha = d["fecha"]
@@ -386,12 +399,14 @@ class ValesView(QWidget):
             sb_ent = QSpinBox()
             sb_ent.setRange(0, 9999)
             sb_ent.setValue(v.vales_entregados)
+            AccessController.apply_readonly_widgets(self._readonly_mode, inputs=[sb_ent])
             sb_ent.valueChanged.connect(lambda _, row=r: self._on_value_changed(row))
             self.table.setCellWidget(r, 1, sb_ent)
 
             sb_can = QSpinBox()
             sb_can.setRange(0, 9999)
             sb_can.setValue(v.vales_canjeados)
+            AccessController.apply_readonly_widgets(self._readonly_mode, inputs=[sb_can])
             sb_can.valueChanged.connect(lambda _, row=r: self._on_value_changed(row))
             self.table.setCellWidget(r, 2, sb_can)
 
@@ -404,10 +419,13 @@ class ValesView(QWidget):
             txt_obs = QLineEdit()
             if v.observacion:
                 txt_obs.setText(v.observacion)
+            AccessController.apply_readonly_widgets(self._readonly_mode, inputs=[txt_obs])
             self.table.setCellWidget(r, 4, txt_obs)
 
             btn_edit = QPushButton("✏️ Editar")
             btn_edit.setCursor(Qt.PointingHandCursor)
+            btn_edit.setEnabled(not self._readonly_mode)
+            self._daily_edit_btns.append(btn_edit)
             btn_edit.setStyleSheet("""
                 QPushButton {
                     background-color: #18181B;
@@ -457,6 +475,7 @@ class ValesView(QWidget):
 
         # Renderizar tabla de vales de policías
         self.tbl_vales_policias.setRowCount(len(filtrados))
+        self._vales_pol_action_btns = []
         for r, vp in enumerate(filtrados):
             self.tbl_vales_policias.setItem(r, 0, QTableWidgetItem(vp.fecha))
 
@@ -499,6 +518,8 @@ class ValesView(QWidget):
                 btn_c.setToolTip("Efectuar canje de este vale (se descuenta de los entregados)")
                 btn_c.setStyleSheet("background: #047857; color: #FFFFFF; border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: bold;")
                 btn_c.clicked.connect(lambda _, item=vp: self._efectuar_canje_desde_fila(item))
+                btn_c.setEnabled(not self._readonly_mode)
+                self._vales_pol_action_btns.append(btn_c)
                 h.addWidget(btn_c)
 
             btn_e = QPushButton("✏️")
@@ -506,6 +527,8 @@ class ValesView(QWidget):
             btn_e.setToolTip("Editar vale")
             btn_e.setStyleSheet("background: #27272A; color: #FFFFFF; border-radius: 4px; padding: 2px 6px;")
             btn_e.clicked.connect(lambda _, item=vp: self._editar_vale_policia(item))
+            btn_e.setEnabled(not self._readonly_mode)
+            self._vales_pol_action_btns.append(btn_e)
             h.addWidget(btn_e)
 
             btn_d = QPushButton("🗑️")
@@ -513,11 +536,37 @@ class ValesView(QWidget):
             btn_d.setToolTip("Eliminar vale")
             btn_d.setStyleSheet("background: #7F1D1D; color: #FFFFFF; border-radius: 4px; padding: 2px 6px;")
             btn_d.clicked.connect(lambda _, v_id=vp.id: self._eliminar_vale_policia(v_id))
+            btn_d.setEnabled(not self._readonly_mode)
+            self._vales_pol_action_btns.append(btn_d)
             h.addWidget(btn_d)
 
             self.tbl_vales_policias.setCellWidget(r, 8, act_box)
 
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        inputs = []
+        for w in getattr(self, "widgets", {}).values():
+            inputs.extend([w.get("entregados"), w.get("canjeados"), w.get("obs")])
+        AccessController.apply_readonly_widgets(
+            self._readonly_mode,
+            buttons=[
+                getattr(self, "btn_nuevo_vale_policia", None),
+                getattr(self, "btn_efectuar_canje", None),
+                getattr(self, "btn_editar_sel", None),
+                getattr(self, "btn_guardar_todo", None),
+                getattr(self, "btn_add", None),
+                getattr(self, "btn_canj", None),
+                *getattr(self, "_vales_pol_action_btns", []),
+                *getattr(self, "_daily_edit_btns", []),
+            ],
+            inputs=inputs,
+        )
+
     def _on_nuevo_vale_policia(self, tipo_op: str = "ENTREGA"):
+        if not AccessController(db=self.vale_service.repo.db).ensure_write_access(
+            self, "Registrar operación de vale policial", permiso="operar_diario"
+        ):
+            return
         if not self.policias_activos:
             self.policias_activos = self.policia_service.get_all(solo_activos=True)
         dlg = ValePoliciaDialog(
@@ -544,6 +593,10 @@ class ValesView(QWidget):
                 ToastManager.show_warning(msg, self)
 
     def _efectuar_canje_desde_fila(self, vale_entrega: ValePolicia):
+        if not AccessController(db=self.vale_service.repo.db).ensure_write_access(
+            self, "Efectuar canje de vale policial", permiso="operar_diario"
+        ):
+            return
         if not self.policias_activos:
             self.policias_activos = self.policia_service.get_all(solo_activos=True)
         dlg = ValePoliciaDialog(
@@ -665,6 +718,10 @@ class ValesView(QWidget):
             self._abrir_modal_editar(w["fecha"])
 
     def _abrir_modal_editar(self, fecha: str):
+        if not AccessController(db=self.vale_service.repo.db).ensure_write_access(
+            self, f"Editar control diario de vales ({fecha})", permiso="operar_diario"
+        ):
+            return
         v = self.vales_map.get(fecha, Vale(fecha=fecha, local_id=self.current_local))
         dlg = ValeRapidoDialog(v, parent=self)
         if dlg.exec():
@@ -684,6 +741,10 @@ class ValesView(QWidget):
                 ToastManager.show_warning(msg, self)
 
     def _on_guardar_todo(self):
+        if not AccessController(db=self.vale_service.repo.db).ensure_write_access(
+            self, "Guardar lote diario de vales", permiso="operar_diario"
+        ):
+            return
         guardados = 0
         negativos = 0
         for r, w in self.widgets.items():

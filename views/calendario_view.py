@@ -23,6 +23,7 @@ from repositories.configuracion_repository import ConfiguracionRepository
 from views.components.toast import ToastManager
 from views.components.cobranzas_panel import CobranzasPanel
 from views.dialogs.dia_ticket_dialog import DiaTicketDialog
+from controllers.access_controller import AccessController
 from views.dialogs.configuracion_dialog import ConfiguracionPolicialDialog
 from views.dialogs.grafica_policial_dialog import GraficaPolicialDialog
 from views.dialogs.historial_cobranzas_dialog import HistorialCobranzasDialog
@@ -497,12 +498,16 @@ class CalendarioView(QWidget):
         self._subtab_dirty = {0: True, 1: True, 2: True, 3: True}
         self._loaded_tarifa = 12.0
         self.selected_fecha: Optional[str] = None
+        self._readonly_mode = AccessController(db=self.ticket_service.repo.db).is_guest_readonly()
+        self._list_edit_buttons: List[QPushButton] = []
+        self._vales_edit_buttons: List[QPushButton] = []
 
         self.popup_hover = FloatingTicketHoverPopup(self)
 
         self._init_ui()
         self._cargar_combo_periodos()
         self.cargar_datos()
+        self.set_readonly_mode(self._readonly_mode)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -565,7 +570,8 @@ class CalendarioView(QWidget):
         self.btn_historial_cobranzas.clicked.connect(self._abrir_historial_cobranzas)
         header.addWidget(self.btn_historial_cobranzas)
 
-        btn_config = QPushButton("⚙️ Config.")
+        self.btn_config = QPushButton("⚙️ Config.")
+        btn_config = self.btn_config
         btn_config.setStyleSheet("background: #991B1B; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: bold;")
         btn_config.clicked.connect(self._abrir_configuracion)
         header.addWidget(btn_config)
@@ -818,7 +824,8 @@ class CalendarioView(QWidget):
         l.setSpacing(8)
 
         tb = QHBoxLayout()
-        btn_save_all = QPushButton("💾 Guardar Todo en Lote")
+        self.btn_save_all = QPushButton("💾 Guardar Todo en Lote")
+        btn_save_all = self.btn_save_all
         btn_save_all.setStyleSheet("background: #DC2626; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
         btn_save_all.clicked.connect(self._on_guardar_todo_lista)
         tb.addWidget(btn_save_all)
@@ -1149,6 +1156,7 @@ class CalendarioView(QWidget):
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.diarios))
         self.spin_widgets = {}
+        self._list_edit_buttons = []
         hoy_str = date.today().strftime("%Y-%m-%d")
         row_hoy = -1
 
@@ -1200,7 +1208,7 @@ class CalendarioView(QWidget):
                 txt_obs.setText(td.observacion)
             self.table.setCellWidget(r, 7, txt_obs)
 
-            btn_edit_dia = QPushButton("✏️ Editar")
+            btn_edit_dia = QPushButton("👁️ Ver" if self._readonly_mode else "✏️ Editar")
             btn_edit_dia.setCursor(Qt.PointingHandCursor)
             btn_edit_dia.setStyleSheet("""
                 QPushButton {
@@ -1222,6 +1230,11 @@ class CalendarioView(QWidget):
             btn_edit_dia.clicked.connect(lambda ch, f=f_val: self._abrir_dialogo_edicion(f))
             self.table.setCellWidget(r, 8, btn_edit_dia)
 
+            AccessController.apply_readonly_widgets(
+                self._readonly_mode,
+                inputs=[sb_unidad, sb_local, sb_vales, sb_tapers, txt_obs],
+            )
+            self._list_edit_buttons.append(btn_edit_dia)
             self.spin_widgets[r] = {
                 "unidad": sb_unidad,
                 "local": sb_local,
@@ -1422,7 +1435,8 @@ class CalendarioView(QWidget):
             parent=self,
             on_save_callback=_guardar_callback,
             tiene_siguiente=tiene_siguiente,
-            taper_info=self.tapers_map.get(fecha_str)
+            taper_info=self.tapers_map.get(fecha_str),
+            readonly=self._readonly_mode,
         )
 
         dlg.siguiente_dia_solicitado.connect(self._abrir_siguiente_dia)
@@ -1441,6 +1455,7 @@ class CalendarioView(QWidget):
         con_vales = self.con_vales
         self.table_vales.setUpdatesEnabled(False)
         self.table_vales.setRowCount(len(con_vales))
+        self._vales_edit_buttons = []
         hoy_str = date.today().strftime("%Y-%m-%d")
         row_hoy = -1
 
@@ -1533,7 +1548,7 @@ class CalendarioView(QWidget):
 
             self.table_vales.setItem(r, 9, QTableWidgetItem(d["observacion"]))
 
-            btn_edit = QPushButton("✏️ Editar Día")
+            btn_edit = QPushButton("👁️ Ver Día" if self._readonly_mode else "✏️ Editar Día")
             btn_edit.setCursor(Qt.PointingHandCursor)
             btn_edit.setStyleSheet("""
                 QPushButton {
@@ -1551,6 +1566,7 @@ class CalendarioView(QWidget):
                 }
             """)
             btn_edit.clicked.connect(lambda _, fecha_target=d["fecha"]: self._abrir_dialogo_edicion(fecha_target))
+            self._vales_edit_buttons.append(btn_edit)
             self.table_vales.setCellWidget(r, 10, btn_edit)
 
         self.table_vales.setUpdatesEnabled(True)
@@ -1606,7 +1622,32 @@ class CalendarioView(QWidget):
         except Exception:
             pass
 
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        inputs = []
+        for w in getattr(self, "spin_widgets", {}).values():
+            inputs.extend([w.get("unidad"), w.get("local"), w.get("vales"), w.get("tapers"), w.get("obs")])
+        AccessController.apply_readonly_widgets(
+            self._readonly_mode,
+            buttons=[
+                getattr(self, "btn_config", None),
+                getattr(self, "btn_tapers_hoy", None),
+                getattr(self, "btn_save_all", None),
+            ],
+            inputs=inputs,
+        )
+        for btn in getattr(self, "_list_edit_buttons", []):
+            btn.setText("👁️ Ver" if self._readonly_mode else "✏️ Editar")
+        for btn in getattr(self, "_vales_edit_buttons", []):
+            btn.setText("👁️ Ver Día" if self._readonly_mode else "✏️ Editar Día")
+        if hasattr(self, "cobranzas_panel") and self.cobranzas_panel is not None:
+            self.cobranzas_panel.set_readonly_mode(self._readonly_mode)
+
     def _on_guardar_todo_lista(self):
+        if not AccessController(db=self.ticket_service.repo.db).ensure_write_access(
+            self, "Guardar lote de tickets y vales en calendario", permiso="operar_diario"
+        ):
+            return
         from services.auth_service import AuthService
         actor = AuthService(db=self.ticket_service.repo.db).get_active_user()
         guardados = 0
@@ -1681,6 +1722,10 @@ class CalendarioView(QWidget):
         ToastManager.show_success("Resumen de Tapers y Delivery copiado para WhatsApp", self)
 
     def _abrir_configuracion(self):
+        if not AccessController(db=self.ticket_service.repo.db).ensure_write_access(
+            self, "Modificar configuración de tarifa de ticket", permiso="operar_diario"
+        ):
+            return
         dlg = ConfiguracionPolicialDialog(parent=self)
         if dlg.exec() == QDialog.Accepted:
             self.cargar_datos()

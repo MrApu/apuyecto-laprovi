@@ -19,6 +19,7 @@ from views.components.toast import ToastManager
 from views.dialogs.compra_dialog import CompraSimpleDialog
 from views.dialogs.motivo_dialog import MotivoDialog
 from services.auth_service import AuthService
+from controllers.access_controller import AccessController
 from backups.backup_manager import BackupManager
 
 class EgresosView(QWidget):
@@ -30,6 +31,7 @@ class EgresosView(QWidget):
         hoy = datetime.now()
         self.current_year = hoy.year
         self.current_month = hoy.month
+        self._readonly_mode = AccessController(db=self.egreso_service.compra_repo.db).is_guest_readonly()
         self._init_ui()
 
     def set_local(self, local_id: str):
@@ -95,6 +97,7 @@ class EgresosView(QWidget):
         layout.addWidget(self.tabs)
 
         self._load_periodos()
+        self.set_readonly_mode(self._readonly_mode)
 
     def _create_kpi_card(self, title: str, value: str, border_color: str) -> QWidget:
         w = QWidget()
@@ -119,20 +122,20 @@ class EgresosView(QWidget):
         w = QWidget()
         l = QVBoxLayout(w)
         toolbar = QHBoxLayout()
-        btn_add = QPushButton("➕ Registrar Compra / Insumo")
-        btn_add.setStyleSheet("background: #DC2626; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
-        btn_add.clicked.connect(self._add_compra)
-        toolbar.addWidget(btn_add)
+        self.btn_add_compra = QPushButton("➕ Registrar Compra / Insumo")
+        self.btn_add_compra.setStyleSheet("background: #DC2626; color: white; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
+        self.btn_add_compra.clicked.connect(self._add_compra)
+        toolbar.addWidget(self.btn_add_compra)
 
-        btn_edit = QPushButton("✏️ Editar Compra")
-        btn_edit.setStyleSheet("background: #18181B; color: #FFFFFF; border: 1px solid #27272A; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
-        btn_edit.clicked.connect(self._edit_compra)
-        toolbar.addWidget(btn_edit)
+        self.btn_edit_compra = QPushButton("✏️ Editar Compra")
+        self.btn_edit_compra.setStyleSheet("background: #18181B; color: #FFFFFF; border: 1px solid #27272A; font-weight: bold; padding: 6px 14px; border-radius: 6px;")
+        self.btn_edit_compra.clicked.connect(self._edit_compra)
+        toolbar.addWidget(self.btn_edit_compra)
 
-        btn_del = QPushButton("🗑️ Eliminar Compra")
-        btn_del.setStyleSheet("background: #334155; color: #f87171; font-weight: bold; padding: 6px 12px; border-radius: 6px;")
-        btn_del.clicked.connect(self._del_compra)
-        toolbar.addWidget(btn_del)
+        self.btn_del_compra = QPushButton("🗑️ Eliminar Compra")
+        self.btn_del_compra.setStyleSheet("background: #334155; color: #f87171; font-weight: bold; padding: 6px 12px; border-radius: 6px;")
+        self.btn_del_compra.clicked.connect(self._del_compra)
+        toolbar.addWidget(self.btn_del_compra)
         
         lbl_hint = QLabel("💡 Seleccione una compra y use 'Editar Compra' (o doble clic) para modificarla.")
         lbl_hint.setStyleSheet("color: #64748b; font-size: 11px; margin-left: 8px;")
@@ -159,19 +162,19 @@ class EgresosView(QWidget):
         w = QWidget()
         l = QVBoxLayout(w)
         toolbar = QHBoxLayout()
-        btn_add = QPushButton("➕ Registrar Gasto")
-        btn_add.setStyleSheet("background: #d97706; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
-        btn_add.clicked.connect(self._add_gasto)
-        toolbar.addWidget(btn_add)
+        self.btn_add_gasto = QPushButton("➕ Registrar Gasto")
+        self.btn_add_gasto.setStyleSheet("background: #d97706; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
+        self.btn_add_gasto.clicked.connect(self._add_gasto)
+        toolbar.addWidget(self.btn_add_gasto)
 
-        btn_edit = QPushButton("✏️ Editar Gasto")
-        btn_edit.setStyleSheet("background: #18181B; color: #FFFFFF; border: 1px solid #27272A; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
-        btn_edit.clicked.connect(self._edit_gasto)
-        toolbar.addWidget(btn_edit)
+        self.btn_edit_gasto = QPushButton("✏️ Editar Gasto")
+        self.btn_edit_gasto.setStyleSheet("background: #18181B; color: #FFFFFF; border: 1px solid #27272A; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
+        self.btn_edit_gasto.clicked.connect(self._edit_gasto)
+        toolbar.addWidget(self.btn_edit_gasto)
 
-        btn_del = QPushButton("🗑️ Eliminar Gasto")
-        btn_del.clicked.connect(self._del_gasto)
-        toolbar.addWidget(btn_del)
+        self.btn_del_gasto = QPushButton("🗑️ Eliminar Gasto")
+        self.btn_del_gasto.clicked.connect(self._del_gasto)
+        toolbar.addWidget(self.btn_del_gasto)
         toolbar.addStretch()
         l.addLayout(toolbar)
 
@@ -189,19 +192,19 @@ class EgresosView(QWidget):
         w = QWidget()
         l = QVBoxLayout(w)
         toolbar = QHBoxLayout()
-        btn_add = QPushButton("➕ Registrar Pago a Personal")
-        btn_add.setStyleSheet("background: #7c3aed; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
-        btn_add.clicked.connect(self._add_personal)
-        toolbar.addWidget(btn_add)
+        self.btn_add_personal = QPushButton("➕ Registrar Pago a Personal")
+        self.btn_add_personal.setStyleSheet("background: #7c3aed; color: white; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
+        self.btn_add_personal.clicked.connect(self._add_personal)
+        toolbar.addWidget(self.btn_add_personal)
 
-        btn_edit = QPushButton("✏️ Editar Pago")
-        btn_edit.setStyleSheet("background: #18181B; color: #FFFFFF; border: 1px solid #27272A; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
-        btn_edit.clicked.connect(self._edit_personal)
-        toolbar.addWidget(btn_edit)
+        self.btn_edit_personal = QPushButton("✏️ Editar Pago")
+        self.btn_edit_personal.setStyleSheet("background: #18181B; color: #FFFFFF; border: 1px solid #27272A; font-weight: bold; padding: 6px 12px; border-radius: 4px;")
+        self.btn_edit_personal.clicked.connect(self._edit_personal)
+        toolbar.addWidget(self.btn_edit_personal)
 
-        btn_del = QPushButton("🗑️ Eliminar Pago")
-        btn_del.clicked.connect(self._del_personal)
-        toolbar.addWidget(btn_del)
+        self.btn_del_personal = QPushButton("🗑️ Eliminar Pago")
+        self.btn_del_personal.clicked.connect(self._del_personal)
+        toolbar.addWidget(self.btn_del_personal)
         toolbar.addStretch()
         l.addLayout(toolbar)
 
@@ -281,8 +284,24 @@ class EgresosView(QWidget):
             self.tbl_personal.setItem(r, 6, QTableWidgetItem(f"S/ {p.monto:,.2f}"))
             self.tbl_personal.setItem(r, 7, QTableWidgetItem(p.medio_pago))
 
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        btns = [
+            getattr(self, attr, None)
+            for attr in (
+                "btn_add_compra", "btn_edit_compra", "btn_del_compra",
+                "btn_add_gasto", "btn_edit_gasto", "btn_del_gasto",
+                "btn_add_personal", "btn_edit_personal", "btn_del_personal",
+            )
+        ]
+        AccessController.apply_readonly_widgets(self._readonly_mode, buttons=btns)
+
     # --- Add/Del Dialog Handlers ---
     def _add_compra(self):
+        if not AccessController(db=self.egreso_service.compra_repo.db).ensure_write_access(
+            self, "Registrar compra / insumo", permiso="operar_diario"
+        ):
+            return
         dlg = CompraSimpleDialog(self, anio=self.current_year, mes=self.current_month, local_id=self.current_local, mostrar_fecha=True)
         if dlg.exec() == QDialog.Accepted:
             compra = dlg.get_compra()
@@ -356,6 +375,10 @@ class EgresosView(QWidget):
         self.refresh_data()
 
     def _add_gasto(self):
+        if not AccessController(db=self.egreso_service.gasto_repo.db).ensure_write_access(
+            self, "Registrar gasto operativo", permiso="operar_diario"
+        ):
+            return
         dlg = QDialog(self)
         dlg.setWindowTitle("Registrar Gasto Operativo")
         layout = QFormLayout(dlg)
@@ -509,6 +532,10 @@ class EgresosView(QWidget):
         self.refresh_data()
 
     def _add_personal(self):
+        if not AccessController(db=self.egreso_service.personal_repo.db).ensure_write_access(
+            self, "Registrar pago a personal", permiso="operar_diario"
+        ):
+            return
         dlg = QDialog(self)
         dlg.setWindowTitle("Registrar Pago al Personal")
         layout = QFormLayout(dlg)

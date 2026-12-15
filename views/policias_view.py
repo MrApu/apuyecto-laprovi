@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from typing import Optional, List
 from models.policia import Policia
+from controllers.access_controller import AccessController
 from services.auth_service import AuthService
 from services.policia_service import PoliciaService
 from services.ticket_service import TicketService
@@ -22,6 +23,8 @@ class PoliciasView(QWidget):
         self.ticket_service = TicketService()
         self.policias: List[Policia] = []
         self.active_chip = "TODOS"
+        self._readonly_mode = AccessController(db=self.policia_service.repo.db).is_guest_readonly()
+        self._write_action_buttons: List[QPushButton] = []
         self._init_ui()
 
     def _init_ui(self):
@@ -39,6 +42,7 @@ class PoliciasView(QWidget):
         self.btn_nuevo = QPushButton("➕ Nuevo Policía")
         self.btn_nuevo.setProperty("class", "PrimaryBtn")
         self.btn_nuevo.clicked.connect(self._on_nuevo_policia)
+        self.btn_nuevo.setEnabled(not self._readonly_mode)
         header_box.addWidget(self.btn_nuevo)
 
         self.btn_exportar = QPushButton("📥 Exportar CSV")
@@ -195,6 +199,7 @@ class PoliciasView(QWidget):
 
         self.policias = all_pol
         self.table.setRowCount(len(all_pol))
+        self._write_action_buttons = []
 
         for r, p in enumerate(all_pol):
             self.table.setItem(r, 0, QTableWidgetItem(p.codigo))
@@ -222,6 +227,8 @@ class PoliciasView(QWidget):
             btn_edit.setToolTip("Editar Policía")
             btn_edit.setFixedWidth(28)
             btn_edit.clicked.connect(lambda _, pol=p: self._abrir_dialogo_edicion(pol))
+            btn_edit.setEnabled(not self._readonly_mode)
+            self._write_action_buttons.append(btn_edit)
             action_l.addWidget(btn_edit)
 
             btn_hist = QPushButton("📊")
@@ -235,12 +242,16 @@ class PoliciasView(QWidget):
                 btn_inact.setToolTip("Inactivar Policía (Lógica)")
                 btn_inact.setFixedWidth(28)
                 btn_inact.clicked.connect(lambda _, p_id=p.id: self._inactivar_policia(p_id))
+                btn_inact.setEnabled(not self._readonly_mode)
+                self._write_action_buttons.append(btn_inact)
                 action_l.addWidget(btn_inact)
             else:
                 btn_react = QPushButton("✅")
                 btn_react.setToolTip("Reactivar Policía")
                 btn_react.setFixedWidth(28)
                 btn_react.clicked.connect(lambda _, p_id=p.id: self._reactivar_policia(p_id))
+                btn_react.setEnabled(not self._readonly_mode)
+                self._write_action_buttons.append(btn_react)
                 action_l.addWidget(btn_react)
 
             self.table.setCellWidget(r, 6, action_widget)
@@ -250,7 +261,18 @@ class PoliciasView(QWidget):
         tot_inactivos = len(all_pol) - tot_activos
         self.lbl_conteo.setText(f"Total mostrados: {len(all_pol)} | Activos: {tot_activos} | Inactivos: {tot_inactivos}")
 
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        AccessController.apply_readonly_widgets(
+            self._readonly_mode,
+            buttons=[getattr(self, "btn_nuevo", None), *getattr(self, "_write_action_buttons", [])],
+        )
+
     def _on_nuevo_policia(self):
+        if not AccessController(db=self.policia_service.repo.db).ensure_write_access(
+            self, "Registrar nuevo policía en Base de Datos PNP", permiso="editar_base_datos"
+        ):
+            return
         areas = self.policia_service.get_areas()
         dlg = PoliciaDialog(self, areas_disponibles=areas)
         if dlg.exec():

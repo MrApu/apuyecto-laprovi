@@ -19,6 +19,7 @@ from views.components.toast import ToastManager
 from views.dialogs.detalle_dia_dialog import DetalleDiaDialog
 from views.dialogs.registrar_deuda_ticket_dialog import RegistrarDeudaTicketDialog
 from views.dialogs.registrar_pago_cuenta_dialog import RegistrarPagoCuentaDialog
+from controllers.access_controller import AccessController
 
 class PagosView(QWidget):
     """
@@ -45,8 +46,10 @@ class PagosView(QWidget):
         self.resumen_cuentas: List[ResumenCuentaPolicia] = []
         self.selected_policia: Optional[ResumenCuentaPolicia] = None
         self.widgets: Dict[int, Dict[str, Any]] = {}
+        self._readonly_mode = AccessController(db=self.pago_service.repo.db).is_guest_readonly()
 
         self._init_ui()
+        self.set_readonly_mode(self._readonly_mode)
 
     def set_local(self, local_id: str):
         self.current_local = local_id
@@ -704,7 +707,32 @@ class PagosView(QWidget):
         self._update_mini_box(self.card_saldo, "0 Tickets", "S/ 0.00")
         self.tbl_historial_policia.setRowCount(0)
 
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        inputs = []
+        for w in getattr(self, "widgets", {}).values():
+            inputs.extend([
+                w.get("pagados"),
+                w.get("debidos"),
+                w.get("monto_pagado"),
+                w.get("monto_pendiente"),
+                w.get("obs"),
+            ])
+        AccessController.apply_readonly_widgets(
+            self._readonly_mode,
+            buttons=[
+                getattr(self, "btn_guardar_todo", None),
+                getattr(self, "btn_debe_tickets", None),
+                getattr(self, "btn_pago_tickets", None),
+            ],
+            inputs=inputs,
+        )
+
     def _on_registrar_debe(self):
+        if not AccessController(db=self.pago_service.repo.db).ensure_write_access(
+            self, "Registrar deuda de tickets", permiso="operar_diario"
+        ):
+            return
         if not self.selected_policia:
             QMessageBox.information(self, "Aviso", "Seleccione un policía en la lista primero.")
             return
@@ -727,6 +755,10 @@ class PagosView(QWidget):
                 ToastManager.show_warning(msg, self)
 
     def _on_registrar_pago(self):
+        if not AccessController(db=self.pago_service.repo.db).ensure_write_access(
+            self, "Registrar pago de tickets", permiso="operar_diario"
+        ):
+            return
         if not self.selected_policia:
             QMessageBox.information(self, "Aviso", "Seleccione un policía en la lista primero.")
             return
@@ -749,6 +781,10 @@ class PagosView(QWidget):
                 ToastManager.show_warning(msg, self)
 
     def _eliminar_movimiento(self, mov_id: int):
+        if not AccessController(db=self.pago_service.repo.db).ensure_write_access(
+            self, "Anular registro de ticket/pago", permiso="anular_registros"
+        ):
+            return
         resp = QMessageBox.question(
             self,
             "Confirmar Eliminación",
@@ -868,6 +904,10 @@ class PagosView(QWidget):
                 "monto_pendiente": dsp_pend,
                 "obs": txt_obs
             }
+            AccessController.apply_readonly_widgets(
+                self._readonly_mode,
+                inputs=[sb_pag, sb_deb, dsp_pag, dsp_pend, txt_obs],
+            )
 
         self._recalcular_resumen_diario()
 
@@ -957,6 +997,10 @@ class PagosView(QWidget):
                 pass
 
     def _on_guardar_todo(self):
+        if not AccessController(db=self.pago_service.repo.db).ensure_write_access(
+            self, "Guardar control diario de pagos", permiso="operar_diario"
+        ):
+            return
         guardados = 0
         descuadrados = 0
         for r, w in self.widgets.items():

@@ -167,10 +167,11 @@ def test_auth_roles_pin_and_no_startup_login_gate():
     db = DatabaseManager.get_instance()
     auth = AuthService(db=db)
 
-    # Al abrir no exige login y arranca en PERSONAL (sin acceso a Control & Seguridad)
+    # Al abrir no exige login y arranca en Invitado (Solo Lectura, sin edición ni Control & Seguridad)
     active = AuthService.get_active_user(db)
     assert active.rol == ROL_PERSONAL
-    assert auth.has_permission("operar_diario") is True
+    assert auth.has_permission("operar_diario") is False
+    assert auth.has_permission("ver_dashboard") is True
     assert auth.has_permission("ver_control_tapers") is True
     assert auth.has_permission("ver_manual") is True
     assert auth.has_permission("ver_control_seguridad") is False
@@ -470,13 +471,71 @@ def test_main_window_v2_boots_directly_without_login_gate():
         assert 17 in win.nav_buttons  # Manual y Guías (Imagen 13)
         assert win.stacked.count() == 18
 
-        # MVC Accesos: PERSONAL no ve Control & Seguridad ni botón Admin en Dashboard
+        # MVC Accesos: PERSONAL (Invitado Solo Lectura) no ve Control & Seguridad ni botón Admin en Dashboard
+        # y mantiene bloqueados todos los botones e inputs de edición hasta ingresar PIN
         assert win.sec_seguridad.isHidden() is True
         assert win.view_dashboard.btn_admin_tools.isHidden() is True
         assert win.access_controller.can_access_view(13) is False
         assert win.access_controller.can_access_view(10) is False
+        assert win.access_controller.is_guest_readonly() is True
+        assert win.lbl_guest_banner.isHidden() is False
+        assert win.btn_nuevo_mes.isEnabled() is False
+        assert win.btn_importar_excel.isEnabled() is False
+        assert win.view_policias.btn_nuevo.isEnabled() is False
+        assert win.view_ventas.btn_guardar_todo.isEnabled() is False
+        assert win.view_egresos.btn_add_compra.isEnabled() is False
+        assert win.view_vales.btn_nuevo_vale_policia.isEnabled() is False
+        assert win.view_vales.btn_guardar_todo.isEnabled() is False
+        assert win.view_tickets.btn_lote.isEnabled() is False
+        assert win.view_calendario.btn_config.isEnabled() is False
+        assert win.view_calendario.btn_tapers_hoy.isEnabled() is False
+        assert win.view_calendario.btn_save_all.isEnabled() is False
+        assert win.view_calendario.cobranzas_panel.btn_debe_tickets.isEnabled() is False
+        assert win.view_calendario.cobranzas_panel.btn_pago_tickets.isEnabled() is False
+        assert win.view_control_tapers.spn_precio_taper.isReadOnly() is True
 
-        # Cambiar a ENCARGADO (PIN 2526): puede editar BD PNP, pero sigue sin ver Control & Seguridad ni Backups/Auditoría
+        # Botones de solo lectura / WhatsApp / Historial siguen habilitados en Invitado
+        assert win.view_calendario.btn_enviar_wa_diario.isEnabled() is True
+        assert win.view_calendario.btn_historial_cobranzas.isEnabled() is True
+        assert win.view_dashboard.btn_whatsapp.isEnabled() is True
+
+        # Vista lista en CalendarioView queda en solo lectura
+        win.view_calendario._set_view_mode(1)
+        if 0 in win.view_calendario.spin_widgets:
+            assert win.view_calendario.spin_widgets[0]["unidad"].isReadOnly() is True
+            assert win.view_calendario.spin_widgets[0]["obs"].isReadOnly() is True
+
+        # Modales abiertos en Modo Invitado bloquean guardado/acciones de escritura
+        from views.dialogs.detalle_dia_dialog import DetalleDiaDialog
+        from views.dialogs.dia_ticket_dialog import DiaTicketDialog
+        from views.control_tapers_view import EditarDiaControlTapersDialog
+
+        dlg_fin = DetalleDiaDialog(2026, 12, 1, "restaurante", parent=win)
+        assert dlg_fin.readonly is True
+        assert dlg_fin.btn_add_pol.isEnabled() is False
+        assert dlg_fin.btn_add_comp.isEnabled() is False
+        assert dlg_fin.btn_add_pers.isEnabled() is False
+        assert dlg_fin.btn_whatsapp.isEnabled() is True
+
+        llamado = {"ok": False}
+        td_01 = win.view_calendario.diarios[0]
+        dlg_tk = DiaTicketDialog(
+            td_01,
+            parent=win,
+            on_save_callback=lambda *a, **kw: llamado.__setitem__("ok", True),
+            readonly=win.view_calendario._readonly_mode,
+        )
+        assert dlg_tk.readonly is True
+        assert dlg_tk.btn_guardar.isEnabled() is False
+        assert dlg_tk.spn_unidad.isReadOnly() is True
+        assert dlg_tk.btn_wa_dia.isEnabled() is True
+        dlg_tk._ejecutar_guardado()
+        assert llamado["ok"] is False
+
+        dlg_tap_ro = EditarDiaControlTapersDialog("2026-12-01", "Martes", "restaurante", parent=win, readonly=True)
+        assert dlg_tap_ro.btn_save.isEnabled() is False
+
+        # Cambiar a ENCARGADO (PIN 2526): desbloquea operación y edición de BD PNP, pero sigue sin ver Control & Seguridad ni Backups/Auditoría
         ok_enc, _, enc = win.auth_service.authenticate_pin("encargado", "2526")
         assert ok_enc and enc is not None
         win.auth_service.set_active_user(enc, win.db)
@@ -488,6 +547,19 @@ def test_main_window_v2_boots_directly_without_login_gate():
         assert win.access_controller.can_access_view(16) is True
         assert win.access_controller.can_access_view(17) is True
         assert enc.tiene_permiso("editar_base_datos") is True
+        assert win.access_controller.is_guest_readonly() is False
+        assert win.lbl_guest_banner.isHidden() is True
+        assert win.btn_nuevo_mes.isEnabled() is True
+        assert win.view_policias.btn_nuevo.isEnabled() is True
+        assert win.view_ventas.btn_guardar_todo.isEnabled() is True
+        assert win.view_egresos.btn_add_compra.isEnabled() is True
+        assert win.view_vales.btn_nuevo_vale_policia.isEnabled() is True
+        assert win.view_tickets.btn_lote.isEnabled() is True
+        assert win.view_calendario.btn_save_all.isEnabled() is True
+        assert win.view_calendario.cobranzas_panel.btn_debe_tickets.isEnabled() is True
+        assert win.view_control_tapers.spn_precio_taper.isReadOnly() is False
+        if 0 in win.view_calendario.spin_widgets:
+            assert win.view_calendario.spin_widgets[0]["unidad"].isReadOnly() is False
 
         # Cambiar a ADMINISTRADOR (PIN 8336): se desbloquean Control & Seguridad y botón Admin del Dashboard
         ok_adm, _, adm = win.auth_service.authenticate_pin("admin", "8336")
@@ -498,6 +570,15 @@ def test_main_window_v2_boots_directly_without_login_gate():
         assert win.view_dashboard.btn_admin_tools.isHidden() is False
         assert win.access_controller.can_access_view(13) is True
         assert win.access_controller.can_access_view(10) is True
+        assert win.access_controller.is_guest_readonly() is False
+
+        # Volver a bloquear a Invitado (Solo Lectura)
+        win._on_lock_sesion_pin()
+        assert AuthService.get_active_user(win.db).rol == ROL_PERSONAL
+        assert win.access_controller.is_guest_readonly() is True
+        assert win.lbl_guest_banner.isHidden() is False
+        assert win.view_policias.btn_nuevo.isEnabled() is False
+        assert win.view_calendario.btn_save_all.isEnabled() is False
     finally:
         AuthService.reset_session()
         win.close()

@@ -16,6 +16,7 @@ from models.local import LOCAL_NAMES, LOCAL_RESTAURANTE
 from models.ticket import DIAS_SEMANA_ES
 from repositories.configuracion_repository import ConfiguracionRepository
 from services.auth_service import AuthService
+from controllers.access_controller import AccessController
 from services.taper_delivery_service import TaperDeliveryService
 from views.components.toast import ToastManager
 from views.dialogs.motivo_dialog import MotivoDialog
@@ -32,6 +33,7 @@ class EditarDiaControlTapersDialog(QDialog):
         precio_taper_ref: float = 1.0,
         row_data: Optional[Dict[str, Any]] = None,
         parent=None,
+        readonly: bool = False,
     ):
         super().__init__(parent)
         self.fecha_str = fecha_str
@@ -41,8 +43,13 @@ class EditarDiaControlTapersDialog(QDialog):
         self.row_data = row_data or {}
         self.motivo_edicion: Optional[str] = None
         self._syncing_calc = False
+        self.readonly = bool(readonly)
 
-        self.setWindowTitle(f"🍱 Editar Control Tapers y Canjes — {fecha_str} ({dia_sem})")
+        self.setWindowTitle(
+            f"👁️ Solo Lectura — Control Tapers y Canjes — {fecha_str} ({dia_sem})"
+            if self.readonly else
+            f"🍱 Editar Control Tapers y Canjes — {fecha_str} ({dia_sem})"
+        )
         self.setMinimumWidth(520)
         self.setStyleSheet("""
             QDialog { background-color: #0B0F19; color: #F8FAFC; }
@@ -184,7 +191,19 @@ class EditarDiaControlTapersDialog(QDialog):
         btns.addWidget(btn_cancel)
         btns.addStretch()
 
-        btn_save = QPushButton("💾 Guardar Cambios")
+        if self.readonly:
+            lbl_ro = QLabel(
+                "🔒 MODO INVITADO (SOLO LECTURA) — Ingresa PIN de Encargado o Administrador para editar."
+            )
+            lbl_ro.setWordWrap(True)
+            lbl_ro.setStyleSheet(
+                "background-color: #18181B; color: #FDE68A; border: 1px solid #B45309; "
+                "border-radius: 6px; padding: 6px 10px; font-size: 11px; font-weight: 800;"
+            )
+            layout.insertWidget(0, lbl_ro)
+
+        self.btn_save = QPushButton("💾 Guardar Cambios")
+        btn_save = self.btn_save
         btn_save.setCursor(Qt.PointingHandCursor)
         btn_save.setStyleSheet(
             "background: #DC2626; color: #FFFFFF; border: 1px solid #EF4444; "
@@ -193,6 +212,23 @@ class EditarDiaControlTapersDialog(QDialog):
         btn_save.clicked.connect(self._on_guardar)
         btns.addWidget(btn_save)
         layout.addLayout(btns)
+
+        if self.readonly:
+            inputs = [
+                self.spn_tk_local,
+                self.spn_tk_delivery,
+                self.spn_canj_local,
+                self.spn_canj_delivery,
+                self.chk_auto_soles,
+                self.spn_tap_ef_cant,
+                self.spn_pago_ef,
+                self.spn_tap_yp_cant,
+                self.spn_pago_yp,
+                self.spn_gasto_deliv,
+                self.cmb_medio,
+                self.txt_obs,
+            ]
+            AccessController.apply_readonly_widgets(True, buttons=[self.btn_save], inputs=inputs)
 
     def _cargar_valores(self):
         d = self.row_data
@@ -250,6 +286,8 @@ class EditarDiaControlTapersDialog(QDialog):
         )
 
     def _on_guardar(self):
+        if getattr(self, "readonly", False):
+            return
         nuevos = (
             self.spn_tk_local.value(),
             self.spn_tk_delivery.value(),
@@ -316,6 +354,8 @@ class ControlTapersView(QWidget):
         self.current_anio = hoy.year
         self.current_mes = hoy.month
         self.rows_mes: List[Dict[str, Any]] = []
+        self._readonly_mode = AccessController(db=self.service.repo.db).is_guest_readonly()
+        self._row_edit_btns: List[QPushButton] = []
         self._init_ui()
         self.cargar_datos()
 
@@ -362,6 +402,7 @@ class ControlTapersView(QWidget):
             "border-radius: 6px; padding: 4px 8px; font-weight: 800;"
         )
         self.spn_precio_taper.valueChanged.connect(self._on_precio_changed)
+        AccessController.apply_readonly_widgets(self._readonly_mode, inputs=[self.spn_precio_taper])
         header.addWidget(self.spn_precio_taper)
 
         btn_wa = QPushButton("📲 WhatsApp Cuadro")
@@ -380,7 +421,8 @@ class ControlTapersView(QWidget):
         btn_excel.clicked.connect(self._exportar_excel)
         header.addWidget(btn_excel)
 
-        btn_edit_sel = QPushButton("✏️ Editar Día")
+        self.btn_edit_sel = QPushButton("👁️ Ver Día" if self._readonly_mode else "✏️ Editar Día")
+        btn_edit_sel = self.btn_edit_sel
         btn_edit_sel.setCursor(Qt.PointingHandCursor)
         btn_edit_sel.setStyleSheet(
             "background: #DC2626; color: #FFFFFF; font-weight: 900; padding: 6px 14px; border-radius: 6px;"
@@ -456,7 +498,20 @@ class ControlTapersView(QWidget):
         self.table.cellDoubleClicked.connect(lambda r, _c: self._editar_fila(r))
         layout.addWidget(self.table, 1)
 
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        AccessController.apply_readonly_widgets(
+            self._readonly_mode,
+            inputs=[getattr(self, "spn_precio_taper", None)],
+        )
+        if hasattr(self, "btn_edit_sel"):
+            self.btn_edit_sel.setText("👁️ Ver Día" if self._readonly_mode else "✏️ Editar Día")
+        for btn in getattr(self, "_row_edit_btns", []):
+            btn.setText("👁️ Ver" if self._readonly_mode else "✏️ Editar")
+
     def _on_precio_changed(self, val: float):
+        if getattr(self, "_readonly_mode", False):
+            return
         try:
             self.config_repo.set_valor(
                 "precio_taper_unitario",
@@ -564,6 +619,7 @@ class ControlTapersView(QWidget):
         # Render filas + fila TOTAL MES
         self.table.setUpdatesEnabled(False)
         self.table.setRowCount(len(self.rows_mes) + 1)
+        self._row_edit_btns = []
 
         for r, d in enumerate(self.rows_mes):
             es_hoy = (d["fecha"] == hoy_str)
@@ -588,7 +644,7 @@ class ControlTapersView(QWidget):
             self.table.setItem(r, 12, self._cell(f"S/ {d['total_cobrado']:,.2f}", "#FFFFFF", Qt.AlignRight | Qt.AlignVCenter, bold=True))
             self.table.setItem(r, 13, self._cell(d["descripcion"] or "", "#CBD5E1", Qt.AlignLeft | Qt.AlignVCenter))
 
-            btn_ed = QPushButton("✏️ Editar")
+            btn_ed = QPushButton("👁️ Ver" if self._readonly_mode else "✏️ Editar")
             btn_ed.setCursor(Qt.PointingHandCursor)
             btn_ed.setStyleSheet(
                 "QPushButton { background: #18181B; color: #FFFFFF; border: 1px solid #3F3F46; "
@@ -596,6 +652,7 @@ class ControlTapersView(QWidget):
                 "QPushButton:hover { border-color: #F59E0B; color: #FBBF24; }"
             )
             btn_ed.clicked.connect(lambda _=False, row_idx=r: self._editar_fila(row_idx))
+            self._row_edit_btns.append(btn_ed)
             self.table.setCellWidget(r, 14, btn_ed)
 
         # Fila TOTAL MES (última fila fija estilo Imagen 14)
@@ -642,6 +699,7 @@ class ControlTapersView(QWidget):
             precio_taper_ref=self.spn_precio_taper.value(),
             row_data=d,
             parent=self,
+            readonly=self._readonly_mode,
         )
         if dlg.exec() == QDialog.Accepted:
             data = dlg.get_data()

@@ -12,6 +12,7 @@ from services.mes_service import MesService
 from reports.excel_exporter import ExcelExporter
 from views.components.toast import ToastManager
 from views.dialogs.asignar_tickets_policia_dialog import AsignarTicketsPoliciaDialog
+from controllers.access_controller import AccessController
 
 class TicketsPoliciaView(QWidget):
     """
@@ -28,6 +29,9 @@ class TicketsPoliciaView(QWidget):
         self.current_mes = hoy.month
         self.current_mes_id: Optional[int] = None
         self.num_dias = 30
+        self._readonly_mode = AccessController(db=self.ticket_service.repo.db).is_guest_readonly()
+        self._matrix_quick_buttons: List[QPushButton] = []
+        self._rapido_apply_buttons: List[QPushButton] = []
         self.policias_data: List[dict] = []
         self.matriz: Dict[int, Dict[int, int]] = {}
         self.filter_text = ""
@@ -164,17 +168,18 @@ class TicketsPoliciaView(QWidget):
         # Botón Guardar en Lote
         top_h = QHBoxLayout()
         top_h.addStretch()
-        btn_lote = QPushButton("💾 Guardar Todas las Cantidades Modificadas")
-        btn_lote.setCursor(Qt.PointingHandCursor)
-        btn_lote.setStyleSheet("""
+        self.btn_lote = QPushButton("💾 Guardar Todas las Cantidades Modificadas")
+        self.btn_lote.setCursor(Qt.PointingHandCursor)
+        self.btn_lote.setStyleSheet("""
             background-color: #10B981;
             color: #FFFFFF;
             font-weight: 800;
             padding: 6px 14px;
             border-radius: 6px;
         """)
-        btn_lote.clicked.connect(self._guardar_cantidades_lote)
-        top_h.addWidget(btn_lote)
+        self.btn_lote.clicked.connect(self._guardar_cantidades_lote)
+        self.btn_lote.setEnabled(not self._readonly_mode)
+        top_h.addWidget(self.btn_lote)
         l.addLayout(top_h)
 
         # Tabla modo rápido
@@ -289,6 +294,7 @@ class TicketsPoliciaView(QWidget):
         self.table.setColumnWidth(total_cols - 1, 65)
 
         self.table.setRowCount(len(filtered))
+        self._matrix_quick_buttons = []
 
         for r, p in enumerate(filtered):
             p_id = p["policia_id"]
@@ -313,6 +319,8 @@ class TicketsPoliciaView(QWidget):
                 padding: 2px;
             """)
             btn_quick.clicked.connect(lambda _, pol=p: self._abrir_modal_asignacion(pol))
+            btn_quick.setEnabled(not self._readonly_mode)
+            self._matrix_quick_buttons.append(btn_quick)
             self.table.setCellWidget(r, 5, btn_quick)
 
             total_marcado = 0
@@ -353,6 +361,7 @@ class TicketsPoliciaView(QWidget):
         self.tbl_rapido.setUpdatesEnabled(False)
         self.tbl_rapido.blockSignals(True)
         self.tbl_rapido.setRowCount(len(filtered))
+        self._rapido_apply_buttons = []
 
         for r, p in enumerate(filtered):
             p_id = p["policia_id"]
@@ -376,6 +385,7 @@ class TicketsPoliciaView(QWidget):
             spn.setRange(0, self.num_dias)
             spn.setValue(tot_actual)
             spn.setAlignment(Qt.AlignCenter)
+            AccessController.apply_readonly_widgets(self._readonly_mode, inputs=[spn])
             spn.setStyleSheet("""
                 background-color: #18181B;
                 color: #FFFFFF;
@@ -399,6 +409,8 @@ class TicketsPoliciaView(QWidget):
                 font-size: 11px;
             """)
             btn_apl.clicked.connect(lambda _, pol_id=p_id: self._aplicar_cantidad_policia(pol_id))
+            btn_apl.setEnabled(not self._readonly_mode)
+            self._rapido_apply_buttons.append(btn_apl)
             self.tbl_rapido.setCellWidget(r, 5, btn_apl)
 
             # Estado
@@ -409,7 +421,23 @@ class TicketsPoliciaView(QWidget):
         self.tbl_rapido.blockSignals(False)
         self.tbl_rapido.setUpdatesEnabled(True)
 
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        AccessController.apply_readonly_widgets(
+            self._readonly_mode,
+            buttons=[
+                getattr(self, "btn_lote", None),
+                *getattr(self, "_matrix_quick_buttons", []),
+                *getattr(self, "_rapido_apply_buttons", []),
+            ],
+            inputs=list(getattr(self, "spinboxes_rapidos", {}).values()),
+        )
+
     def _abrir_modal_asignacion(self, p: dict):
+        if not AccessController(db=self.ticket_service.repo.db).ensure_write_access(
+            self, f"Asignar tickets a {p.get('apellidos', '')}", permiso="operar_diario"
+        ):
+            return
         p_id = p["policia_id"]
         dias_map = self.matriz.get(p_id, {})
         tot_actual = sum(1 for d in range(1, self.num_dias + 1) if dias_map.get(d) == 1)
@@ -435,6 +463,10 @@ class TicketsPoliciaView(QWidget):
                 ToastManager.show_warning(msg, self)
 
     def _aplicar_cantidad_policia(self, policia_id: int):
+        if not AccessController(db=self.ticket_service.repo.db).ensure_write_access(
+            self, "Aplicar tickets mensuales a policía", permiso="operar_diario"
+        ):
+            return
         spn = self.spinboxes_rapidos.get(policia_id)
         if not spn:
             return
@@ -451,6 +483,10 @@ class TicketsPoliciaView(QWidget):
             ToastManager.show_warning(msg, self)
 
     def _guardar_cantidades_lote(self):
+        if not AccessController(db=self.ticket_service.repo.db).ensure_write_access(
+            self, "Guardar lote de tickets policiales", permiso="operar_diario"
+        ):
+            return
         actualizados = 0
         for p_id, spn in self.spinboxes_rapidos.items():
             cant = spn.value()
@@ -471,6 +507,9 @@ class TicketsPoliciaView(QWidget):
             ToastManager.show_info("No hubo cambios en las cantidades.", self)
 
     def _on_cell_clicked(self, row: int, col: int):
+        if getattr(self, "_readonly_mode", False):
+            ToastManager.show_warning("🔒 Modo Invitado (Solo Lectura): ingresa PIN para editar la matriz.", self)
+            return
         num_fixed = 6
         if row < 0 or row >= len(self.visible_policias):
             return

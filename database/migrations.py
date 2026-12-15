@@ -355,7 +355,7 @@ def run_v2_migrations(conn: sqlite3.Connection):
         defaults = [
             ("admin", "Administrador Principal", "ADMINISTRADOR", hash_pin("8336")),
             ("encargado", "Encargado de Turno", "ENCARGADO", hash_pin("2526")),
-            ("personal", "Personal Autorizado", "PERSONAL", hash_pin("0000")),
+            ("personal", "Invitado (Solo Lectura)", "PERSONAL", hash_pin("0000")),
         ]
         conn.executemany(
             "INSERT INTO usuarios (username, nombre_completo, rol, pin_hash, activo) VALUES (?, ?, ?, ?, 1)",
@@ -371,4 +371,8 @@ def run_v2_migrations(conn: sqlite3.Connection):
             "UPDATE usuarios SET pin_hash = ?, fecha_actualizacion = CURRENT_TIMESTAMP "
             "WHERE LOWER(username) = 'encargado' AND rol = 'ENCARGADO' AND pin_hash = ?",
             (hash_pin("2526"), hash_pin("2026")),
+        )
+        conn.execute(
+            "UPDATE usuarios SET nombre_completo = 'Invitado (Solo Lectura)', fecha_actualizacion = CURRENT_TIMESTAMP "
+            "WHERE LOWER(username) = 'personal' AND rol = 'PERSONAL' AND nombre_completo = 'Personal Autorizado'"
         )

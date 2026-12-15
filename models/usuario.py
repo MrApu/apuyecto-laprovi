@@ -11,7 +11,7 @@ ROLES_VALIDOS = (ROL_ADMIN, ROL_ENCARGADO, ROL_PERSONAL)
 ROL_LABELS: Dict[str, str] = {
     ROL_ADMIN: "Administrador",
     ROL_ENCARGADO: "Encargado",
-    ROL_PERSONAL: "Personal Autorizado",
+    ROL_PERSONAL: "Invitado (Solo Lectura)",
 }
 
 PERMISOS_POR_ROL: Dict[str, FrozenSet[str]] = {
@@ -48,7 +48,6 @@ PERMISOS_POR_ROL: Dict[str, FrozenSet[str]] = {
         "ver_dashboard",
         "ver_manual",
         "ver_control_tapers",
-        "operar_diario",
     }),
 }
 

@@ -9,8 +9,8 @@ from repositories.auditoria_repository import AuditoriaRepository
 class AuthService:
     """
     Gestor centralizado de usuarios, roles y autorizacion por PIN.
-    La aplicacion abre directamente en sesion 'PERSONAL' (Personal Autorizado) y solicita PIN de
-    'ENCARGADO' o 'ADMINISTRADOR' solo para operaciones restringidas o desbloqueo temporal.
+    La aplicacion abre directamente en sesion 'PERSONAL' (Invitado Solo Lectura) y solicita PIN de
+    'ENCARGADO' o 'ADMINISTRADOR' solo para habilitar edicion, operaciones diarias o herramientas administrativas.
     """
     _active_user: Optional[Usuario] = None
     _active_db_path: Optional[str] = None
@@ -36,7 +36,7 @@ class AuthService:
             personal = repo.get_by_username("personal")
             cls._active_user = personal or Usuario(
                 username="personal",
-                nombre_completo="Personal Autorizado",
+                nombre_completo="Invitado (Solo Lectura)",
                 rol=ROL_PERSONAL,
                 activo=1
             )
@@ -54,7 +54,7 @@ class AuthService:
         repo = UsuarioRepository(mgr)
         personal = repo.get_by_username("personal") or Usuario(
             username="personal",
-            nombre_completo="Personal Autorizado",
+            nombre_completo="Invitado (Solo Lectura)",
             rol=ROL_PERSONAL,
             activo=1
         )

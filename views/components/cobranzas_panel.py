@@ -13,6 +13,7 @@ from services.mes_service import MesService
 from views.components.toast import ToastManager
 from views.dialogs.registrar_deuda_ticket_dialog import RegistrarDeudaTicketDialog
 from views.dialogs.registrar_pago_cuenta_dialog import RegistrarPagoCuentaDialog
+from controllers.access_controller import AccessController
 
 
 class CobranzasPanel(QWidget):
@@ -34,7 +35,10 @@ class CobranzasPanel(QWidget):
         self.resumen_cuentas: List[ResumenCuentaPolicia] = []
         self.visible_policias: List[ResumenCuentaPolicia] = []
         self.selected_policia: Optional[ResumenCuentaPolicia] = None
+        self._readonly_mode = AccessController(db=self.cuenta_service.repo.db).is_guest_readonly()
+        self._historial_action_btns: List[QPushButton] = []
         self._init_ui()
+        self.set_readonly_mode(self._readonly_mode)
 
     def set_precio_menu(self, precio: float):
         if precio and precio > 0:
@@ -356,6 +360,7 @@ class CobranzasPanel(QWidget):
         movs = self.cuenta_service.get_movimientos_by_policia(p.policia_id)
         self.tbl_historial.setUpdatesEnabled(False)
         self.tbl_historial.setRowCount(len(movs))
+        self._historial_action_btns = []
         for r, m in enumerate(movs):
             es_anulado = (getattr(m, "estado", "ACTIVO") == "ANULADO")
             self.tbl_historial.setItem(r, 0, QTableWidgetItem(m.fecha))
@@ -405,6 +410,8 @@ class CobranzasPanel(QWidget):
                     QPushButton:hover { background-color: #27272A; border: 1px solid #EF4444; color: #FFFFFF; }
                 """)
                 btn_edit.clicked.connect(lambda _, mov=m: self._on_editar_movimiento(mov))
+                btn_edit.setEnabled(not self._readonly_mode)
+                self._historial_action_btns.append(btn_edit)
                 act_l.addWidget(btn_edit)
 
                 btn_anular = QPushButton("⛔")
@@ -419,6 +426,8 @@ class CobranzasPanel(QWidget):
                     QPushButton:hover { background-color: #DC2626; color: #FFFFFF; }
                 """)
                 btn_anular.clicked.connect(lambda _, mov=m: self._on_anular_movimiento(mov))
+                btn_anular.setEnabled(not self._readonly_mode)
+                self._historial_action_btns.append(btn_anular)
                 act_l.addWidget(btn_anular)
                 self.tbl_historial.setCellWidget(r, 5, act_w)
         self.tbl_historial.setUpdatesEnabled(True)
@@ -439,8 +448,24 @@ class CobranzasPanel(QWidget):
         self._set_mini(self.card_pago, "0 tk", "S/ 0.00")
         self._set_mini(self.card_saldo, "0 tk", "S/ 0.00")
         self.tbl_historial.setRowCount(0)
+        self._historial_action_btns = []
+
+    def set_readonly_mode(self, readonly: bool):
+        self._readonly_mode = bool(readonly)
+        AccessController.apply_readonly_widgets(
+            self._readonly_mode,
+            buttons=[
+                getattr(self, "btn_debe_tickets", None),
+                getattr(self, "btn_pago_tickets", None),
+                *getattr(self, "_historial_action_btns", []),
+            ],
+        )
 
     def _on_registrar_debe(self):
+        if not AccessController(db=self.cuenta_service.repo.db).ensure_write_access(
+            self, "Registrar deuda de tickets en cobranzas", permiso="operar_diario"
+        ):
+            return
         if not self.selected_policia:
             if self.active_chip == "DEUDA":
                 QMessageBox.information(self, "Seleccionar Policía", "Cambia al filtro 'Todos los Policías' o busca por nombre para seleccionar a un policía y registrar una deuda.")
@@ -471,6 +496,10 @@ class CobranzasPanel(QWidget):
                 ToastManager.show_warning(msg, self)
 
     def _on_registrar_pago(self):
+        if not AccessController(db=self.cuenta_service.repo.db).ensure_write_access(
+            self, "Registrar pago de tickets en cobranzas", permiso="operar_diario"
+        ):
+            return
         if not self.selected_policia:
             QMessageBox.information(self, "Aviso", "Seleccione un policía en la lista primero.")
             return
