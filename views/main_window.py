@@ -26,7 +26,6 @@ from views.backup_view import BackupView
 from views.conciliacion_view import ConciliacionView
 from views.auditoria_view import AuditoriaView
 from views.usuarios_view import UsuariosView
-from views.control_tapers_view import ControlTapersView
 from views.manual_view import ManualView
 
 from controllers.access_controller import AccessController
@@ -314,17 +313,16 @@ class MainWindow(QMainWindow):
         # ==========================================
         sec_cal = CollapsibleCategory("Calendarios", "📅", "2", is_expanded=True)
         self._add_nav_item(sec_cal, "📆 Calendario Financiero", 8, "Calendarios > Calendario Financiero Diario")
-        self._add_nav_item(sec_cal, "📅 Calendario de Tickets", 2, "Calendarios > Calendario de Tickets, Vales y Cobranzas")
+        self._add_nav_item(sec_cal, "📅 Calendario de Tickets", 2, "Calendarios > Calendario de Tickets, Vales, Tapers y Cobranzas")
         nav_layout.addWidget(sec_cal)
 
         # ==========================================
-        # GRUPO 2: CONTROL POLICIAL PNP (SIN COBRANZAS, INTEGRADO EN CALENDARIO TICKETS)
+        # GRUPO 2: CONTROL POLICIAL PNP (SIN COBRANZAS NI TAPERS; INTEGRADOS EN CALENDARIO TICKETS)
         # ==========================================
-        sec_pol = CollapsibleCategory("Control Policial", "👮", "4", is_expanded=True)
+        sec_pol = CollapsibleCategory("Control Policial", "👮", "3", is_expanded=True)
         self._add_nav_item(sec_pol, "📋 Base de Datos PNP", 1, "Control Policial > Base de Datos de Efectivos")
         self._add_nav_item(sec_pol, "🎫 Matriz Mensual Tickets", 3, "Control Policial > Control Mensual por Efectivo")
         self._add_nav_item(sec_pol, "🎟️ Vales Policiales", 4, "Control Policial > Vales y Canjes")
-        self._add_nav_item(sec_pol, "🍱 Control Tapers y Canjes", 16, "Control Policial > Control Tapers, Tickets y Delivery")
         nav_layout.addWidget(sec_pol)
 
         # ==========================================
@@ -537,7 +535,9 @@ class MainWindow(QMainWindow):
         self.view_conciliacion = ConciliacionView()
         self.view_auditoria = AuditoriaView()
         self.view_usuarios = UsuariosView()
-        self.view_control_tapers = ControlTapersView()
+        # Control Tapers y Canjes vive integrado dentro de Calendario de Tickets (pestaña 4)
+        self.view_control_tapers = self.view_calendario.control_tapers_panel
+        self._view_tapers_slot_redirect = QWidget()
         self.view_manual = ManualView()
 
         self.stacked.addWidget(self.view_dashboard)        # 0
@@ -556,7 +556,7 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.view_conciliacion)     # 13
         self.stacked.addWidget(self.view_auditoria)        # 14
         self.stacked.addWidget(self.view_usuarios)         # 15
-        self.stacked.addWidget(self.view_control_tapers)   # 16
+        self.stacked.addWidget(self._view_tapers_slot_redirect)  # 16 (redirige a Calendario Tickets > Tapers y Canjes)
         self.stacked.addWidget(self.view_manual)           # 17
 
         self.breadcrumbs[9] = "Admin Dashboard > Bitácora Observaciones"
@@ -564,10 +564,9 @@ class MainWindow(QMainWindow):
         self.breadcrumbs[11] = "Admin Dashboard > Configuración Precios"
         self.breadcrumbs[12] = "Admin Dashboard > Copias de Seguridad"
 
-        # Sincronización cruzada en tiempo real entre Vales, Calendario Tickets, Control Tapers, Calendario Financiero y Dashboard
+        # Sincronización cruzada en tiempo real entre Vales, Calendario Tickets (incl. Tapers y Canjes), Calendario Financiero y Dashboard
         self.view_vales.vales_actualizados.connect(self._sync_desde_vales)
         self.view_calendario.datos_actualizados.connect(self._sync_desde_calendario)
-        self.view_control_tapers.datos_actualizados.connect(self._sync_desde_calendario)
         self.view_dashboard.admin_modulo_solicitado.connect(self._cambiar_vista)
 
         self.lbl_guest_banner = QLabel(
@@ -596,10 +595,10 @@ class MainWindow(QMainWindow):
             self._refresh_single_view(cur_idx)
 
     def _sync_desde_calendario(self):
-        for idx in (0, 2, 4, 8, 13, 16):
+        for idx in (0, 2, 4, 8, 13):
             self._view_loaded_state.pop(idx, None)
         cur_idx = self.stacked.currentIndex()
-        if cur_idx in (0, 2, 4, 8, 13, 16):
+        if cur_idx in (0, 2, 4, 8, 13):
             self._refresh_single_view(cur_idx)
 
     def toggle_fullscreen(self):
@@ -771,6 +770,13 @@ class MainWindow(QMainWindow):
         ToastManager.show_info("🔒 Sesión bloqueada a Invitado (Solo Lectura)", self)
 
     def _cambiar_vista(self, index: int):
+        if index == 16:
+            # Redirigir Control Tapers y Canjes hacia su apartado dentro de Calendario de Tickets
+            self._cambiar_vista(2)
+            if hasattr(self.view_calendario, "_set_view_mode"):
+                self.view_calendario._set_view_mode(4)
+            return
+
         prev_idx = self.stacked.currentIndex()
         ok_nav, _actor = self.access_controller.authorize_view_navigation(self, index)
         if not ok_nav:

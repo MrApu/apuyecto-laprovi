@@ -23,6 +23,7 @@ from repositories.configuracion_repository import ConfiguracionRepository
 from views.components.toast import ToastManager
 from views.components.cobranzas_panel import CobranzasPanel
 from views.dialogs.dia_ticket_dialog import DiaTicketDialog
+from views.control_tapers_view import ControlTapersView
 from controllers.access_controller import AccessController
 from views.dialogs.configuracion_dialog import ConfiguracionPolicialDialog
 from views.dialogs.grafica_policial_dialog import GraficaPolicialDialog
@@ -495,7 +496,7 @@ class CalendarioView(QWidget):
         self.deben_por_fecha: Dict[str, List[Dict[str, Any]]] = {}
         self.pagaron_por_fecha: Dict[str, List[Dict[str, Any]]] = {}
         self.deudores_activos: List[Any] = []
-        self._subtab_dirty = {0: True, 1: True, 2: True, 3: True}
+        self._subtab_dirty = {0: True, 1: True, 2: True, 3: True, 4: True}
         self._loaded_tarifa = 12.0
         self.selected_fecha: Optional[str] = None
         self._readonly_mode = AccessController(db=self.ticket_service.repo.db).is_guest_readonly()
@@ -647,10 +648,20 @@ class CalendarioView(QWidget):
         """)
         self.btn_view_cobranzas.clicked.connect(lambda: self._set_view_mode(3))
 
+        self.btn_view_tapers = QPushButton("🍱 Control Tapers y Canjes")
+        self.btn_view_tapers.setCheckable(True)
+        self.btn_view_tapers.setStyleSheet("""
+            QPushButton { background: #1E293B; color: #FDE68A; padding: 6px 14px; border-radius: 6px; font-weight: bold; border: 1px solid #451A03; }
+            QPushButton:checked { background: #B45309; color: white; border: 1px solid #F59E0B; }
+            QPushButton:hover { border: 1px solid #F59E0B; }
+        """)
+        self.btn_view_tapers.clicked.connect(lambda: self._set_view_mode(4))
+
         seg_bar.addWidget(self.btn_view_grid)
         seg_bar.addWidget(self.btn_view_list)
         seg_bar.addWidget(self.btn_view_vales)
         seg_bar.addWidget(self.btn_view_cobranzas)
+        seg_bar.addWidget(self.btn_view_tapers)
         seg_bar.addStretch()
         layout.addLayout(seg_bar)
 
@@ -725,9 +736,18 @@ class CalendarioView(QWidget):
         btn_wa_tapers.clicked.connect(self._copiar_whatsapp_tapers)
         tap_box.addWidget(btn_wa_tapers)
 
+        self.btn_abrir_tapers_modulo = QPushButton("📅/📋 Ver Cuadrícula y Tabla")
+        self.btn_abrir_tapers_modulo.setCursor(Qt.PointingHandCursor)
+        self.btn_abrir_tapers_modulo.setStyleSheet(
+            "background-color: #78350F; color: #FDE68A; font-weight: 800; "
+            "font-size: 11px; padding: 5px 10px; border-radius: 5px; border: 1px solid #F59E0B;"
+        )
+        self.btn_abrir_tapers_modulo.clicked.connect(lambda: self._set_view_mode(4))
+        tap_box.addWidget(self.btn_abrir_tapers_modulo)
+
         layout.addWidget(self.cuadro_tapers)
 
-        # 3. Stacked Area for Views (0: Grid, 1: List, 2: Vales, 3: Cobranzas)
+        # 3. Stacked Area for Views (0: Grid, 1: List, 2: Vales, 3: Cobranzas, 4: Tapers y Canjes)
         self.stack = QStackedWidget()
 
         self.widget_grid = self._build_grid_view()
@@ -742,6 +762,10 @@ class CalendarioView(QWidget):
         self.cobranzas_panel = CobranzasPanel(cuenta_service=self.cuenta_service, parent=self)
         self.cobranzas_panel.cobranza_actualizada.connect(self._on_cobranza_actualizada)
         self.stack.addWidget(self.cobranzas_panel)
+
+        self.control_tapers_panel = ControlTapersView(service=self.taper_service, parent=self, embedded=True)
+        self.control_tapers_panel.datos_actualizados.connect(self._on_tapers_actualizados)
+        self.stack.addWidget(self.control_tapers_panel)
 
         layout.addWidget(self.stack, 1)
 
@@ -944,6 +968,9 @@ class CalendarioView(QWidget):
         self.btn_view_list.setChecked(mode == 1)
         self.btn_view_vales.setChecked(mode == 2)
         self.btn_view_cobranzas.setChecked(mode == 3)
+        self.btn_view_tapers.setChecked(mode == 4)
+        if hasattr(self, "cuadro_tapers"):
+            self.cuadro_tapers.setVisible(mode != 4)
         self._ensure_subtab_rendered(mode)
 
     def _ensure_subtab_rendered(self, mode: int):
@@ -959,6 +986,11 @@ class CalendarioView(QWidget):
         elif mode == 3:
             self.cobranzas_panel.set_precio_menu(self._loaded_tarifa)
             self.cobranzas_panel.cargar_datos()
+        elif mode == 4:
+            self.control_tapers_panel.current_local = self.current_local
+            self.control_tapers_panel.current_anio = self.current_anio
+            self.control_tapers_panel.current_mes = self.current_mes
+            self.control_tapers_panel.cargar_datos()
 
     def _cargar_combo_periodos(self):
         self.combo_periodo.blockSignals(True)
@@ -1032,6 +1064,10 @@ class CalendarioView(QWidget):
         self.cargar_datos()
         self.datos_actualizados.emit()
 
+    def _on_tapers_actualizados(self):
+        self.cargar_datos()
+        self.datos_actualizados.emit()
+
     def cargar_datos(self):
         anio, mes = self.current_anio, self.current_mes
         local = self.current_local
@@ -1095,7 +1131,7 @@ class CalendarioView(QWidget):
         self._loaded_tarifa = tarifa_actual
 
         # 2. Render only the active subview immediately; defer hidden subtabs until clicked
-        self._subtab_dirty = {0: True, 1: True, 2: True, 3: True}
+        self._subtab_dirty = {0: True, 1: True, 2: True, 3: True, 4: True}
         active_mode = self.stack.currentIndex() if hasattr(self, "stack") else 0
         self._ensure_subtab_rendered(active_mode)
 
@@ -1642,6 +1678,8 @@ class CalendarioView(QWidget):
             btn.setText("👁️ Ver Día" if self._readonly_mode else "✏️ Editar Día")
         if hasattr(self, "cobranzas_panel") and self.cobranzas_panel is not None:
             self.cobranzas_panel.set_readonly_mode(self._readonly_mode)
+        if hasattr(self, "control_tapers_panel") and self.control_tapers_panel is not None:
+            self.control_tapers_panel.set_readonly_mode(self._readonly_mode)
 
     def _on_guardar_todo_lista(self):
         if not AccessController(db=self.ticket_service.repo.db).ensure_write_access(

@@ -38,7 +38,7 @@ class SpotlightSearchDialog(QDialog):
             ("👮 Base de Datos PNP", 1, "Directorio maestro de efectivos policiales"),
             ("🎫 Matriz Mensual Tickets", 3, "Control por efectivo y días del mes"),
             ("🎟️ Vales Policiales", 4, "Registro y canje de vales de consumo"),
-            ("🍱 Control Tapers y Canjes", 16, "Tabla mensual de tapers, ticket delivery, canjes y montos EF/Yape"),
+            ("🍱 Control Tapers y Canjes (Calendario)", 16, "Vista Cuadrícula y Tabla de tapers, ticket delivery y canjes"),
             ("📈 Ventas Diarias (EF/YP)", 6, "Registro de ventas en efectivo, yape y tickets"),
             ("💸 Egresos (Compras/Gastos)", 7, "Compras de insumos, gastos varios y planilla"),
             ("📝 Bitácora Observaciones", 9, "Novedades y notas del mes"),

@@ -467,9 +467,24 @@ def test_main_window_v2_boots_directly_without_login_gate():
         assert 13 in win.nav_buttons  # Conciliación Operativa (en Control & Seguridad)
         assert 14 in win.nav_buttons  # Auditoría Completa
         assert 15 in win.nav_buttons  # Usuarios y Permisos PIN
-        assert 16 in win.nav_buttons  # Control Tapers y Canjes (Tabla Imagen 14)
+        assert 16 not in win.nav_buttons  # Control Tapers y Canjes retirado del menú lateral / dashboard
         assert 17 in win.nav_buttons  # Manual y Guías (Imagen 13)
         assert win.stacked.count() == 18
+
+        # Control Tapers y Canjes integrado en Calendario de Tickets (pestaña 4) con sus 2 vistas
+        assert hasattr(win.view_calendario, "btn_view_tapers")
+        assert hasattr(win.view_calendario, "control_tapers_panel")
+        assert win.view_calendario.stack.count() == 5
+        assert win.view_calendario.control_tapers_panel.view_stack.count() == 2
+        assert hasattr(win.view_calendario.control_tapers_panel, "btn_vista_grid")
+        assert hasattr(win.view_calendario.control_tapers_panel, "btn_vista_table")
+        win.view_calendario._set_view_mode(4)
+        assert win.view_calendario.stack.currentIndex() == 4
+        win.view_calendario.control_tapers_panel._set_subview(1)
+        assert win.view_calendario.control_tapers_panel.view_stack.currentIndex() == 1
+        win.view_calendario.control_tapers_panel._set_subview(0)
+        assert win.view_calendario.control_tapers_panel.view_stack.currentIndex() == 0
+        win.view_calendario._set_view_mode(0)
 
         # MVC Accesos: PERSONAL (Invitado Solo Lectura) no ve Control & Seguridad ni botón Admin en Dashboard
         # y mantiene bloqueados todos los botones e inputs de edición hasta ingresar PIN
@@ -623,6 +638,12 @@ def test_manual_view_y_control_tapers_tabla_imagen_14():
     vct = ControlTapersView(service=td_srv)
     vct.set_local("restaurante")
     vct.set_periodo(2026, 12)
+    assert vct.view_stack.count() == 2
+    assert vct.view_stack.currentIndex() == 0  # Cuadrícula visual por defecto con guía de llenado
+    assert len(vct._grid_cells) == 31
+    assert "Cómo llenar Tapers y Canjes" in vct.lbl_guia_llenado.text()
+    vct._set_subview(1)  # Vista Tabla Imagen 14
+    assert vct.view_stack.currentIndex() == 1
     assert vct.table.rowCount() == 32  # 31 días + fila TOTAL MES
     assert "25 u." in vct.lbl_res_ef.text() and "250.00" in vct.lbl_res_ef.text()
     assert "17 u." in vct.lbl_res_yp.text() and "170.00" in vct.lbl_res_yp.text()

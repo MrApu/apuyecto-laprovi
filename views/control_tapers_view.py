@@ -3,12 +3,13 @@ from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QCursor, QFont
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
+    QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox,
     QFileDialog, QFrame, QGridLayout, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
+    QSizePolicy, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
 from backups.backup_manager import BackupManager
@@ -334,18 +335,214 @@ class EditarDiaControlTapersDialog(QDialog):
         }
 
 
+class ControlTaperGridCell(QFrame):
+    """Celda visual de calendario para llenar y revisar Control de Tapers y Canjes día por día."""
+
+    clicked = Signal(int)
+    doubleClicked = Signal(int)
+
+    def __init__(
+        self,
+        row_data: Optional[Dict[str, Any]] = None,
+        row_idx: int = -1,
+        dia_num: int = 0,
+        es_otro_mes: bool = False,
+        es_hoy: bool = False,
+        is_selected: bool = False,
+        readonly_mode: bool = False,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.row_data = row_data or {}
+        self.row_idx = row_idx
+        self.dia_num = dia_num
+        self.es_otro_mes = es_otro_mes
+        self.es_hoy = es_hoy
+        self.is_selected = is_selected
+        self.readonly_mode = readonly_mode
+        self.setCursor(QCursor(Qt.PointingHandCursor) if not es_otro_mes else QCursor(Qt.ArrowCursor))
+        self._init_ui()
+
+    def _init_ui(self):
+        self.setMinimumHeight(112)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        ly = QVBoxLayout(self)
+        ly.setContentsMargins(8, 7, 8, 7)
+        ly.setSpacing(4)
+
+        if self.es_otro_mes:
+            self.setStyleSheet(
+                "QFrame { background-color: #080C14; border: 1px dashed #1E293B; border-radius: 8px; }"
+            )
+            ly.addStretch()
+            return
+
+        d = self.row_data
+        tk_loc = int(d.get("tickets_local", 0) or 0)
+        tk_del = int(d.get("tickets_delivery", 0) or 0)
+        ef_cant = int(d.get("tapers_efectivo_cant", 0) or 0)
+        yp_cant = int(d.get("tapers_yape_cant", 0) or 0)
+        canj_tot = int(d.get("vales_canjeados_total", 0) or 0)
+        canj_loc = int(d.get("vales_canjeados_local", 0) or 0)
+        canj_del = int(d.get("vales_canjeados_delivery", 0) or 0)
+        tot_tap = int(d.get("total_tapers", 0) or 0)
+        tot_cob = float(d.get("total_cobrado", 0.0) or 0.0)
+        gasto_del = float(d.get("gasto_delivery", 0.0) or 0.0)
+        obs = (d.get("descripcion") or "").strip()
+
+        has_data = any([tk_loc, tk_del, tot_tap, canj_tot, tot_cob > 0, gasto_del > 0, bool(obs)])
+
+        if self.es_hoy:
+            border_color, bg_color, bw = "#DC2626", "#1F1215", "2px"
+        elif has_data:
+            border_color, bg_color, bw = "#B45309", "#171411", "1px"
+        else:
+            border_color, bg_color, bw = "#27272A", "#0C0C0E", "1px"
+
+        self._base_bg = bg_color
+        self._base_border = border_color
+        self._base_bw = bw
+        self._apply_selection_style()
+
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(0, 0, 0, 0)
+        hdr.setSpacing(4)
+
+        lbl_d = QLabel(str(self.dia_num))
+        lbl_d.setStyleSheet("font-size: 14px; font-weight: 900; color: #F8FAFC; border: none;")
+        hdr.addWidget(lbl_d)
+
+        dia_sem = (d.get("dia_semana") or "")[:3].upper()
+        if dia_sem:
+            is_wend = (d.get("dia_semana") or "").lower() in ("sábado", "sabado", "domingo")
+            lbl_s = QLabel(dia_sem)
+            lbl_s.setStyleSheet(
+                f"font-size: 10px; font-weight: 700; color: {'#F59E0B' if is_wend else '#64748B'}; border: none;"
+            )
+            hdr.addWidget(lbl_s)
+
+        if self.es_hoy:
+            lbl_h = QLabel("HOY")
+            lbl_h.setStyleSheet(
+                "background-color: #DC2626; color: #FFFFFF; font-size: 9px; "
+                "font-weight: 900; padding: 1px 5px; border-radius: 4px; border: none;"
+            )
+            hdr.addWidget(lbl_h)
+
+        hdr.addStretch()
+
+        if obs:
+            lbl_o = QLabel("💬")
+            lbl_o.setStyleSheet("border: none;")
+            hdr.addWidget(lbl_o)
+
+        ly.addLayout(hdr)
+
+        if has_data:
+            row1 = QHBoxLayout()
+            row1.setContentsMargins(0, 0, 0, 0)
+            row1.setSpacing(4)
+            l_tk = QLabel(f"🍽️{tk_loc} · 🛵{tk_del}")
+            l_tk.setStyleSheet(
+                "background-color: #271214; color: #FCA5A5; padding: 2px 5px; "
+                "border-radius: 4px; font-size: 10px; font-weight: 800; border: none;"
+            )
+            row1.addWidget(l_tk)
+            if canj_tot > 0:
+                l_cj = QLabel(f"🎟️{canj_tot}")
+                l_cj.setStyleSheet(
+                    "background-color: #581C87; color: #E9D5FF; padding: 2px 5px; "
+                    "border-radius: 4px; font-size: 10px; font-weight: 800; border: none;"
+                )
+                row1.addWidget(l_cj)
+            row1.addStretch()
+            ly.addLayout(row1)
+
+            l_tap = QLabel(f"📦 {tot_tap} tap ({ef_cant} EF · {yp_cant} YP)")
+            l_tap.setStyleSheet(
+                "background-color: #451A03; color: #FDE68A; padding: 2px 5px; "
+                "border-radius: 4px; font-size: 10px; font-weight: 800; border: none;"
+            )
+            ly.addWidget(l_tap)
+
+            cob_txt = f"💰 S/ {tot_cob:,.2f}"
+            if gasto_del > 0:
+                cob_txt += f" · 💸S/{gasto_del:,.0f}"
+            l_cob = QLabel(cob_txt)
+            l_cob.setStyleSheet("color: #34D399; font-size: 10px; font-weight: 900; border: none;")
+            ly.addWidget(l_cob)
+        else:
+            lbl_empty = QLabel("Sin registros")
+            lbl_empty.setStyleSheet("color: #52525B; font-size: 10px; font-style: italic; border: none;")
+            ly.addWidget(lbl_empty)
+            hint_txt = "👁️ Clic/Doble clic p/ ver" if self.readonly_mode else "➕ Doble clic para llenar"
+            lbl_cta = QLabel(hint_txt)
+            lbl_cta.setStyleSheet("color: #F59E0B; font-size: 9px; font-weight: 700; border: none;")
+            ly.addWidget(lbl_cta)
+
+        ly.addStretch()
+
+        self.setToolTip(
+            f"📅 {d.get('fecha_disp', '')} ({d.get('dia_semana', '')})\n"
+            f"• Local (pers./loc): {tk_loc} | Ticket Delivery: {tk_del}\n"
+            f"• Vales Canjeados: {canj_tot} (Loc: {canj_loc} + Del: {canj_del})\n"
+            f"• Tapers EF: {ef_cant} u. (S/ {d.get('pago_efectivo', 0.0):,.2f})\n"
+            f"• Tapers Yape: {yp_cant} u. (S/ {d.get('pago_yape', 0.0):,.2f})\n"
+            f"• Total Cobrado: S/ {tot_cob:,.2f} | Gasto Delivery: S/ {gasto_del:,.2f}\n"
+            + (f"• Obs: {obs}" if obs else "• Doble clic para ver o llenar el detalle del día")
+        )
+
+    def _apply_selection_style(self):
+        if self.es_otro_mes:
+            return
+        bcol = "#F59E0B" if self.is_selected else self._base_border
+        bw = "2px" if self.is_selected else self._base_bw
+        self.default_style = (
+            f"ControlTaperGridCell {{ background-color: {self._base_bg}; "
+            f"border: {bw} solid {bcol}; border-radius: 8px; }}"
+        )
+        self.hover_style = (
+            "ControlTaperGridCell { background-color: #271214; "
+            "border: 2px solid #DC2626; border-radius: 8px; }"
+        )
+        self.setStyleSheet(self.default_style)
+
+    def set_selected(self, selected: bool):
+        self.is_selected = bool(selected)
+        self._apply_selection_style()
+
+    def enterEvent(self, event):
+        if not self.es_otro_mes:
+            self.setStyleSheet(self.hover_style)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if not self.es_otro_mes:
+            self.setStyleSheet(self.default_style)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if not self.es_otro_mes and self.row_idx >= 0:
+            self.clicked.emit(self.row_idx)
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if not self.es_otro_mes and self.row_idx >= 0:
+            self.doubleClicked.emit(self.row_idx)
+        super().mouseDoubleClickEvent(event)
+
+
 class ControlTapersView(QWidget):
     """
-    Tabla mensual editable tipo Excel (referencia Imagen 14) en botón aparte,
-    sin alterar Calendario Financiero ni Calendario Tickets:
-    - Tapers EFECTIVO / Tapers YAPE en cantidad y en Soles ('cuánto es').
-    - Tickets Local (personas/local), TICKET Delivery y VALES Canjeados (Local + Delivery).
-    - Total DELIVERY, Total TAPERS, Total TICKETS y fila fija TOTAL MES.
+    Control de Tapers, Tickets y Canjes con doble vista sincronizada:
+    1. Vista Cuadrícula (calendario visual mensual con guía rápida para llenar día a día).
+    2. Vista Tabla (tabla mensual editable tipo Excel estilo Imagen 14 con fila TOTAL MES).
     """
 
     datos_actualizados = Signal()
 
-    def __init__(self, service: Optional[TaperDeliveryService] = None, parent=None):
+    def __init__(self, service: Optional[TaperDeliveryService] = None, parent=None, embedded: bool = False):
         super().__init__(parent)
         self.service = service or TaperDeliveryService()
         self.config_repo = ConfiguracionRepository(self.service.repo.db)
@@ -353,9 +550,12 @@ class ControlTapersView(QWidget):
         self.current_local = LOCAL_RESTAURANTE
         self.current_anio = hoy.year
         self.current_mes = hoy.month
+        self.embedded = bool(embedded)
         self.rows_mes: List[Dict[str, Any]] = []
         self._readonly_mode = AccessController(db=self.service.repo.db).is_guest_readonly()
         self._row_edit_btns: List[QPushButton] = []
+        self._grid_cells: List[ControlTaperGridCell] = []
+        self._selected_row: int = -1
         self._init_ui()
         self.cargar_datos()
 
@@ -367,28 +567,59 @@ class ControlTapersView(QWidget):
     def set_periodo(self, anio: int, mes: int):
         self.current_anio = anio
         self.current_mes = mes
+        self._selected_row = -1
         self.lbl_title.setText(f"🍱 CONTROL DE TAPERS, TICKETS Y CANJES — {mes:02d}/{anio}")
         self.cargar_datos()
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(10)
+        layout.setContentsMargins(4 if self.embedded else 16, 4 if self.embedded else 14, 4 if self.embedded else 16, 4 if self.embedded else 14)
+        layout.setSpacing(8 if self.embedded else 10)
 
         # Header
         header = QHBoxLayout()
+        header.setSpacing(8)
         self.lbl_title = QLabel(
             f"🍱 CONTROL DE TAPERS, TICKETS Y CANJES — {self.current_mes:02d}/{self.current_anio}"
         )
-        self.lbl_title.setStyleSheet("font-size: 18px; font-weight: 900; color: #FFFFFF;")
-        header.addWidget(self.lbl_title)
-
+        self.lbl_title.setStyleSheet("font-size: 16px; font-weight: 900; color: #FFFFFF;")
         self.lbl_local = QLabel(f"📍 Sede: {LOCAL_NAMES.get(self.current_local, 'RESTAURANTE')}")
         self.lbl_local.setStyleSheet(
             "background: #18181B; color: #FBBF24; border: 1px solid #F59E0B; "
             "padding: 5px 10px; border-radius: 6px; font-weight: 800; font-size: 11px;"
         )
-        header.addWidget(self.lbl_local)
+        if not self.embedded:
+            header.addWidget(self.lbl_title)
+            header.addWidget(self.lbl_local)
+
+        # Botones de doble vista: Cuadrícula y Tabla
+        subview_grp = QButtonGroup(self)
+        subview_grp.setExclusive(True)
+
+        self.btn_vista_grid = QPushButton("📅 Vista Cuadrícula")
+        self.btn_vista_grid.setCheckable(True)
+        self.btn_vista_grid.setChecked(True)
+        self.btn_vista_grid.setCursor(Qt.PointingHandCursor)
+        self.btn_vista_grid.setStyleSheet(
+            "QPushButton { background: #18181B; color: #94A3B8; padding: 6px 12px; border-radius: 6px; font-weight: 800; border: 1px solid #27272A; } "
+            "QPushButton:checked { background: #DC2626; color: #FFFFFF; border: 1px solid #EF4444; }"
+        )
+        self.btn_vista_grid.clicked.connect(lambda: self._set_subview(0))
+
+        self.btn_vista_table = QPushButton("📋 Vista Tabla")
+        self.btn_vista_table.setCheckable(True)
+        self.btn_vista_table.setCursor(Qt.PointingHandCursor)
+        self.btn_vista_table.setStyleSheet(
+            "QPushButton { background: #18181B; color: #94A3B8; padding: 6px 12px; border-radius: 6px; font-weight: 800; border: 1px solid #27272A; } "
+            "QPushButton:checked { background: #DC2626; color: #FFFFFF; border: 1px solid #EF4444; }"
+        )
+        self.btn_vista_table.clicked.connect(lambda: self._set_subview(1))
+
+        subview_grp.addButton(self.btn_vista_grid, 0)
+        subview_grp.addButton(self.btn_vista_table, 1)
+        header.addWidget(self.btn_vista_grid)
+        header.addWidget(self.btn_vista_table)
+
         header.addStretch()
 
         header.addWidget(QLabel("💵 Precio Taper Ref.:"))
@@ -458,7 +689,29 @@ class ControlTapersView(QWidget):
         tb_ly.addStretch()
         layout.addWidget(top_box)
 
-        # Tabla Mensual estilo Excel Imagen 14
+        # Guía rápida visual para facilitar el llenado
+        self.lbl_guia_llenado = QLabel(
+            "💡 <b>Cómo llenar Tapers y Canjes:</b> "
+            "<b>①</b> Haz doble clic en cualquier día (en Cuadrícula o Tabla) → "
+            "<b>②</b> Registra <i>Local (pers./loc)</i> y <i>Ticket Delivery</i> → "
+            "<b>③</b> Anota <i>Vales Canjeados (Local / Delivery)</i> → "
+            "<b>④</b> Ingresa <i>Tapers EF / Yape</i> (el monto en S/ se calcula automático con el Precio Ref.)."
+        )
+        self.lbl_guia_llenado.setWordWrap(True)
+        self.lbl_guia_llenado.setStyleSheet(
+            "background-color: #18181B; color: #E4E4E7; border: 1px solid #27272A; "
+            "border-left: 3px solid #F59E0B; border-radius: 6px; padding: 6px 10px; font-size: 11px;"
+        )
+        layout.addWidget(self.lbl_guia_llenado)
+
+        # Contenedor de 2 Vistas (0: Cuadrícula, 1: Tabla)
+        self.view_stack = QStackedWidget()
+
+        # Subvista 0: Cuadrícula visual mensual
+        self.widget_grid = self._build_grid_subview()
+        self.view_stack.addWidget(self.widget_grid)
+
+        # Subvista 1: Tabla Mensual estilo Excel Imagen 14
         self.table = QTableWidget()
         headers = [
             "Fecha", "Día", "Local\n(pers./loc)", "TICKET\ndelivery",
@@ -495,8 +748,61 @@ class ControlTapersView(QWidget):
                 border: 1px solid #991B1B;
             }
         """)
+        self.table.cellClicked.connect(lambda r, _c: self._on_row_selected(r))
         self.table.cellDoubleClicked.connect(lambda r, _c: self._editar_fila(r))
-        layout.addWidget(self.table, 1)
+        self.view_stack.addWidget(self.table)
+        layout.addWidget(self.view_stack, 1)
+
+    def _build_grid_subview(self) -> QWidget:
+        cont = QWidget()
+        ly = QVBoxLayout(cont)
+        ly.setContentsMargins(0, 0, 0, 0)
+        ly.setSpacing(6)
+
+        days_hdr = QHBoxLayout()
+        days_hdr.setSpacing(8)
+        for idx, d_name in enumerate(["LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO", "DOMINGO"]):
+            is_wend = idx in (5, 6)
+            lbl = QLabel(d_name)
+            lbl.setAlignment(Qt.AlignCenter)
+            lbl.setStyleSheet(
+                f"background-color: {'#271214' if is_wend else '#18181B'}; "
+                f"color: {'#FCA5A5' if is_wend else '#94A3B8'}; "
+                "font-size: 11px; font-weight: 900; padding: 6px; border-radius: 6px;"
+            )
+            days_hdr.addWidget(lbl)
+        ly.addLayout(days_hdr)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        self.grid_container = QWidget()
+        self.grid_layout = QGridLayout(self.grid_container)
+        self.grid_layout.setContentsMargins(0, 0, 0, 0)
+        self.grid_layout.setSpacing(8)
+        scroll.setWidget(self.grid_container)
+        ly.addWidget(scroll, 1)
+        return cont
+
+    def _set_subview(self, mode: int):
+        mode = 1 if int(mode) == 1 else 0
+        self.view_stack.setCurrentIndex(mode)
+        self.btn_vista_grid.setChecked(mode == 0)
+        self.btn_vista_table.setChecked(mode == 1)
+
+    def _on_row_selected(self, row: int):
+        if row < 0 or row >= len(self.rows_mes):
+            return
+        self._selected_row = row
+        if self.table.currentRow() != row:
+            self.table.blockSignals(True)
+            self.table.selectRow(row)
+            self.table.blockSignals(False)
+        for cell in self._grid_cells:
+            if not cell.es_otro_mes:
+                cell.set_selected(cell.row_idx == row)
 
     def set_readonly_mode(self, readonly: bool):
         self._readonly_mode = bool(readonly)
@@ -508,6 +814,8 @@ class ControlTapersView(QWidget):
             self.btn_edit_sel.setText("👁️ Ver Día" if self._readonly_mode else "✏️ Editar Día")
         for btn in getattr(self, "_row_edit_btns", []):
             btn.setText("👁️ Ver" if self._readonly_mode else "✏️ Editar")
+        if self.rows_mes:
+            self._render_grid()
 
     def _on_precio_changed(self, val: float):
         if getattr(self, "_readonly_mode", False):
@@ -679,11 +987,49 @@ class ControlTapersView(QWidget):
             it_h = self.table.item(row_hoy, 0)
             if it_h:
                 self.table.scrollToItem(it_h)
+            if self._selected_row < 0:
+                self._selected_row = row_hoy
+
+        self._render_grid()
+
+    def _render_grid(self):
+        if not hasattr(self, "grid_layout"):
+            return
+        self.grid_container.setUpdatesEnabled(False)
+        while self.grid_layout.count():
+            item = self.grid_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        self._grid_cells = []
+
+        hoy_str = date.today().strftime("%Y-%m-%d")
+        cal = calendar.monthcalendar(self.current_anio, self.current_mes)
+        for r, week in enumerate(cal):
+            for c, dia_num in enumerate(week):
+                if dia_num == 0:
+                    cell = ControlTaperGridCell(es_otro_mes=True)
+                else:
+                    row_idx = dia_num - 1
+                    d = self.rows_mes[row_idx] if 0 <= row_idx < len(self.rows_mes) else {}
+                    cell = ControlTaperGridCell(
+                        row_data=d,
+                        row_idx=row_idx,
+                        dia_num=dia_num,
+                        es_otro_mes=False,
+                        es_hoy=(d.get("fecha") == hoy_str),
+                        is_selected=(row_idx == self._selected_row),
+                        readonly_mode=self._readonly_mode,
+                    )
+                    cell.clicked.connect(self._on_row_selected)
+                    cell.doubleClicked.connect(self._editar_fila)
+                    self._grid_cells.append(cell)
+                self.grid_layout.addWidget(cell, r, c)
+        self.grid_container.setUpdatesEnabled(True)
 
     def _on_editar_seleccionado(self):
-        row = self.table.currentRow()
+        row = self._selected_row if 0 <= self._selected_row < len(self.rows_mes) else self.table.currentRow()
         if row < 0 or row >= len(self.rows_mes):
-            QMessageBox.information(self, "Aviso", "Seleccione una fila de fecha para editar.")
+            QMessageBox.information(self, "Aviso", "Seleccione una fila o día en la cuadrícula para editar.")
             return
         self._editar_fila(row)
 
