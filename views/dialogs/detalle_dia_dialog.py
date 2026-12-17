@@ -18,6 +18,7 @@ from models.pago_personal import PagoPersonal
 from models.compra import Compra
 from models.policia import Policia
 from views.components.toast import ToastManager
+from views.components.dialog_helper import ajustar_dialogo_a_pantalla
 from views.styles.theme import ARROW_QSS
 from views.dialogs.compra_dialog import CompraSimpleDialog
 from views.dialogs.policia_dialog import PoliciaDialog
@@ -495,18 +496,10 @@ class DetalleDiaDialog(QDialog):
         self.readonly = AccessController(db=self.db).is_guest_readonly() if readonly is None else bool(readonly)
 
         self.setWindowTitle(f"🔍 Bitácora del Día — {self.fecha_str} ({self.sede_name})")
-        screen = self.screen() or QGuiApplication.primaryScreen()
-        if screen:
-            avail = screen.availableGeometry()
-            max_w = max(560, avail.width() - 32)
-            max_h = max(400, avail.height() - 40)
-            self.setMaximumSize(max_w, max_h)
-            self.resize(min(920, int(avail.width() * 0.90)), min(660, int(avail.height() * 0.88)))
-        else:
-            self.resize(900, 620)
         self.setStyleSheet("background-color: #0A0A0A; color: #FFFFFF;")
         self._init_ui()
         self._cargar_datos()
+        ajustar_dialogo_a_pantalla(self, scroll_area=self.scroll_area, min_w=760, min_h=540)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -524,14 +517,13 @@ class DetalleDiaDialog(QDialog):
             title_text = f"📅 BITÁCORA DEL DÍA {self.fecha_str}"
 
         lbl_title = QLabel(title_text)
+        lbl_title.setWordWrap(True)
         lbl_title.setStyleSheet("font-size: 16px; font-weight: 900; color: #FFFFFF;")
-        header.addWidget(lbl_title)
+        header.addWidget(lbl_title, 1)
 
         lbl_sede = QLabel(f"📍 {self.sede_name}")
         lbl_sede.setStyleSheet("background: #18181B; color: #FFFFFF; border: 1px solid #DC2626; padding: 4px 10px; border-radius: 6px; font-weight: 800; font-size: 11px;")
         header.addWidget(lbl_sede)
-
-        header.addStretch()
 
         btn_close = QPushButton("✕")
         btn_close.setStyleSheet("""
@@ -566,7 +558,7 @@ class DetalleDiaDialog(QDialog):
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFrameShape(QFrame.NoFrame)
-        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
 
         scroll_content = QWidget()
@@ -654,7 +646,10 @@ class DetalleDiaDialog(QDialog):
         self.table_policias.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table_policias.setColumnCount(5)
         self.table_policias.setHorizontalHeaderLabels(["Código", "Apellidos y Nombres", "Área / Unidad", "SA-PNP", "Acción"])
+        self.table_policias.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table_policias.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.table_policias.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table_policias.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.table_policias.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
         self.table_policias.setColumnWidth(4, 95)
         t1_layout.addWidget(self.table_policias)
@@ -700,6 +695,9 @@ class DetalleDiaDialog(QDialog):
         self.table_compras.setColumnCount(5)
         self.table_compras.setHorizontalHeaderLabels(["Insumo / Descripción", "Categoría", "Medio Pago", "Total (S/)", "Acción"])
         self.table_compras.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table_compras.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table_compras.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table_compras.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.table_compras.horizontalHeader().setSectionResizeMode(4, QHeaderView.Fixed)
         self.table_compras.setColumnWidth(4, 95)
         t2_layout.addWidget(self.table_compras)
@@ -745,6 +743,10 @@ class DetalleDiaDialog(QDialog):
         self.table_personal.setColumnCount(6)
         self.table_personal.setHorizontalHeaderLabels(["Personal / Trabajador", "Cargo", "Concepto / Turno", "Medio Pago", "Monto (S/)", "Acción"])
         self.table_personal.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table_personal.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table_personal.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table_personal.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.table_personal.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
         self.table_personal.horizontalHeader().setSectionResizeMode(5, QHeaderView.Fixed)
         self.table_personal.setColumnWidth(5, 85)
         t3_layout.addWidget(self.table_personal)
@@ -829,6 +831,7 @@ class DetalleDiaDialog(QDialog):
         l.setContentsMargins(10, 6, 10, 6)
         l.setSpacing(2)
         lbl_t = QLabel(title.upper())
+        lbl_t.setWordWrap(True)
         lbl_t.setStyleSheet("color: #A1A1AA; font-size: 10px; font-weight: 800; letter-spacing: 0.5px;")
         val_label.setStyleSheet(f"color: {color}; font-size: 16px; font-weight: 900;")
         l.addWidget(lbl_t)

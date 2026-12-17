@@ -442,14 +442,13 @@ class GraficaFinancieraDialog(QDialog):
         # Header
         header = QHBoxLayout()
         title = QLabel(f"📈 EVOLUCIÓN FINANCIERA DIARIA — {self.mes_nombre.upper()}")
+        title.setWordWrap(True)
         title.setStyleSheet("font-size: 18px; font-weight: 800; color: #F8FAFC;")
-        header.addWidget(title)
+        header.addWidget(title, 1)
 
         lbl_sub = QLabel(f"📍 Sede: {self.sede_name.upper()}")
         lbl_sub.setStyleSheet("background: #271214; color: #FCA5A5; border: 1px solid #991B1B; padding: 4px 12px; border-radius: 6px; font-weight: 700; font-size: 12px;")
         header.addWidget(lbl_sub)
-
-        header.addStretch()
 
         btn_close = QPushButton("✕ Cerrar")
         btn_close.setProperty("class", "PrimaryBtn")
@@ -463,6 +462,7 @@ class GraficaFinancieraDialog(QDialog):
         ax1.set_facecolor('#0F172A')
 
         canvas = FigureCanvas(fig)
+        canvas.setMinimumSize(460, 260)
         canvas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         layout.addWidget(canvas)
 

@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from repositories.configuracion_repository import ConfiguracionRepository
 from views.components.toast import ToastManager
+from views.components.dialog_helper import ajustar_dialogo_a_pantalla
 from views.styles.theme import ARROW_QSS
 
 class ConfiguracionPolicialDialog(QDialog):
@@ -19,10 +20,10 @@ class ConfiguracionPolicialDialog(QDialog):
         super().__init__(parent)
         self.config_repo = ConfiguracionRepository()
         self.setWindowTitle("⚙️ Configuración del Servicio Policial")
-        self.resize(460, 320)
         self.setModal(True)
         self._init_ui()
         self._cargar_datos()
+        ajustar_dialogo_a_pantalla(self, min_w=480)
 
     def _init_ui(self):
         self.setStyleSheet("""
@@ -157,6 +158,7 @@ class ConfiguracionPolicialDialog(QDialog):
 
         # Motivo audit
         lbl_m = QLabel("📝 Motivo del cambio (para trazabilidad / auditoría):")
+        lbl_m.setWordWrap(True)
         lbl_m.setStyleSheet("color: #94A3B8; font-size: 11px; font-weight: bold;")
         c_layout.addWidget(lbl_m)
 
@@ -166,6 +168,7 @@ class ConfiguracionPolicialDialog(QDialog):
         c_layout.addWidget(self.txt_motivo)
 
         info_lbl = QLabel("ℹ️ <b>Nota:</b> El cambio aplicará a las liquidaciones policiales del periodo activo.")
+        info_lbl.setWordWrap(True)
         info_lbl.setStyleSheet("color: #64748B; font-size: 11px;")
         c_layout.addWidget(info_lbl)
 

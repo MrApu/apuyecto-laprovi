@@ -18,6 +18,7 @@ from models.ticket import DIAS_SEMANA_ES
 from repositories.configuracion_repository import ConfiguracionRepository
 from services.auth_service import AuthService
 from controllers.access_controller import AccessController
+from views.components.dialog_helper import ajustar_dialogo_a_pantalla
 from views.styles.theme import ARROW_QSS
 from services.taper_delivery_service import TaperDeliveryService
 from views.components.toast import ToastManager
@@ -52,7 +53,6 @@ class EditarDiaControlTapersDialog(QDialog):
             if self.readonly else
             f"🍱 Editar Control Tapers y Canjes — {fecha_str} ({dia_sem})"
         )
-        self.setMinimumWidth(520)
         self.setStyleSheet("""
             QDialog { background-color: #0B0F19; color: #F8FAFC; }
             QLabel { color: #E2E8F0; font-size: 12px; font-weight: 700; }
@@ -66,11 +66,12 @@ class EditarDiaControlTapersDialog(QDialog):
         """ + ARROW_QSS)
         self._init_ui()
         self._cargar_valores()
+        ajustar_dialogo_a_pantalla(self, scroll_area=self.scroll_area, min_w=640)
 
     def _init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
-        layout.setSpacing(10)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(16, 14, 16, 14)
+        outer_layout.setSpacing(10)
 
         hdr = QFrame()
         hdr.setStyleSheet(
@@ -85,32 +86,51 @@ class EditarDiaControlTapersDialog(QDialog):
         hl.addWidget(lbl_f)
         hl.addStretch()
         hl.addWidget(lbl_s)
-        layout.addWidget(hdr)
+        outer_layout.addWidget(hdr)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        scroll_content = QWidget()
+        scroll_content.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(scroll_content)
+        layout.setContentsMargins(0, 0, 4, 4)
+        layout.setSpacing(10)
 
         grid = QGridLayout()
         grid.setSpacing(8)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+
+        def _wlbl(txt: str) -> QLabel:
+            lbl = QLabel(txt)
+            lbl.setWordWrap(True)
+            return lbl
 
         # Tickets Local & Ticket Delivery
-        grid.addWidget(QLabel("🍽️ Local (Personas/Local):"), 0, 0)
+        grid.addWidget(_wlbl("🍽️ Local (Personas/Local):"), 0, 0)
         self.spn_tk_local = QSpinBox()
         self.spn_tk_local.setRange(0, 9999)
         self.spn_tk_local.valueChanged.connect(self._recalcular_resumen)
         grid.addWidget(self.spn_tk_local, 0, 1)
 
-        grid.addWidget(QLabel("🛵 Ticket Delivery:"), 0, 2)
+        grid.addWidget(_wlbl("🛵 Ticket Delivery:"), 0, 2)
         self.spn_tk_delivery = QSpinBox()
         self.spn_tk_delivery.setRange(0, 9999)
         self.spn_tk_delivery.valueChanged.connect(self._recalcular_resumen)
         grid.addWidget(self.spn_tk_delivery, 0, 3)
 
         # Vales/Tickets Canjeados en Local y Delivery
-        grid.addWidget(QLabel("🎟️ Canjeados en Local:"), 1, 0)
+        grid.addWidget(_wlbl("🎟️ Canjeados en Local:"), 1, 0)
         self.spn_canj_local = QSpinBox()
         self.spn_canj_local.setRange(0, 9999)
         self.spn_canj_local.valueChanged.connect(self._recalcular_resumen)
         grid.addWidget(self.spn_canj_local, 1, 1)
 
-        grid.addWidget(QLabel("🎟️ Canjeados en Delivery:"), 1, 2)
+        grid.addWidget(_wlbl("🎟️ Canjeados en Delivery:"), 1, 2)
         self.spn_canj_delivery = QSpinBox()
         self.spn_canj_delivery.setRange(0, 9999)
         self.spn_canj_delivery.valueChanged.connect(self._recalcular_resumen)
@@ -124,13 +144,13 @@ class EditarDiaControlTapersDialog(QDialog):
         grid.addWidget(self.chk_auto_soles, 2, 0, 1, 4)
 
         # Tapers Efectivo (Cant y Monto S/)
-        grid.addWidget(QLabel("📦 Tapers Efectivo (Cant.):"), 3, 0)
+        grid.addWidget(_wlbl("📦 Tapers Efectivo (Cant.):"), 3, 0)
         self.spn_tap_ef_cant = QSpinBox()
         self.spn_tap_ef_cant.setRange(0, 9999)
         self.spn_tap_ef_cant.valueChanged.connect(self._on_cant_ef_changed)
         grid.addWidget(self.spn_tap_ef_cant, 3, 1)
 
-        grid.addWidget(QLabel("💵 Efectivo (Cuánto es S/):"), 3, 2)
+        grid.addWidget(_wlbl("💵 Efectivo (Cuánto es S/):"), 3, 2)
         self.spn_pago_ef = QDoubleSpinBox()
         self.spn_pago_ef.setRange(0.0, 999999.0)
         self.spn_pago_ef.setDecimals(2)
@@ -139,13 +159,13 @@ class EditarDiaControlTapersDialog(QDialog):
         grid.addWidget(self.spn_pago_ef, 3, 3)
 
         # Tapers Yape (Cant y Monto S/)
-        grid.addWidget(QLabel("📦 Tapers Yape (Cant.):"), 4, 0)
+        grid.addWidget(_wlbl("📦 Tapers Yape (Cant.):"), 4, 0)
         self.spn_tap_yp_cant = QSpinBox()
         self.spn_tap_yp_cant.setRange(0, 9999)
         self.spn_tap_yp_cant.valueChanged.connect(self._on_cant_yp_changed)
         grid.addWidget(self.spn_tap_yp_cant, 4, 1)
 
-        grid.addWidget(QLabel("📱 Yape (Cuánto es S/):"), 4, 2)
+        grid.addWidget(_wlbl("📱 Yape (Cuánto es S/):"), 4, 2)
         self.spn_pago_yp = QDoubleSpinBox()
         self.spn_pago_yp.setRange(0.0, 999999.0)
         self.spn_pago_yp.setDecimals(2)
@@ -154,7 +174,7 @@ class EditarDiaControlTapersDialog(QDialog):
         grid.addWidget(self.spn_pago_yp, 4, 3)
 
         # Gasto delivery y medio
-        grid.addWidget(QLabel("💸 Gasto Delivery (S/):"), 5, 0)
+        grid.addWidget(_wlbl("💸 Gasto Delivery (S/):"), 5, 0)
         self.spn_gasto_deliv = QDoubleSpinBox()
         self.spn_gasto_deliv.setRange(0.0, 999999.0)
         self.spn_gasto_deliv.setDecimals(2)
@@ -162,7 +182,7 @@ class EditarDiaControlTapersDialog(QDialog):
         self.spn_gasto_deliv.valueChanged.connect(self._recalcular_resumen)
         grid.addWidget(self.spn_gasto_deliv, 5, 1)
 
-        grid.addWidget(QLabel("💳 Medio Pago Gasto:"), 5, 2)
+        grid.addWidget(_wlbl("💳 Medio Pago Gasto:"), 5, 2)
         self.cmb_medio = QComboBox()
         self.cmb_medio.addItems(["EFECTIVO", "YAPE", "TRANSFERENCIA"])
         grid.addWidget(self.cmb_medio, 5, 3)
@@ -182,7 +202,13 @@ class EditarDiaControlTapersDialog(QDialog):
         )
         layout.addWidget(self.lbl_resumen)
 
-        btns = QHBoxLayout()
+        self.scroll_area.setWidget(scroll_content)
+        outer_layout.addWidget(self.scroll_area, 1)
+
+        self.footer_frame = QFrame()
+        self.footer_frame.setStyleSheet("background-color: #0B0F19; border-top: 1px solid #1F2937; padding-top: 8px;")
+        btns = QHBoxLayout(self.footer_frame)
+        btns.setContentsMargins(0, 4, 0, 0)
         btn_cancel = QPushButton("Cancelar")
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setStyleSheet(
@@ -213,7 +239,7 @@ class EditarDiaControlTapersDialog(QDialog):
         )
         btn_save.clicked.connect(self._on_guardar)
         btns.addWidget(btn_save)
-        layout.addLayout(btns)
+        outer_layout.addWidget(self.footer_frame)
 
         if self.readonly:
             inputs = [

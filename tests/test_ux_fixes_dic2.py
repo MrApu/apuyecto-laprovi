@@ -515,3 +515,79 @@ def test_ceros_intangibles_spinbox_y_doublespinbox():
         host.close()
 
 
+def test_dialogos_emergentes_ajustan_todo_contenido_horizontal_y_vertical(monkeypatch):
+    from PySide6.QtCore import QRect
+    from models.vale import Vale
+    from views.components import dialog_helper
+    from views.components.dialog_helper import DialogSizeHelper, ajustar_dialogo_a_pantalla
+    from views.control_tapers_view import EditarDiaControlTapersDialog
+    from views.dialogs.vale_dialog import ValeRapidoDialog
+    from views.dialogs.configuracion_dialog import ConfiguracionPolicialDialog
+
+    app = _get_app()
+    assert isinstance(DialogSizeHelper.install(app), DialogSizeHelper)
+
+    hoy = datetime.now()
+    f_str = f"{hoy.year:04d}-{hoy.month:02d}-15"
+    td = TicketDiario(
+        fecha=f_str, local_id=LOCAL_RESTAURANTE,
+        anio=hoy.year, mes=hoy.month, dia=15, dia_semana="Martes",
+        para_unidad=8, local=6, total_policias=14, vales_policiales=4,
+    )
+    vl = Vale(fecha=f_str, local_id=LOCAL_RESTAURANTE, vales_entregados=20, vales_consumidos=4)
+
+    # 1. En pantalla estándar Full HD (1920x1040): todo el contenido debe verse sin recortes
+    full_hd = QRect(0, 0, 1920, 1040)
+    monkeypatch.setattr(dialog_helper, "_active_screen_geometry", lambda _w: full_hd)
+
+    dlg_tk = DiaTicketDialog(td, vale=vl, tiene_siguiente=True)
+    dlg_fin = DetalleDiaDialog(hoy.year, hoy.month, 15, LOCAL_RESTAURANTE)
+    dlg_tap = EditarDiaControlTapersDialog(f_str, "Martes", LOCAL_RESTAURANTE)
+    dlg_val = ValeRapidoDialog(vl, tiene_siguiente=True)
+    dlg_cfg = ConfiguracionPolicialDialog()
+    dlg_hist = HistorialCobranzasDialog()
+
+    try:
+        for d in (dlg_tk, dlg_fin, dlg_tap, dlg_val, dlg_cfg, dlg_hist):
+            d.show()
+            app.processEvents()
+            assert d.width() <= full_hd.width()
+            assert d.height() <= full_hd.height()
+            assert d.width() >= d.minimumSizeHint().width()
+            assert d.height() >= d.minimumSizeHint().height()
+
+            for sa in d.findChildren(QScrollArea):
+                if sa.widgetResizable() and sa.widget() is not None:
+                    assert sa.horizontalScrollBarPolicy() == Qt.ScrollBarAsNeeded
+                    assert sa.widget().width() <= sa.viewport().width() + 2
+
+        # En pantalla ancha DiaTicketDialog usa distribución en 2 columnas y cabe completo verticalmente
+        assert dlg_tk.scroll_area.widget().height() <= dlg_tk.scroll_area.viewport().height() + 4
+        assert hasattr(dlg_tap, "scroll_area") and hasattr(dlg_tap, "footer_frame")
+        assert dlg_tap.btn_save.parentWidget() is dlg_tap.footer_frame
+        assert hasattr(dlg_val, "scroll_area") and hasattr(dlg_val, "footer_frame")
+        assert dlg_val.scroll_area.widget().height() <= dlg_val.scroll_area.viewport().height() + 4
+    finally:
+        for d in (dlg_tk, dlg_fin, dlg_tap, dlg_val, dlg_cfg, dlg_hist):
+            d.close()
+
+    # 2. En pantalla estrecha/pequeña (1024x620): respeta límites de pantalla y nunca usa ScrollBarAlwaysOff
+    small_screen = QRect(0, 0, 1024, 620)
+    monkeypatch.setattr(dialog_helper, "_active_screen_geometry", lambda _w: small_screen)
+
+    dlg_tk_small = DiaTicketDialog(td, vale=vl, tiene_siguiente=True)
+    dlg_tap_small = EditarDiaControlTapersDialog(f_str, "Martes", LOCAL_RESTAURANTE)
+    try:
+        for d in (dlg_tk_small, dlg_tap_small):
+            ajustar_dialogo_a_pantalla(d, scroll_area=d.scroll_area)
+            d.show()
+            app.processEvents()
+            assert d.height() <= small_screen.height()
+            assert d.width() <= small_screen.width()
+            assert d.scroll_area.horizontalScrollBarPolicy() == Qt.ScrollBarAsNeeded
+    finally:
+        dlg_tk_small.close()
+        dlg_tap_small.close()
+
+
+

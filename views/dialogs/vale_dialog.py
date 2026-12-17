@@ -2,12 +2,13 @@ from typing import Optional, Callable
 from datetime import datetime
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QSpinBox, QLineEdit, QFrame, QMessageBox
+    QSpinBox, QLineEdit, QFrame, QMessageBox, QScrollArea, QWidget
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from models.vale import Vale
 from models.ticket import DIAS_SEMANA_ES
+from views.components.dialog_helper import ajustar_dialogo_a_pantalla
 from views.styles.theme import ARROW_QSS
 
 class ValeRapidoDialog(QDialog):
@@ -27,10 +28,10 @@ class ValeRapidoDialog(QDialog):
         self.on_save_callback = on_save_callback
         self.tiene_siguiente = tiene_siguiente
         self.setWindowTitle(f"🎟️ Control de Vales — {vale.fecha}")
-        self.resize(480, 500)
         self.setModal(True)
         self._init_ui()
         self._cargar_datos()
+        ajustar_dialogo_a_pantalla(self, scroll_area=self.scroll_area, min_w=540)
 
     def _init_ui(self):
         self.setStyleSheet("""
@@ -124,9 +125,9 @@ class ValeRapidoDialog(QDialog):
             }
         """ + ARROW_QSS)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(14)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(18, 16, 18, 16)
+        outer_layout.setSpacing(12)
 
         # Header
         h_box = QHBoxLayout()
@@ -136,14 +137,27 @@ class ValeRapidoDialog(QDialog):
 
         v_titles = QVBoxLayout()
         self.lbl_fecha = QLabel()
+        self.lbl_fecha.setWordWrap(True)
         self.lbl_fecha.setStyleSheet("font-size: 16px; font-weight: 900; color: #F87171;")
         self.lbl_sub = QLabel("Registro diario de vales entregados y canjeados")
+        self.lbl_sub.setWordWrap(True)
         self.lbl_sub.setStyleSheet("font-size: 12px; color: #94A3B8;")
         v_titles.addWidget(self.lbl_fecha)
         v_titles.addWidget(self.lbl_sub)
-        h_box.addLayout(v_titles)
-        h_box.addStretch()
-        layout.addLayout(h_box)
+        h_box.addLayout(v_titles, 1)
+        outer_layout.addLayout(h_box)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setFrameShape(QFrame.NoFrame)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+
+        scroll_content = QWidget()
+        scroll_content.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(scroll_content)
+        layout.setContentsMargins(0, 0, 4, 4)
+        layout.setSpacing(12)
 
         # Saldo Live Card
         self.saldo_card = QFrame()
@@ -152,12 +166,12 @@ class ValeRapidoDialog(QDialog):
         s_layout.setContentsMargins(12, 6, 12, 6)
 
         lbl_s_text = QLabel("SALDO CALCULADO (ENTREGADOS - CANJEADOS):")
+        lbl_s_text.setWordWrap(True)
         lbl_s_text.setStyleSheet("color: #94A3B8; font-size: 11px; font-weight: 800; letter-spacing: 0.5px;")
         self.lbl_saldo_val = QLabel("0")
         self.lbl_saldo_val.setStyleSheet("color: #10B981; font-size: 24px; font-weight: 900;")
 
-        s_layout.addWidget(lbl_s_text)
-        s_layout.addStretch()
+        s_layout.addWidget(lbl_s_text, 1)
         s_layout.addWidget(self.lbl_saldo_val)
         layout.addWidget(self.saldo_card)
 
@@ -228,9 +242,15 @@ class ValeRapidoDialog(QDialog):
         c_layout.addLayout(sec3)
 
         layout.addWidget(card)
+        layout.addStretch()
+        self.scroll_area.setWidget(scroll_content)
+        outer_layout.addWidget(self.scroll_area, 1)
 
-        # Buttons
-        b_box = QHBoxLayout()
+        # Buttons (Fixed Footer)
+        self.footer_frame = QFrame()
+        self.footer_frame.setStyleSheet("background-color: #0B0F19; border-top: 1px solid #1F2937; padding-top: 8px;")
+        b_box = QHBoxLayout(self.footer_frame)
+        b_box.setContentsMargins(0, 4, 0, 0)
         btn_canc = QPushButton("Cancelar")
         btn_canc.setProperty("class", "CancelBtn")
         btn_canc.clicked.connect(self.reject)
@@ -249,7 +269,7 @@ class ValeRapidoDialog(QDialog):
         btn_save.clicked.connect(self._on_guardar_cerrar)
         b_box.addWidget(btn_save)
 
-        layout.addLayout(b_box)
+        outer_layout.addWidget(self.footer_frame)
 
     def _cargar_datos(self):
         v = self.vale

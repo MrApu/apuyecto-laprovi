@@ -43,7 +43,9 @@ class GlobalScrollHelper(QObject):
 
         app.setProperty("_global_scroll_helper_installed", True)
         from views.components.smart_input_helper import SmartInputHelper
+        from views.components.dialog_helper import DialogSizeHelper
         SmartInputHelper.install(app)
+        DialogSizeHelper.install(app)
         return cls._instance
 
     @staticmethod

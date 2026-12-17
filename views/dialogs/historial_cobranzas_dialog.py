@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QFont, QGuiApplication
 from models.cuenta_ticket import MovimientoTicket
 from services.cuenta_ticket_service import CuentaTicketService
 from views.components.toast import ToastManager
+from views.components.dialog_helper import ajustar_dialogo_a_pantalla
 
 
 class HistorialCobranzasDialog(QDialog):
@@ -23,16 +24,10 @@ class HistorialCobranzasDialog(QDialog):
         self.active_tipo = "TODOS"
         self.movimientos: List[MovimientoTicket] = []
         self.setWindowTitle("📜 Historial Permanente: Quién Debe y Quién Pagó Tickets (No Borrable)")
-        screen = self.screen() or QGuiApplication.primaryScreen()
-        if screen:
-            avail = screen.availableGeometry()
-            self.setMaximumSize(max(600, avail.width() - 32), max(400, avail.height() - 40))
-            self.resize(min(980, int(avail.width() * 0.90)), min(620, int(avail.height() * 0.86)))
-        else:
-            self.resize(980, 620)
         self.setModal(True)
         self._init_ui()
         self._cargar_historial()
+        ajustar_dialogo_a_pantalla(self, min_w=860, min_h=560)
 
     def _init_ui(self):
         self.setStyleSheet("""
@@ -65,9 +60,9 @@ class HistorialCobranzasDialog(QDialog):
         # Header
         hdr = QHBoxLayout()
         lbl_t = QLabel("📜 HISTORIAL DE QUIÉN DEBE Y QUIÉN PAGÓ TICKETS")
+        lbl_t.setWordWrap(True)
         lbl_t.setStyleSheet("font-size: 17px; font-weight: 900; color: #FFFFFF;")
-        hdr.addWidget(lbl_t)
-        hdr.addStretch()
+        hdr.addWidget(lbl_t, 1)
 
         badge_lock = QLabel("🔒 INMUTABLE — NO SE PUEDE BORRAR")
         badge_lock.setStyleSheet("""
@@ -128,7 +123,7 @@ class HistorialCobranzasDialog(QDialog):
                     color: #A1A1AA;
                     border: 1px solid #27272A;
                     border-radius: 6px;
-                    padding: 6px 12px;
+                    padding: 6px 9px;
                     font-size: 12px;
                     font-weight: 700;
                 }
@@ -207,6 +202,7 @@ class HistorialCobranzasDialog(QDialog):
         l.setContentsMargins(10, 6, 10, 6)
         l.setSpacing(2)
         t = QLabel(title)
+        t.setWordWrap(True)
         t.setStyleSheet("color: #94A3B8; font-size: 10px; font-weight: 800;")
         lbl_val.setStyleSheet(f"color: {color}; font-size: 15px; font-weight: 900;")
         l.addWidget(t)

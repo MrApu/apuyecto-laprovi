@@ -10,6 +10,7 @@ from models.ticket import TicketDiario, DIAS_SEMANA_ES
 from models.vale import Vale
 from datetime import datetime
 from controllers.access_controller import AccessController
+from views.components.dialog_helper import ajustar_dialogo_a_pantalla
 from views.styles.theme import ARROW_QSS
 import inspect
 
@@ -45,18 +46,17 @@ class DiaTicketDialog(QDialog):
             if self.readonly else
             f"Control Diario de Tickets, Vales y Tapers — {ticket_diario.fecha}"
         )
-        screen = self.screen() or QGuiApplication.primaryScreen()
-        if screen:
-            avail = screen.availableGeometry()
-            max_w = max(420, avail.width() - 32)
-            max_h = max(380, avail.height() - 40)
-            self.setMaximumSize(max_w, max_h)
-            self.resize(min(560, max_w), min(680, int(avail.height() * 0.88)))
-        else:
-            self.resize(540, 620)
+        from views.components.dialog_helper import _active_screen_geometry
         self.setModal(True)
+        self._avail_w_init = _active_screen_geometry(self).width()
         self._init_ui()
         self._cargar_datos()
+        use_two_cols = getattr(self, "_avail_w_init", 1280) >= 1100
+        ajustar_dialogo_a_pantalla(
+            self,
+            scroll_area=self.scroll_area,
+            min_w=920 if use_two_cols else 560,
+        )
 
     def _init_ui(self):
         self.setStyleSheet("""
@@ -68,7 +68,7 @@ class DiaTicketDialog(QDialog):
                 background-color: #111827;
                 border: 1px solid #1F2937;
                 border-radius: 10px;
-                padding: 12px;
+                padding: 10px;
             }
             QLabel.SectionTitle {
                 color: #94A3B8;
@@ -136,9 +136,9 @@ class DiaTicketDialog(QDialog):
                 background-color: #DC2626;
                 color: white;
                 font-weight: 800;
-                font-size: 13px;
+                font-size: 12px;
                 border-radius: 6px;
-                padding: 10px 18px;
+                padding: 8px 12px;
                 border: none;
             }
             QPushButton.PrimaryBtn:hover {
@@ -148,9 +148,9 @@ class DiaTicketDialog(QDialog):
                 background-color: #991B1B;
                 color: white;
                 font-weight: 800;
-                font-size: 13px;
+                font-size: 12px;
                 border-radius: 6px;
-                padding: 10px 16px;
+                padding: 8px 11px;
                 border: none;
             }
             QPushButton.NextBtn:hover {
@@ -160,9 +160,9 @@ class DiaTicketDialog(QDialog):
                 background-color: #1F2937;
                 color: #94A3B8;
                 font-weight: bold;
-                font-size: 13px;
+                font-size: 12px;
                 border-radius: 6px;
-                padding: 10px 14px;
+                padding: 8px 11px;
                 border: 1px solid #374151;
             }
             QPushButton.CancelBtn:hover {
@@ -183,13 +183,14 @@ class DiaTicketDialog(QDialog):
 
         title_vbox = QVBoxLayout()
         self.lbl_header_date = QLabel()
+        self.lbl_header_date.setWordWrap(True)
         self.lbl_header_date.setStyleSheet("font-size: 16px; font-weight: 900; color: #F87171;")
         self.lbl_header_sub = QLabel()
+        self.lbl_header_sub.setWordWrap(True)
         self.lbl_header_sub.setStyleSheet("font-size: 12px; color: #94A3B8;")
         title_vbox.addWidget(self.lbl_header_date)
         title_vbox.addWidget(self.lbl_header_sub)
-        header_layout.addLayout(title_vbox)
-        header_layout.addStretch()
+        header_layout.addLayout(title_vbox, 1)
 
         self.lbl_sede_badge = QLabel("LA PROVINCIAL RESTAURANTE")
         self.lbl_sede_badge.setStyleSheet("background-color: #271214; color: #FCA5A5; border: 1px solid #991B1B; padding: 6px 12px; border-radius: 6px; font-weight: bold; font-size: 11px;")
@@ -200,44 +201,56 @@ class DiaTicketDialog(QDialog):
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
         self.scroll_area.setFrameShape(QFrame.NoFrame)
-        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.scroll_area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
 
         scroll_content = QWidget()
         scroll_content.setStyleSheet("background: transparent;")
         body_layout = QVBoxLayout(scroll_content)
         body_layout.setContentsMargins(0, 0, 6, 4)
-        body_layout.setSpacing(12)
+        body_layout.setSpacing(10)
 
         # Live Total Banner
         self.total_card = QFrame()
-        self.total_card.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #450A0A, stop:1 #18181B); border: 1px solid #DC2626; border-radius: 8px; padding: 10px;")
+        self.total_card.setStyleSheet("background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #450A0A, stop:1 #18181B); border: 1px solid #DC2626; border-radius: 8px; padding: 8px 10px;")
         tot_layout = QHBoxLayout(self.total_card)
-        tot_layout.setContentsMargins(12, 6, 12, 6)
-        
+        tot_layout.setContentsMargins(12, 4, 12, 4)
+
         lbl_tot_text = QLabel("TOTAL TICKETS POLICIALES:")
         lbl_tot_text.setStyleSheet("color: #FCA5A5; font-size: 13px; font-weight: 800; letter-spacing: 0.5px;")
         self.lbl_total_value = QLabel("0")
         self.lbl_total_value.setStyleSheet("color: #F87171; font-size: 24px; font-weight: 900;")
-        
+
         tot_layout.addWidget(lbl_tot_text)
         tot_layout.addStretch()
         tot_layout.addWidget(self.lbl_total_value)
         body_layout.addWidget(self.total_card)
 
-        # Content Card
+        # Disposición responsiva: 2 columnas cuando hay ancho suficiente en pantalla (>= 960px)
+        # para mostrar todo sin recortes ni scroll; 1 columna apilada en pantallas muy estrechas.
+        use_two_cols = getattr(self, "_avail_w_init", 1280) >= 1100
+        cols_box = QHBoxLayout() if use_two_cols else QVBoxLayout()
+        cols_box.setSpacing(12)
+
+        # Columna / Tarjeta Izquierda: Tickets y Vales
         card = QFrame()
         card.setProperty("class", "CardSection")
         card_layout = QVBoxLayout(card)
-        card_layout.setSpacing(12)
+        card_layout.setSpacing(10)
+
+        # Columna / Tarjeta Derecha: Tapers, Delivery y Observaciones
+        card_right = QFrame()
+        card_right.setProperty("class", "CardSection")
+        right_layout = QVBoxLayout(card_right)
+        right_layout.setSpacing(10)
 
         # Row 1: Para Unidad
         sec1_layout = QVBoxLayout()
         h_u = QHBoxLayout()
         lbl_u = QLabel("👮 Tickets Para Unidad (*):")
+        lbl_u.setWordWrap(True)
         lbl_u.setStyleSheet("color: #E2E8F0; font-size: 13px; font-weight: bold;")
-        h_u.addWidget(lbl_u)
-        h_u.addStretch()
+        h_u.addWidget(lbl_u, 1)
         
         for inc in [1, 5, 10]:
             btn = QPushButton(f"+{inc}")
@@ -262,9 +275,9 @@ class DiaTicketDialog(QDialog):
         sec2_layout = QVBoxLayout()
         h_l = QHBoxLayout()
         lbl_l = QLabel("🍽️ Tickets en Local (*):")
+        lbl_l.setWordWrap(True)
         lbl_l.setStyleSheet("color: #E2E8F0; font-size: 13px; font-weight: bold;")
-        h_l.addWidget(lbl_l)
-        h_l.addStretch()
+        h_l.addWidget(lbl_l, 1)
 
         for inc in [1, 5, 10]:
             btn = QPushButton(f"+{inc}")
@@ -290,15 +303,16 @@ class DiaTicketDialog(QDialog):
         sec3_layout.setSpacing(6)
 
         lbl_v_header = QLabel("🎟️ Control de Vales: Entregados vs Canjeados:")
+        lbl_v_header.setWordWrap(True)
         lbl_v_header.setStyleSheet("color: #F8FAFC; font-size: 13px; font-weight: 800; border-top: 1px dashed #334155; padding-top: 8px;")
         sec3_layout.addWidget(lbl_v_header)
 
         # 3A: Vales Entregados
         h_vent = QHBoxLayout()
         lbl_vent = QLabel("📤 Vales Entregados a la Unidad:")
+        lbl_vent.setWordWrap(True)
         lbl_vent.setStyleSheet("color: #F59E0B; font-size: 12px; font-weight: bold;")
-        h_vent.addWidget(lbl_vent)
-        h_vent.addStretch()
+        h_vent.addWidget(lbl_vent, 1)
         for inc in [1, 5, 10]:
             btn = QPushButton(f"+{inc}")
             btn.setProperty("class", "QuickBtn")
@@ -319,10 +333,10 @@ class DiaTicketDialog(QDialog):
 
         # 3B: Vales Canjeados / Consumidos
         h_vcanj = QHBoxLayout()
-        lbl_vcanj = QLabel("📥 Vales Canjeados / Consumidos en el Día:")
+        lbl_vcanj = QLabel("📥 Vales Canjeados / Consumidos:")
+        lbl_vcanj.setWordWrap(True)
         lbl_vcanj.setStyleSheet("color: #10B981; font-size: 12px; font-weight: bold;")
-        h_vcanj.addWidget(lbl_vcanj)
-        h_vcanj.addStretch()
+        h_vcanj.addWidget(lbl_vcanj, 1)
         for inc in [1, 5, 10]:
             btn = QPushButton(f"+{inc}")
             btn.setProperty("class", "QuickBtn")
@@ -371,10 +385,10 @@ class DiaTicketDialog(QDialog):
         tapers_ly.setSpacing(6)
 
         h_tap_hdr = QHBoxLayout()
-        lbl_tap_hdr = QLabel("📦 Cuadro de Tapers del Día (Conteo, Pagos y Delivery):")
+        lbl_tap_hdr = QLabel("📦 Tapers del Día (Conteo, Pagos y Delivery):")
+        lbl_tap_hdr.setWordWrap(True)
         lbl_tap_hdr.setStyleSheet("color: #FBBF24; font-size: 12px; font-weight: 900; border: none;")
-        h_tap_hdr.addWidget(lbl_tap_hdr)
-        h_tap_hdr.addStretch()
+        h_tap_hdr.addWidget(lbl_tap_hdr, 1)
 
         for inc in [1, 5, 10]:
             btn_t = QPushButton(f"+{inc}")
@@ -439,10 +453,11 @@ class DiaTicketDialog(QDialog):
         tapers_ly.addLayout(grid_tap)
 
         self.lbl_tapers_resumen = QLabel("📦 0 tapers | Cobrado: S/ 0.00 | Delivery: S/ 0.00")
+        self.lbl_tapers_resumen.setWordWrap(True)
         self.lbl_tapers_resumen.setStyleSheet("color: #FDE68A; font-size: 11px; font-weight: 800; border: none;")
         tapers_ly.addWidget(self.lbl_tapers_resumen)
 
-        card_layout.addWidget(tapers_card)
+        right_layout.addWidget(tapers_card)
 
         # Row 4: Observación
         sec4_layout = QVBoxLayout()
@@ -452,7 +467,7 @@ class DiaTicketDialog(QDialog):
         self.txt_obs = QLineEdit()
         self.txt_obs.setPlaceholderText("Ej. Guardia nocturna, comisión especial, etc.")
         sec4_layout.addWidget(self.txt_obs)
-        card_layout.addLayout(sec4_layout)
+        right_layout.addLayout(sec4_layout)
 
         # Row 5: Motivo de ajuste (si aplica)
         sec5_layout = QVBoxLayout()
@@ -462,10 +477,18 @@ class DiaTicketDialog(QDialog):
         self.txt_motivo = QLineEdit()
         self.txt_motivo.setPlaceholderText("Dejar vacío si es registro regular.")
         sec5_layout.addWidget(self.txt_motivo)
-        card_layout.addLayout(sec5_layout)
+        right_layout.addLayout(sec5_layout)
+        right_layout.addStretch()
 
-        body_layout.addWidget(card)
-        body_layout.addStretch()
+        if use_two_cols:
+            card_layout.addStretch()
+            cols_box.addWidget(card, 1)
+            cols_box.addWidget(card_right, 1)
+        else:
+            cols_box.addWidget(card)
+            cols_box.addWidget(card_right)
+
+        body_layout.addLayout(cols_box)
         self.scroll_area.setWidget(scroll_content)
         main_layout.addWidget(self.scroll_area, 1)
 
@@ -484,7 +507,7 @@ class DiaTicketDialog(QDialog):
         self.btn_wa_dia.setToolTip("Enviar reporte de este día por WhatsApp")
         self.btn_wa_dia.setStyleSheet(
             "background-color: #065F46; color: #FFFFFF; border: 1px solid #10B981; "
-            "font-weight: 800; font-size: 12px; border-radius: 6px; padding: 9px 12px;"
+            "font-weight: 800; font-size: 12px; border-radius: 6px; padding: 8px 10px;"
         )
         self.btn_wa_dia.clicked.connect(self._enviar_whatsapp_dia)
         btn_layout.addWidget(self.btn_wa_dia)
