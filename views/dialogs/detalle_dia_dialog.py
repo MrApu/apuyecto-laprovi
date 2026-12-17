@@ -18,6 +18,7 @@ from models.pago_personal import PagoPersonal
 from models.compra import Compra
 from models.policia import Policia
 from views.components.toast import ToastManager
+from views.styles.theme import ARROW_QSS
 from views.dialogs.compra_dialog import CompraSimpleDialog
 from views.dialogs.policia_dialog import PoliciaDialog
 
@@ -74,7 +75,7 @@ class MarcarPoliciaDiaDialog(QDialog):
             QComboBox:focus {
                 border: 1px solid #DC2626;
             }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
         self._cargar_policias()
 
@@ -339,7 +340,7 @@ class RegistrarPagoPersonalDialog(QDialog):
                 border: 1px solid #DC2626;
                 background-color: #18181B;
             }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
 
     def _init_ui(self):
@@ -374,9 +375,10 @@ class RegistrarPagoPersonalDialog(QDialog):
 
         # 4. Monto (S/)
         self.spn_monto = QDoubleSpinBox()
-        self.spn_monto.setRange(0.01, 999999.0)
+        self.spn_monto.setRange(0.0, 999999.0)
         self.spn_monto.setDecimals(2)
         self.spn_monto.setPrefix("S/ ")
+        self.spn_monto.setValue(0.0)
         self.spn_monto.setStyleSheet("""
             QDoubleSpinBox {
                 background-color: #18181B;
@@ -384,10 +386,10 @@ class RegistrarPagoPersonalDialog(QDialog):
                 font-size: 15px;
                 font-weight: 900;
                 border: 2px solid #DC2626;
-                padding: 6px 10px;
+                padding: 6px 28px 6px 10px;
                 border-radius: 6px;
             }
-        """)
+        """ + ARROW_QSS)
         form.addRow("💰 Monto Pagado:", self.spn_monto)
 
         # 5. Medio de Pago

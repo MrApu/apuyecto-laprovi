@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 from typing import Optional
+from views.styles.theme import ARROW_QSS
 
 class AsignarTicketsPoliciaDialog(QDialog):
     def __init__(self, policia_nombre: str, codigo: str, tickets_actuales: int, num_dias_mes: int = 30, parent=None):
@@ -35,7 +36,7 @@ class AsignarTicketsPoliciaDialog(QDialog):
             QSpinBox:focus {
                 border: 1px solid #DC2626;
             }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
 
     def _init_ui(self):

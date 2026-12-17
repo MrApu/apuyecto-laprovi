@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from repositories.configuracion_repository import ConfiguracionRepository
 from views.components.toast import ToastManager
+from views.styles.theme import ARROW_QSS
 
 class ConfiguracionPolicialDialog(QDialog):
     """
@@ -53,32 +54,6 @@ class ConfiguracionPolicialDialog(QDialog):
             QDoubleSpinBox:focus {
                 border: 1px solid #EF4444;
                 background-color: #141414;
-            }
-            QDoubleSpinBox::up-button {
-                subcontrol-origin: border;
-                subcontrol-position: top right;
-                width: 28px;
-                height: 18px;
-                border-left: 1px solid #3F3F46;
-                border-bottom: 1px solid #3F3F46;
-                border-top-right-radius: 5px;
-                background-color: #18181B;
-            }
-            QDoubleSpinBox::up-button:hover {
-                background-color: #DC2626;
-            }
-            QDoubleSpinBox::down-button {
-                subcontrol-origin: border;
-                subcontrol-position: bottom right;
-                width: 28px;
-                height: 18px;
-                border-left: 1px solid #3F3F46;
-                border-top: 1px solid #3F3F46;
-                border-bottom-right-radius: 5px;
-                background-color: #18181B;
-            }
-            QDoubleSpinBox::down-button:hover {
-                background-color: #DC2626;
             }
             QTextEdit {
                 background-color: #18181B;
@@ -131,7 +106,7 @@ class ConfiguracionPolicialDialog(QDialog):
                 background-color: #374151;
                 color: #F8FAFC;
             }
-        """)
+        """ + ARROW_QSS)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 18)

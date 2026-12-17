@@ -18,6 +18,7 @@ from models.ticket import DIAS_SEMANA_ES
 from repositories.configuracion_repository import ConfiguracionRepository
 from services.auth_service import AuthService
 from controllers.access_controller import AccessController
+from views.styles.theme import ARROW_QSS
 from services.taper_delivery_service import TaperDeliveryService
 from views.components.toast import ToastManager
 from views.dialogs.motivo_dialog import MotivoDialog
@@ -62,7 +63,7 @@ class EditarDiaControlTapersDialog(QDialog):
             }
             QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus { border: 1px solid #F59E0B; }
             QCheckBox { color: #FCD34D; font-size: 11px; font-weight: 700; }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
         self._cargar_valores()
 

@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QDate
 from typing import Optional, List
 from models.policia import Policia
 from models.vale_policia import ValePolicia
+from views.styles.theme import ARROW_QSS
 
 class ValePoliciaDialog(QDialog):
     def __init__(self, policias: List[Policia], vale: Optional[ValePolicia] = None, preselected_policia_id: Optional[int] = None, default_tipo_operacion: str = "ENTREGA", parent=None):
@@ -43,7 +44,7 @@ class ValePoliciaDialog(QDialog):
             QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QDateEdit:focus {
                 border: 1px solid #DC2626;
             }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
 
     def _init_ui(self):

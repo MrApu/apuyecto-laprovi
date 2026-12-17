@@ -42,6 +42,8 @@ class GlobalScrollHelper(QObject):
             app.installEventFilter(cls._instance)
 
         app.setProperty("_global_scroll_helper_installed", True)
+        from views.components.smart_input_helper import SmartInputHelper
+        SmartInputHelper.install(app)
         return cls._instance
 
     @staticmethod

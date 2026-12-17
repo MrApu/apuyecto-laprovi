@@ -1,10 +1,12 @@
 import os
 from datetime import datetime
 from PySide6.QtCore import Qt, QPoint, QPointF
-from PySide6.QtGui import QWheelEvent, QMouseEvent, QGuiApplication
+from PySide6.QtGui import QWheelEvent, QMouseEvent, QGuiApplication, QImage, QColor, QPixmap
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
-    QApplication, QScrollArea, QWidget, QVBoxLayout, QSpinBox,
-    QPushButton, QTableWidget, QLabel
+    QApplication, QScrollArea, QWidget, QVBoxLayout, QSpinBox, QDoubleSpinBox,
+    QComboBox, QDateEdit, QLineEdit, QPushButton, QTableWidget, QLabel,
+    QStyle, QStyleOptionSpinBox
 )
 
 from models.policia import Policia
@@ -356,4 +358,160 @@ def test_mainwindow_lazy_navigation_y_refresco_automatico():
     assert win.view_dashboard.cached_data["kpis"]["total_compras"] == 75.0
     win.close()
     win.db.close_connections()
+
+
+def test_flechas_alto_contraste_en_qss_y_svg():
+    from pathlib import Path
+    from views.styles.theme import ARROW_QSS, QSS_STYLE
+
+    app = _get_app()
+    prev_qss = app.styleSheet()
+    app.setStyleSheet(QSS_STYLE)
+    try:
+        icons_dir = Path(__file__).resolve().parent.parent / "resources" / "icons"
+        for name in ("arrow_up.svg", "arrow_down.svg", "arrow_up_hover.svg", "arrow_down_hover.svg"):
+            p = icons_dir / name
+            assert p.exists(), f"Falta icono de flecha: {p}"
+            pm = QPixmap(str(p))
+            assert not pm.isNull()
+
+        for token in (
+            "QSpinBox::up-arrow",
+            "QSpinBox::down-arrow",
+            "QComboBox::drop-down",
+            "QComboBox::down-arrow",
+            "QDateEdit::drop-down",
+            "#27272A",
+            "arrow_up.svg",
+            "arrow_down.svg",
+        ):
+            assert token in ARROW_QSS
+            assert token in QSS_STYLE
+
+        for cls in (QSpinBox, QDoubleSpinBox, QComboBox, QDateEdit):
+            w = cls()
+            if isinstance(w, QDateEdit):
+                w.setCalendarPopup(True)
+            if isinstance(w, QComboBox):
+                w.addItem("LA PROVINCIAL")
+            w.resize(160, 34)
+            img = QImage(w.size(), QImage.Format_ARGB32)
+            img.fill(QColor("#0A0A0A"))
+            w.render(img)
+            amber_pixels = 0
+            for x in range(134, 160):
+                for y in range(w.height()):
+                    c = img.pixelColor(x, y)
+                    if c.red() > 200 and c.green() > 150 and c.blue() < 120:
+                        amber_pixels += 1
+            assert amber_pixels > 0, f"Flecha no visible renderizada en {cls.__name__}"
+            w.close()
+    finally:
+        app.setStyleSheet(prev_qss)
+
+
+def test_ceros_intangibles_spinbox_y_doublespinbox():
+    from views.components.smart_input_helper import SmartInputHelper
+    from views.dialogs.detalle_dia_dialog import RegistrarPagoPersonalDialog
+
+    app = _get_app()
+    SmartInputHelper.install(app)
+
+    host = QWidget()
+    lay = QVBoxLayout(host)
+    s_int = QSpinBox()
+    s_int.setRange(0, 9999)
+    s_int.setValue(0)
+
+    s_money = QDoubleSpinBox()
+    s_money.setRange(0.0, 99999.0)
+    s_money.setDecimals(2)
+    s_money.setPrefix("S/ ")
+    s_money.setValue(0.0)
+
+    s_nonzero = QDoubleSpinBox()
+    s_nonzero.setRange(0.0, 99999.0)
+    s_nonzero.setDecimals(2)
+    s_nonzero.setPrefix("S/ ")
+    s_nonzero.setValue(12.0)
+
+    s_ro = QSpinBox()
+    s_ro.setRange(0, 999)
+    s_ro.setValue(0)
+    s_ro.setReadOnly(True)
+
+    other = QLineEdit()
+    for w in (s_int, s_money, s_nonzero, s_ro, other):
+        lay.addWidget(w)
+
+    host.show()
+    app.processEvents()
+
+    try:
+        # 1. Estado inicial intangible (texto real vacío, placeholder visible y value == 0)
+        assert s_int.value() == 0
+        assert s_int.lineEdit().text() == ""
+        assert s_int.lineEdit().placeholderText() == "0"
+
+        assert s_money.value() == 0.0
+        assert s_money.lineEdit().text() == ""
+        assert s_money.lineEdit().placeholderText() == "S/ 0.00"
+
+        # 2. Campo solo lectura (Modo Invitado) mantiene '0' sin ghost ni edición
+        assert s_ro.lineEdit().text() == "0"
+        assert s_ro.lineEdit().placeholderText() == ""
+
+        # 3. Escribir directamente sin borrar el cero ni el prefijo S/
+        QTest.mouseClick(s_int.lineEdit(), Qt.LeftButton)
+        app.processEvents()
+        QTest.keyClicks(s_int.lineEdit(), "25")
+        app.processEvents()
+        assert s_int.value() == 25
+
+        QTest.mouseClick(s_money.lineEdit(), Qt.LeftButton)
+        app.processEvents()
+        QTest.keyClicks(s_money.lineEdit(), "35.5")
+        app.processEvents()
+        assert s_money.value() == 35.5
+
+        QTest.mouseClick(other, Qt.LeftButton)
+        app.processEvents()
+        assert s_money.lineEdit().text() == "S/ 35.50"
+
+        # 4. Campo con valor previo selecciona la parte numérica al enfocar para reemplazar rápido
+        QTest.mouseClick(s_nonzero.lineEdit(), Qt.LeftButton)
+        app.processEvents()
+        assert s_nonzero.lineEdit().selectedText() == "12.00"
+        QTest.keyClicks(s_nonzero.lineEdit(), "45")
+        app.processEvents()
+        assert s_nonzero.value() == 45.0
+
+        # 5. Al volver a 0 programáticamente sin foco, retorna al estado intangible
+        QTest.mouseClick(other, Qt.LeftButton)
+        app.processEvents()
+        s_nonzero.setValue(0.0)
+        app.processEvents()
+        assert s_nonzero.lineEdit().text() == ""
+        assert s_nonzero.lineEdit().placeholderText() == "S/ 0.00"
+
+        # 6. Click en flecha arriba desde 0 incrementa limpiamente a 1
+        s_step = QSpinBox()
+        s_step.setRange(0, 99)
+        s_step.setValue(0)
+        lay.addWidget(s_step)
+        app.processEvents()
+        opt = QStyleOptionSpinBox()
+        s_step.initStyleOption(opt)
+        up_rect = s_step.style().subControlRect(QStyle.CC_SpinBox, opt, QStyle.SC_SpinBoxUp, s_step)
+        QTest.mouseClick(s_step, Qt.LeftButton, pos=up_rect.center())
+        app.processEvents()
+        assert s_step.value() == 1
+
+        # 7. Nuevo pago al personal inicia en 0.00 intangible en lugar de 0.01
+        dlg_pago = RegistrarPagoPersonalDialog("2026-12-16", LOCAL_RESTAURANTE)
+        assert dlg_pago.spn_monto.value() == 0.0
+        dlg_pago.close()
+    finally:
+        host.close()
+
 

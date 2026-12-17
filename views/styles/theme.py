@@ -1,5 +1,8 @@
 # Theme and stylesheet definitions for LA PROVINCIAL (Rojo, Blanco y Negro Edition)
 
+import sys
+from pathlib import Path
+
 COLOR_PRIMARY = "#DC2626"        # Rojo Carmesí La Provincial
 COLOR_PRIMARY_LIGHT = "#EF4444"  # Rojo Acento Brillante
 COLOR_PRIMARY_DARK = "#991B1B"   # Rojo Borgoña Profundo
@@ -14,6 +17,112 @@ COLOR_BORDER = "#27272A"         # Borde Neutral Oscuro
 COLOR_BORDER_FOCUS = "#DC2626"   # Borde en Foco Rojo
 COLOR_TEXT_PRIMARY = "#FFFFFF"   # Blanco Puro
 COLOR_TEXT_MUTED = "#A1A1AA"     # Gris Suave
+
+
+def _resolve_icon_url(filename: str) -> str:
+    """Resuelve la ruta absoluta (formato '/' para QSS) de un icono SVG en dev o PyInstaller."""
+    candidates = [
+        Path(__file__).resolve().parent.parent.parent / "resources" / "icons" / filename,
+    ]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "resources" / "icons" / filename)
+    exe_dir = Path(sys.executable).resolve().parent
+    candidates.extend([
+        exe_dir / "resources" / "icons" / filename,
+        exe_dir / "_internal" / "resources" / "icons" / filename,
+    ])
+    for path in candidates:
+        if path.exists():
+            return path.as_posix()
+    return candidates[0].as_posix()
+
+
+def build_arrow_qss() -> str:
+    """Genera reglas QSS de alto contraste para flechas en SpinBox, DateEdit y ComboBox."""
+    up_url = _resolve_icon_url("arrow_up.svg")
+    down_url = _resolve_icon_url("arrow_down.svg")
+    up_hover_url = _resolve_icon_url("arrow_up_hover.svg")
+    down_hover_url = _resolve_icon_url("arrow_down_hover.svg")
+    return f"""
+/* High-contrast visible arrows for numeric, date and combo inputs */
+QSpinBox, QDoubleSpinBox, QDateEdit, QComboBox {{
+    padding-right: 28px;
+}}
+
+QSpinBox::up-button, QDoubleSpinBox::up-button, QDateEdit::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 24px;
+    border-left: 1px solid #3F3F46;
+    border-bottom: 1px solid #3F3F46;
+    border-top-right-radius: 5px;
+    background-color: #27272A;
+}}
+
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QDateEdit::up-button:hover {{
+    background-color: #DC2626;
+}}
+
+QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed, QDateEdit::up-button:pressed {{
+    background-color: #991B1B;
+}}
+
+QSpinBox::down-button, QDoubleSpinBox::down-button, QDateEdit::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 24px;
+    border-left: 1px solid #3F3F46;
+    border-top: 1px solid #3F3F46;
+    border-bottom-right-radius: 5px;
+    background-color: #27272A;
+}}
+
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover, QDateEdit::down-button:hover {{
+    background-color: #DC2626;
+}}
+
+QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed, QDateEdit::down-button:pressed {{
+    background-color: #991B1B;
+}}
+
+QComboBox::drop-down, QDateEdit::drop-down {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 24px;
+    border-left: 1px solid #3F3F46;
+    border-top-right-radius: 5px;
+    border-bottom-right-radius: 5px;
+    background-color: #27272A;
+}}
+
+QComboBox::drop-down:hover, QDateEdit::drop-down:hover {{
+    background-color: #DC2626;
+}}
+
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow, QDateEdit::up-arrow {{
+    image: url("{up_url}");
+    width: 11px;
+    height: 11px;
+}}
+
+QSpinBox::up-arrow:hover, QDoubleSpinBox::up-arrow:hover, QDateEdit::up-arrow:hover {{
+    image: url("{up_hover_url}");
+}}
+
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow, QDateEdit::down-arrow, QComboBox::down-arrow {{
+    image: url("{down_url}");
+    width: 11px;
+    height: 11px;
+}}
+
+QSpinBox::down-arrow:hover, QDoubleSpinBox::down-arrow:hover, QDateEdit::down-arrow:hover, QComboBox::down-arrow:hover {{
+    image: url("{down_hover_url}");
+}}
+"""
+
+
+ARROW_QSS = build_arrow_qss()
 
 QSS_STYLE = """
 QMainWindow {
@@ -218,51 +327,6 @@ QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QDateEdi
     background-color: #18181B;
 }
 
-/* Fix QSpinBox & QDoubleSpinBox up/down buttons */
-QSpinBox, QDoubleSpinBox, QDateEdit {
-    padding-right: 28px;
-}
-
-QSpinBox::up-button, QDoubleSpinBox::up-button, QDateEdit::up-button {
-    subcontrol-origin: border;
-    subcontrol-position: top right;
-    width: 26px;
-    height: 16px;
-    border-left: 1px solid #27272A;
-    border-bottom: 1px solid #27272A;
-    border-top-right-radius: 5px;
-    background-color: #18181B;
-}
-
-QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QDateEdit::up-button:hover {
-    background-color: #DC2626;
-    color: #FFFFFF;
-}
-
-QSpinBox::up-button:pressed, QDoubleSpinBox::up-button:pressed, QDateEdit::up-button:pressed {
-    background-color: #991B1B;
-}
-
-QSpinBox::down-button, QDoubleSpinBox::down-button, QDateEdit::down-button {
-    subcontrol-origin: border;
-    subcontrol-position: bottom right;
-    width: 26px;
-    height: 16px;
-    border-left: 1px solid #27272A;
-    border-top: 1px solid #27272A;
-    border-bottom-right-radius: 5px;
-    background-color: #18181B;
-}
-
-QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover, QDateEdit::down-button:hover {
-    background-color: #DC2626;
-    color: #FFFFFF;
-}
-
-QSpinBox::down-button:pressed, QDoubleSpinBox::down-button:pressed, QDateEdit::down-button:pressed {
-    background-color: #991B1B;
-}
-
 QComboBox QAbstractItemView {
     background-color: #141414;
     color: #FFFFFF;
@@ -344,4 +408,4 @@ QLabel.BadgeParcial {
     padding: 3px 8px;
     border-radius: 12px;
 }
-"""
+""" + ARROW_QSS

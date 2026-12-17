@@ -10,6 +10,7 @@ from models.ticket import TicketDiario, DIAS_SEMANA_ES
 from models.vale import Vale
 from datetime import datetime
 from controllers.access_controller import AccessController
+from views.styles.theme import ARROW_QSS
 import inspect
 
 class DiaTicketDialog(QDialog):
@@ -104,32 +105,6 @@ class DiaTicketDialog(QDialog):
                 border: 1px solid #FBBF24;
                 background-color: #141414;
             }
-            QSpinBox::up-button {
-                subcontrol-origin: border;
-                subcontrol-position: top right;
-                width: 28px;
-                height: 18px;
-                border-left: 1px solid #374151;
-                border-bottom: 1px solid #374151;
-                border-top-right-radius: 5px;
-                background-color: #18181B;
-            }
-            QSpinBox::up-button:hover {
-                background-color: #DC2626;
-            }
-            QSpinBox::down-button {
-                subcontrol-origin: border;
-                subcontrol-position: bottom right;
-                width: 28px;
-                height: 18px;
-                border-left: 1px solid #374151;
-                border-top: 1px solid #374151;
-                border-bottom-right-radius: 5px;
-                background-color: #18181B;
-            }
-            QSpinBox::down-button:hover {
-                background-color: #DC2626;
-            }
             QLineEdit {
                 background-color: #1F2937;
                 border: 1px solid #374151;
@@ -194,7 +169,7 @@ class DiaTicketDialog(QDialog):
                 background-color: #374151;
                 color: #F8FAFC;
             }
-        """)
+        """ + ARROW_QSS)
 
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(16, 14, 16, 14)

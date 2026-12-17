@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from repositories.configuracion_repository import ConfiguracionRepository
 from views.components.toast import ToastManager
+from views.styles.theme import ARROW_QSS
 
 
 class WhatsAppDiarioDialog(QDialog):
@@ -59,7 +60,7 @@ class WhatsAppDiarioDialog(QDialog):
                 border: 1px solid #1F2937; border-radius: 8px;
                 padding: 10px; font-family: 'Segoe UI', Consolas, sans-serif; font-size: 12px;
             }
-        """)
+        """ + ARROW_QSS)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 16)

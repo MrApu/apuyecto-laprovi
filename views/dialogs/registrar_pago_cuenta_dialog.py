@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QDate
 from models.cuenta_ticket import ResumenCuentaPolicia, MovimientoTicket
+from views.styles.theme import ARROW_QSS
 
 class RegistrarPagoCuentaDialog(QDialog):
     def __init__(
@@ -39,10 +40,10 @@ class RegistrarPagoCuentaDialog(QDialog):
                 padding: 6px 10px;
                 font-size: 13px;
             }
-            QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QDateEdit:focus {
+            QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QDateEdit:focus, QDoubleSpinBox:focus {
                 border: 1px solid #10B981;
             }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
 
     def _init_ui(self):

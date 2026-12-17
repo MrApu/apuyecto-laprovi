@@ -9,6 +9,7 @@ from typing import Optional, List
 from models.observacion import Observacion
 from services.observacion_service import ObservacionService
 from views.components.toast import ToastManager
+from views.styles.theme import ARROW_QSS
 
 
 class EditarObservacionDialog(QDialog):
@@ -40,7 +41,7 @@ class EditarObservacionDialog(QDialog):
                 border: 1px solid #DC2626;
                 background-color: #18181B;
             }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
 
     def _init_ui(self):
@@ -196,7 +197,7 @@ class ObservacionesView(QWidget):
                 padding: 6px 10px;
                 font-size: 13px;
             }
-        """)
+        """ + ARROW_QSS)
         new_box.addWidget(self.date_picker)
 
         self.cmb_tipo = QComboBox()
@@ -210,7 +211,7 @@ class ObservacionesView(QWidget):
                 padding: 6px 10px;
                 font-size: 13px;
             }
-        """)
+        """ + ARROW_QSS)
         new_box.addWidget(self.cmb_tipo)
 
         self.txt_texto = QTextEdit()

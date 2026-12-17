@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 from models.usuario import Usuario, ROL_LABELS
+from views.styles.theme import ARROW_QSS
 
 
 class PinAuthDialog(QDialog):
@@ -41,7 +42,7 @@ class PinAuthDialog(QDialog):
             }
             QComboBox:focus, QLineEdit:focus { border: 1px solid #DC2626; }
             QCheckBox { color: #A1A1AA; font-size: 11px; }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
 
     def _init_ui(self):

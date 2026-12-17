@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QFont
 from models.usuario import Usuario, ROLES_VALIDOS, ROL_LABELS, PERMISOS_POR_ROL
 from services.auth_service import AuthService
 from views.components.toast import ToastManager
+from views.styles.theme import ARROW_QSS
 
 
 class UsuarioFormDialog(QDialog):
@@ -28,7 +29,7 @@ class UsuarioFormDialog(QDialog):
             }
             QLineEdit:focus, QComboBox:focus { border: 1px solid #DC2626; }
             QCheckBox { color: #FFFFFF; font-weight: 700; }
-        """)
+        """ + ARROW_QSS)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(12)

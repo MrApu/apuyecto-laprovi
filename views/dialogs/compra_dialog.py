@@ -10,6 +10,7 @@ from PySide6.QtGui import QFont, QColor
 
 from models.compra import Compra
 from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
+from views.styles.theme import ARROW_QSS
 
 class CompraSimpleDialog(QDialog):
     """
@@ -55,7 +56,7 @@ class CompraSimpleDialog(QDialog):
                 border: 1px solid #DC2626;
                 background-color: #18181B;
             }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
         if self.compra:
             self._cargar_datos_edicion()
@@ -111,10 +112,10 @@ class CompraSimpleDialog(QDialog):
                 font-size: 16px;
                 font-weight: 900;
                 border: 2px solid #DC2626;
-                padding: 6px 10px;
+                padding: 6px 28px 6px 10px;
                 border-radius: 6px;
             }
-        """)
+        """ + ARROW_QSS)
         form.addRow("💰 Monto Gastado:", self.spn_monto)
 
         # 4. Observación / ¿Qué se compró?

@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QDate
 from datetime import datetime
 from typing import Optional
 from models.policia_pago import ResumenDeudaPolicia
+from views.styles.theme import ARROW_QSS
 
 class RegistrarPagoPoliciaDialog(QDialog):
     def __init__(self, resumen: ResumenDeudaPolicia, precio_ticket: float = 12.0, parent=None):
@@ -34,7 +35,7 @@ class RegistrarPagoPoliciaDialog(QDialog):
             QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QDateEdit:focus {
                 border: 1px solid #DC2626;
             }
-        """)
+        """ + ARROW_QSS)
         self._init_ui()
 
     def _init_ui(self):

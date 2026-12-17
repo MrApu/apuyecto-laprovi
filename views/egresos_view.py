@@ -399,8 +399,10 @@ class EgresosView(QWidget):
         layout.addRow("Descripción:", txt_desc)
 
         spn_monto = QDoubleSpinBox()
-        spn_monto.setRange(0.01, 9999999.0)
-        spn_monto.setValue(10.0)
+        spn_monto.setRange(0.0, 9999999.0)
+        spn_monto.setDecimals(2)
+        spn_monto.setPrefix("S/ ")
+        spn_monto.setValue(0.0)
         layout.addRow("Monto:", spn_monto)
 
         combo_pago = QComboBox()
@@ -408,7 +410,15 @@ class EgresosView(QWidget):
         layout.addRow("Medio de Pago:", combo_pago)
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        btns.accepted.connect(dlg.accept)
+
+        def _validar_gasto():
+            if spn_monto.value() <= 0:
+                QMessageBox.warning(dlg, "Monto requerido", "Ingrese un monto mayor a 0.")
+                spn_monto.setFocus()
+                return
+            dlg.accept()
+
+        btns.accepted.connect(_validar_gasto)
         btns.rejected.connect(dlg.reject)
         layout.addRow(btns)
 
@@ -559,8 +569,10 @@ class EgresosView(QWidget):
         layout.addRow("Concepto:", txt_conc)
 
         spn_monto = QDoubleSpinBox()
-        spn_monto.setRange(0.01, 9999999.0)
-        spn_monto.setValue(50.0)
+        spn_monto.setRange(0.0, 9999999.0)
+        spn_monto.setDecimals(2)
+        spn_monto.setPrefix("S/ ")
+        spn_monto.setValue(0.0)
         layout.addRow("Monto:", spn_monto)
 
         combo_pago = QComboBox()
@@ -568,7 +580,15 @@ class EgresosView(QWidget):
         layout.addRow("Medio de Pago:", combo_pago)
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        btns.accepted.connect(dlg.accept)
+
+        def _validar_personal():
+            if spn_monto.value() <= 0:
+                QMessageBox.warning(dlg, "Monto requerido", "Ingrese un monto mayor a 0.")
+                spn_monto.setFocus()
+                return
+            dlg.accept()
+
+        btns.accepted.connect(_validar_personal)
         btns.rejected.connect(dlg.reject)
         layout.addRow(btns)
 
