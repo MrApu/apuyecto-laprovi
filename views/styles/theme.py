@@ -54,10 +54,10 @@ QSpinBox::up-button, QDoubleSpinBox::up-button, QDateEdit::up-button {{
     subcontrol-origin: border;
     subcontrol-position: top right;
     width: 24px;
-    border-left: 1px solid #3F3F46;
-    border-bottom: 1px solid #3F3F46;
+    border-left: 1px solid #27272A;
+    border-bottom: 1px solid #27272A;
     border-top-right-radius: 5px;
-    background-color: #27272A;
+    background-color: #18181B;
 }}
 
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QDateEdit::up-button:hover {{
@@ -72,10 +72,10 @@ QSpinBox::down-button, QDoubleSpinBox::down-button, QDateEdit::down-button {{
     subcontrol-origin: border;
     subcontrol-position: bottom right;
     width: 24px;
-    border-left: 1px solid #3F3F46;
-    border-top: 1px solid #3F3F46;
+    border-left: 1px solid #27272A;
+    border-top: 1px solid #27272A;
     border-bottom-right-radius: 5px;
-    background-color: #27272A;
+    background-color: #18181B;
 }}
 
 QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover, QDateEdit::down-button:hover {{
@@ -90,10 +90,10 @@ QComboBox::drop-down, QDateEdit::drop-down {{
     subcontrol-origin: border;
     subcontrol-position: top right;
     width: 24px;
-    border-left: 1px solid #3F3F46;
+    border-left: 1px solid #27272A;
     border-top-right-radius: 5px;
     border-bottom-right-radius: 5px;
-    background-color: #27272A;
+    background-color: #18181B;
 }}
 
 QComboBox::drop-down:hover, QDateEdit::drop-down:hover {{

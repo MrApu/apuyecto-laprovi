@@ -381,7 +381,7 @@ def test_flechas_alto_contraste_en_qss_y_svg():
             "QComboBox::drop-down",
             "QComboBox::down-arrow",
             "QDateEdit::drop-down",
-            "#27272A",
+            "#18181B",
             "arrow_up.svg",
             "arrow_down.svg",
         ):
@@ -398,13 +398,13 @@ def test_flechas_alto_contraste_en_qss_y_svg():
             img = QImage(w.size(), QImage.Format_ARGB32)
             img.fill(QColor("#0A0A0A"))
             w.render(img)
-            amber_pixels = 0
+            visible_arrow_pixels = 0
             for x in range(134, 160):
                 for y in range(w.height()):
                     c = img.pixelColor(x, y)
-                    if c.red() > 200 and c.green() > 150 and c.blue() < 120:
-                        amber_pixels += 1
-            assert amber_pixels > 0, f"Flecha no visible renderizada en {cls.__name__}"
+                    if c.red() > 210 and c.green() > 210 and c.blue() > 210:
+                        visible_arrow_pixels += 1
+            assert visible_arrow_pixels > 0, f"Flecha no visible renderizada en {cls.__name__}"
             w.close()
     finally:
         app.setStyleSheet(prev_qss)
