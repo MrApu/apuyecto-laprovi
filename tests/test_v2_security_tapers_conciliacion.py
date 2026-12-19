@@ -289,7 +289,7 @@ def test_audit_diff_mandatory_reason_and_logical_cancellation():
     from views.dialogs.historial_cobranzas_dialog import HistorialCobranzasDialog
     dlg = HistorialCobranzasDialog(cuenta_service=cuenta_srv)
     assert dlg.table.rowCount() == 1
-    assert "ANULADO" in dlg.table.item(0, 8).text()
+    assert "ANULADO" in dlg.table.item(0, 9).text()
 
     # Validar Auditoria antes/después
     auds = AuditoriaRepository(db).get_recientes(limit=10, entidad="policias_cuentas_tickets")
@@ -484,7 +484,8 @@ def test_main_window_v2_boots_directly_without_login_gate():
         assert 15 in win.nav_buttons  # Usuarios y Permisos PIN
         assert 16 not in win.nav_buttons  # Control Tapers y Canjes retirado del menú lateral / dashboard
         assert 17 in win.nav_buttons  # Manual y Guías (Imagen 13)
-        assert win.stacked.count() == 18
+        assert 18 in win.nav_buttons  # Impresión de Vales Térmicos (BLP-)
+        assert win.stacked.count() == 19
 
         # Control Tapers y Canjes integrado en Calendario de Tickets (pestaña 4) con sus 2 vistas
         assert hasattr(win.view_calendario, "btn_view_tapers")

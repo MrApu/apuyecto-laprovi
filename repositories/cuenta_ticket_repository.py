@@ -8,23 +8,24 @@ class CuentaTicketRepository:
         self.db = db or DatabaseManager.get_instance()
 
     def registrar_movimiento(self, mov: MovimientoTicket) -> int:
-        if mov.monto_total <= 0:
+        if mov.monto_total <= 0 and (mov.cantidad_tickets or 0) > 0:
             mov.monto_total = round(mov.cantidad_tickets * mov.precio_unitario, 2)
 
         query = """
             INSERT INTO policias_cuentas_tickets (
-                policia_id, fecha, tipo_movimiento, cantidad_tickets,
+                policia_id, fecha, tipo_movimiento, cantidad_tickets, cantidad_tapers,
                 precio_unitario, monto_total, medio_pago, observacion,
                 estado, creado_por, fecha_registro
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVO', ?, CURRENT_TIMESTAMP)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVO', ?, CURRENT_TIMESTAMP)
         """
         params = (
             mov.policia_id,
             mov.fecha,
             mov.tipo_movimiento.upper(),
-            mov.cantidad_tickets,
+            int(mov.cantidad_tickets or 0),
+            int(getattr(mov, "cantidad_tapers", 0) or 0),
             mov.precio_unitario,
-            mov.monto_total,
+            max(0.0, float(mov.monto_total or 0.0)),
             mov.medio_pago or "EFECTIVO",
             mov.observacion,
             mov.creado_por or "USUARIO",
@@ -34,13 +35,13 @@ class CuentaTicketRepository:
     def actualizar_movimiento(self, mov: MovimientoTicket) -> bool:
         if not mov.id:
             return False
-        if mov.monto_total <= 0:
+        if mov.monto_total <= 0 and (mov.cantidad_tickets or 0) > 0:
             mov.monto_total = round(mov.cantidad_tickets * mov.precio_unitario, 2)
 
         query = """
             UPDATE policias_cuentas_tickets
             SET policia_id = ?, fecha = ?, tipo_movimiento = ?,
-                cantidad_tickets = ?, precio_unitario = ?, monto_total = ?,
+                cantidad_tickets = ?, cantidad_tapers = ?, precio_unitario = ?, monto_total = ?,
                 medio_pago = ?, observacion = ?,
                 modificado_por = ?, motivo_modificacion = ?,
                 fecha_modificacion = CURRENT_TIMESTAMP
@@ -50,9 +51,10 @@ class CuentaTicketRepository:
             mov.policia_id,
             mov.fecha,
             mov.tipo_movimiento.upper(),
-            mov.cantidad_tickets,
+            int(mov.cantidad_tickets or 0),
+            int(getattr(mov, "cantidad_tapers", 0) or 0),
             mov.precio_unitario,
-            mov.monto_total,
+            max(0.0, float(mov.monto_total or 0.0)),
             mov.medio_pago or "EFECTIVO",
             mov.observacion,
             mov.modificado_por or "USUARIO",
@@ -163,6 +165,8 @@ class CuentaTicketRepository:
                 p.sa_pnp,
                 COALESCE(SUM(CASE WHEN m.tipo_movimiento = 'DEBE' AND COALESCE(m.estado, 'ACTIVO') = 'ACTIVO' THEN m.cantidad_tickets ELSE 0 END), 0) as tickets_debe_total,
                 COALESCE(SUM(CASE WHEN m.tipo_movimiento = 'PAGO' AND COALESCE(m.estado, 'ACTIVO') = 'ACTIVO' THEN m.cantidad_tickets ELSE 0 END), 0) as tickets_pago_total,
+                COALESCE(SUM(CASE WHEN m.tipo_movimiento = 'DEBE' AND COALESCE(m.estado, 'ACTIVO') = 'ACTIVO' THEN COALESCE(m.cantidad_tapers, 0) ELSE 0 END), 0) as tapers_debe_total,
+                COALESCE(SUM(CASE WHEN m.tipo_movimiento = 'PAGO' AND COALESCE(m.estado, 'ACTIVO') = 'ACTIVO' THEN COALESCE(m.cantidad_tapers, 0) ELSE 0 END), 0) as tapers_pago_total,
                 COALESCE(SUM(CASE WHEN m.tipo_movimiento = 'DEBE' AND COALESCE(m.estado, 'ACTIVO') = 'ACTIVO' THEN m.monto_total ELSE 0 END), 0.0) as monto_debe_total,
                 COALESCE(SUM(CASE WHEN m.tipo_movimiento = 'PAGO' AND COALESCE(m.estado, 'ACTIVO') = 'ACTIVO' THEN m.monto_total ELSE 0 END), 0.0) as monto_pago_total
             FROM policias p
@@ -185,18 +189,22 @@ class CuentaTicketRepository:
             pago_t = int(r["tickets_pago_total"] or 0)
             saldo_t = debe_t - pago_t
 
+            debe_tap = int(r["tapers_debe_total"] or 0)
+            pago_tap = int(r["tapers_pago_total"] or 0)
+            saldo_tap = debe_tap - pago_tap
+
             monto_debe = float(r["monto_debe_total"] or 0.0)
             monto_pago = float(r["monto_pago_total"] or 0.0)
             saldo_monto = max(0.0, monto_debe - monto_pago)
 
-            if saldo_t > 0:
+            if saldo_t > 0 or saldo_tap > 0:
                 estado = "DEBE"
-            elif saldo_t == 0:
+            elif saldo_t == 0 and saldo_tap == 0:
                 estado = "AL DÍA"
             else:
                 estado = "A FAVOR"
 
-            if solo_deudores and saldo_t <= 0:
+            if solo_deudores and saldo_t <= 0 and saldo_tap <= 0:
                 continue
 
             resultados.append(ResumenCuentaPolicia(
@@ -209,6 +217,9 @@ class CuentaTicketRepository:
                 tickets_debe_total=debe_t,
                 tickets_pago_total=pago_t,
                 saldo_tickets_debe=saldo_t,
+                tapers_debe_total=debe_tap,
+                tapers_pago_total=pago_tap,
+                saldo_tapers_debe=saldo_tap,
                 monto_debe_total=monto_debe,
                 monto_pago_total=monto_pago,
                 saldo_monto_debe=saldo_monto,
@@ -237,6 +248,7 @@ class CuentaTicketRepository:
             fecha=r["fecha"],
             tipo_movimiento=r["tipo_movimiento"],
             cantidad_tickets=int(r["cantidad_tickets"] or 0),
+            cantidad_tapers=int(r["cantidad_tapers"] or 0) if "cantidad_tapers" in keys else 0,
             precio_unitario=float(r["precio_unitario"] or 12.0),
             monto_total=float(r["monto_total"] or 0.0),
             medio_pago=r["medio_pago"] if "medio_pago" in keys else "EFECTIVO",

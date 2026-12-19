@@ -157,6 +157,7 @@ class AccessController:
             "view_egresos",
             "view_cal_financiero",
             "view_control_tapers",
+            "view_impresion_vales",
         ):
             v = getattr(main_window, view_attr, None)
             if v is not None and hasattr(v, "set_readonly_mode"):

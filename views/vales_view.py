@@ -28,6 +28,7 @@ class ValesView(QWidget):
     2. Resumen Diario General de Vales sincronizado con `tickets_diarios` y `Calendario de Tickets`.
     """
     vales_actualizados = Signal()
+    abrir_impresion_solicitada = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -91,6 +92,19 @@ class ValesView(QWidget):
         self.btn_efectuar_canje.clicked.connect(lambda: self._on_nuevo_vale_policia("CANJE"))
         self.btn_efectuar_canje.setEnabled(not self._readonly_mode)
         header_box.addWidget(self.btn_efectuar_canje)
+
+        self.btn_ir_impresion = QPushButton("🖨️ Imprimir Vales (BLP-)")
+        self.btn_ir_impresion.setCursor(Qt.PointingHandCursor)
+        self.btn_ir_impresion.setStyleSheet("""
+            background-color: #1E293B;
+            color: #FFFFFF;
+            font-weight: 800;
+            padding: 7px 14px;
+            border-radius: 6px;
+            border: 1px solid #475569;
+        """)
+        self.btn_ir_impresion.clicked.connect(self.abrir_impresion_solicitada.emit)
+        header_box.addWidget(self.btn_ir_impresion)
 
         self.btn_editar_sel = QPushButton("✏️ Editar Día")
         self.btn_editar_sel.setEnabled(not self._readonly_mode)

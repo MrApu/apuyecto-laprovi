@@ -199,6 +199,30 @@ _LOCAL_FK_TABLE_DDL: Dict[str, str] = {
             FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT
         )
     """,
+    "vales_impresos": """
+        CREATE TABLE vales_impresos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            codigo TEXT NOT NULL UNIQUE,
+            correlativo INTEGER NOT NULL UNIQUE,
+            lote_id TEXT NOT NULL,
+            policia_id INTEGER NOT NULL,
+            apellidos_impresos TEXT NOT NULL,
+            atiende TEXT NOT NULL DEFAULT 'CAJA 1',
+            fecha_emision TEXT NOT NULL,
+            hora_emision TEXT NOT NULL,
+            fecha_valido_hasta TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            vale_policia_id INTEGER,
+            impresora TEXT,
+            estado TEXT NOT NULL DEFAULT 'EMITIDO' CHECK (estado IN ('EMITIDO', 'ANULADO')),
+            motivo_anulacion TEXT,
+            creado_por TEXT DEFAULT 'USUARIO',
+            fecha_registro TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(policia_id) REFERENCES policias(id) ON DELETE CASCADE,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+            FOREIGN KEY(vale_policia_id) REFERENCES vales_policias(id) ON DELETE SET NULL
+        )
+    """,
 }
 
 _POST_MIGRATION_INDEXES: List[str] = [
@@ -209,7 +233,103 @@ _POST_MIGRATION_INDEXES: List[str] = [
     "CREATE INDEX IF NOT EXISTS idx_pagos_personal_fecha_local ON pagos_personal(fecha, local_id)",
     "CREATE INDEX IF NOT EXISTS idx_vales_policias_policia ON vales_policias(policia_id)",
     "CREATE INDEX IF NOT EXISTS idx_vales_policias_fecha ON vales_policias(fecha)",
+    "CREATE INDEX IF NOT EXISTS idx_vales_impresos_policia ON vales_impresos(policia_id)",
+    "CREATE INDEX IF NOT EXISTS idx_vales_impresos_lote ON vales_impresos(lote_id)",
+    "CREATE INDEX IF NOT EXISTS idx_vales_impresos_fecha ON vales_impresos(fecha_emision)",
 ]
+
+
+def _ensure_cuentas_tickets_tapers_support(conn: sqlite3.Connection):
+    """Permite deuda/pago de tapers (incluso con 0 tickets) en policias_cuentas_tickets sin perder datos."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='policias_cuentas_tickets'"
+    ).fetchone()
+    if not row:
+        return
+    ddl = str(row[0] or "")
+    cols = _existing_columns(conn, "policias_cuentas_tickets")
+    needs_rebuild = ("cantidad_tapers" not in cols) or ("cantidad_tickets > 0" in ddl)
+    if not needs_rebuild:
+        return
+
+    has_tapers_col = "cantidad_tapers" in cols
+    sel_tapers = "COALESCE(cantidad_tapers, 0)" if has_tapers_col else "0"
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("DROP TABLE IF EXISTS __old_policias_cuentas_tickets")
+        conn.execute("ALTER TABLE policias_cuentas_tickets RENAME TO __old_policias_cuentas_tickets")
+        conn.execute("""
+            CREATE TABLE policias_cuentas_tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                policia_id INTEGER NOT NULL,
+                fecha TEXT NOT NULL,
+                tipo_movimiento TEXT NOT NULL CHECK (tipo_movimiento IN ('DEBE', 'PAGO')),
+                cantidad_tickets INTEGER NOT NULL DEFAULT 0 CHECK (cantidad_tickets >= 0),
+                cantidad_tapers INTEGER NOT NULL DEFAULT 0 CHECK (cantidad_tapers >= 0),
+                precio_unitario REAL NOT NULL DEFAULT 12.0 CHECK (precio_unitario >= 0),
+                monto_total REAL NOT NULL DEFAULT 0.0 CHECK (monto_total >= 0),
+                medio_pago TEXT DEFAULT 'EFECTIVO',
+                observacion TEXT,
+                estado TEXT NOT NULL DEFAULT 'ACTIVO' CHECK (estado IN ('ACTIVO', 'ANULADO')),
+                motivo_anulacion TEXT,
+                creado_por TEXT DEFAULT 'USUARIO',
+                modificado_por TEXT,
+                motivo_modificacion TEXT,
+                fecha_registro TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                fecha_modificacion TEXT,
+                FOREIGN KEY(policia_id) REFERENCES policias(id) ON DELETE CASCADE
+            )
+        """)
+        conn.execute(f"""
+            INSERT INTO policias_cuentas_tickets (
+                id, policia_id, fecha, tipo_movimiento, cantidad_tickets, cantidad_tapers,
+                precio_unitario, monto_total, medio_pago, observacion, estado, motivo_anulacion,
+                creado_por, modificado_por, motivo_modificacion, fecha_registro, fecha_modificacion
+            )
+            SELECT
+                id, policia_id, fecha, tipo_movimiento, COALESCE(cantidad_tickets, 0), {sel_tapers},
+                COALESCE(precio_unitario, 12.0), COALESCE(monto_total, 0.0), medio_pago, observacion,
+                COALESCE(estado, 'ACTIVO'), motivo_anulacion, COALESCE(creado_por, 'USUARIO'),
+                modificado_por, motivo_modificacion, COALESCE(fecha_registro, CURRENT_TIMESTAMP),
+                fecha_modificacion
+            FROM __old_policias_cuentas_tickets
+        """)
+        conn.execute("DROP TABLE __old_policias_cuentas_tickets")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_cuentas_tickets_policia ON policias_cuentas_tickets(policia_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_cuentas_tickets_tipo ON policias_cuentas_tickets(tipo_movimiento)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_cuentas_tickets_fecha ON policias_cuentas_tickets(fecha)")
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
+def _ensure_vales_impresos_table(conn: sqlite3.Connection):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS vales_impresos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            codigo TEXT NOT NULL UNIQUE,
+            correlativo INTEGER NOT NULL UNIQUE,
+            lote_id TEXT NOT NULL,
+            policia_id INTEGER NOT NULL,
+            apellidos_impresos TEXT NOT NULL,
+            atiende TEXT NOT NULL DEFAULT 'CAJA 1',
+            fecha_emision TEXT NOT NULL,
+            hora_emision TEXT NOT NULL,
+            fecha_valido_hasta TEXT NOT NULL,
+            local_id TEXT NOT NULL DEFAULT 'restaurante',
+            vale_policia_id INTEGER,
+            impresora TEXT,
+            estado TEXT NOT NULL DEFAULT 'EMITIDO' CHECK (estado IN ('EMITIDO', 'ANULADO')),
+            motivo_anulacion TEXT,
+            creado_por TEXT DEFAULT 'USUARIO',
+            fecha_registro TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY(policia_id) REFERENCES policias(id) ON DELETE CASCADE,
+            FOREIGN KEY(local_id) REFERENCES locales(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+            FOREIGN KEY(vale_policia_id) REFERENCES vales_policias(id) ON DELETE SET NULL
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_impresos_policia ON vales_impresos(policia_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_impresos_lote ON vales_impresos(lote_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_impresos_fecha ON vales_impresos(fecha_emision)")
 
 
 def hash_pin(pin: str) -> str:
@@ -248,6 +368,8 @@ def run_v2_migrations(conn: sqlite3.Connection):
         INSERT OR IGNORE INTO locales (id, nombre, activo) VALUES
         ('restaurante', 'LA PROVINCIAL RESTAURANTE', 1)
     """)
+    _ensure_vales_impresos_table(conn)
+    _ensure_cuentas_tickets_tapers_support(conn)
 
     # 1. Columnas nuevas en tablas existentes antes de chequear FKs
     alter_specs = [

@@ -173,11 +173,23 @@ class FloatingTicketHoverPopup(QFrame):
 
         if deben_dia:
             tot_tk_deb = sum(int(d.get("tickets", 0) or 0) for d in deben_dia)
+            tot_tap_deb = sum(int(d.get("tapers", 0) or 0) for d in deben_dia)
             pol_deb_cnt = len({d.get("policia_id") for d in deben_dia if d.get("policia_id") is not None}) or len(deben_dia)
-            txt_deb = ", ".join([f"{d['nombre']} ({d['tickets']} tk - S/{d['monto']:.0f})" for d in deben_dia[:5]])
+            items_txt = []
+            for d in deben_dia[:5]:
+                dtk = int(d.get("tickets", 0) or 0)
+                dtap = int(d.get("tapers", 0) or 0)
+                sub_parts = []
+                if dtk > 0:
+                    sub_parts.append(f"{dtk} tk")
+                if dtap > 0:
+                    sub_parts.append(f"{dtap} tap")
+                items_txt.append(f"{d['nombre']} ({' + '.join(sub_parts) or '0'} - S/{d['monto']:.0f})")
+            txt_deb = ", ".join(items_txt)
             if len(deben_dia) > 5:
                 txt_deb += f" y {len(deben_dia) - 5} más..."
-            self.lbl_deben_dia.setText(f"  🔴 Deben este día ({tot_tk_deb} tk / {pol_deb_cnt} pol.): {txt_deb}")
+            tap_sum = f" + {tot_tap_deb} tap" if tot_tap_deb > 0 else ""
+            self.lbl_deben_dia.setText(f"  🔴 Deben este día ({tot_tk_deb} tk{tap_sum} / {pol_deb_cnt} pol.): {txt_deb}")
         else:
             self.lbl_deben_dia.setText("  🟢 Deben este día: Ningún deudor pendiente")
 
@@ -192,7 +204,14 @@ class FloatingTicketHoverPopup(QFrame):
             self.lbl_pagaron_dia.setText("  💵 Pagaron este día: Ninguno")
 
         if deudores_globales:
-            resumen_g = ", ".join([f"{p.apellidos} ({p.saldo_tickets_debe} tk)" for p in deudores_globales[:4]])
+            parts_g = []
+            for p in deudores_globales[:4]:
+                stap = getattr(p, "saldo_tapers_debe", 0)
+                if stap > 0:
+                    parts_g.append(f"{p.apellidos} ({p.saldo_tickets_debe} tk · {stap} tap)")
+                else:
+                    parts_g.append(f"{p.apellidos} ({p.saldo_tickets_debe} tk)")
+            resumen_g = ", ".join(parts_g)
             if len(deudores_globales) > 4:
                 resumen_g += f" +{len(deudores_globales) - 4} más"
             self.lbl_deudores_globales.setText(f"  ⚠️ Total deudores pendientes actuales ({len(deudores_globales)}): {resumen_g}")
@@ -343,9 +362,16 @@ class DiaTicketGridCell(QFrame):
 
         if self.deben_dia:
             tot_tk_deb = sum(int(d.get("tickets", 0) or 0) for d in self.deben_dia)
+            tot_tap_deb = sum(int(d.get("tapers", 0) or 0) for d in self.deben_dia)
             pol_deb_cnt = len({d.get("policia_id") for d in self.deben_dia if d.get("policia_id") is not None}) or len(self.deben_dia)
-            lbl_deb = QLabel(f"🔴 {tot_tk_deb} tk debe")
-            lbl_deb.setToolTip(f"{pol_deb_cnt} policía(s) deben {tot_tk_deb} ticket(s) pendiente(s)")
+            if tot_tk_deb > 0 and tot_tap_deb > 0:
+                deb_badge_txt = f"🔴 {tot_tk_deb} tk · {tot_tap_deb} tap"
+            elif tot_tap_deb > 0:
+                deb_badge_txt = f"🔴 {tot_tap_deb} tap debe"
+            else:
+                deb_badge_txt = f"🔴 {tot_tk_deb} tk debe"
+            lbl_deb = QLabel(deb_badge_txt)
+            lbl_deb.setToolTip(f"{pol_deb_cnt} policía(s) deben {tot_tk_deb} ticket(s) y {tot_tap_deb} taper(s) pendiente(s)")
             lbl_deb.setStyleSheet("background-color: #7F1D1D; color: #FCA5A5; font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 4px;")
             header_l.addWidget(lbl_deb)
 
@@ -1123,9 +1149,11 @@ class CalendarioView(QWidget):
         signo_v = "+" if tot_saldo_vales > 0 else ""
         self._update_kpi(self.card_vales, f"{tot_canj:,} canj ({signo_v}{tot_saldo_vales} rest)" if tot_ent > 0 else f"{tot_canj:,} canj")
 
-        tot_tk_debe = sum(d.saldo_tickets_debe for d in self.deudores_activos)
-        self._update_kpi(self.card_deudores, f"{len(self.deudores_activos)} ({tot_tk_debe} tk)")
-        self.btn_view_cobranzas.setText(f"💰 Cobranzas ({tot_tk_debe} tk / {len(self.deudores_activos)} pol.)")
+        tot_tk_debe = sum(max(0, d.saldo_tickets_debe) for d in self.deudores_activos)
+        tot_tap_debe = sum(max(0, getattr(d, "saldo_tapers_debe", 0)) for d in self.deudores_activos)
+        tap_kpi_s = f" · {tot_tap_debe} tap" if tot_tap_debe > 0 else ""
+        self._update_kpi(self.card_deudores, f"{len(self.deudores_activos)} ({tot_tk_debe} tk{tap_kpi_s})")
+        self.btn_view_cobranzas.setText(f"💰 Cobranzas ({tot_tk_debe} tk{tap_kpi_s} / {len(self.deudores_activos)} pol.)")
         self._update_kpi(self.card_tarifa, f"S/ {tarifa_actual:.2f}")
 
         self._loaded_tarifa = tarifa_actual

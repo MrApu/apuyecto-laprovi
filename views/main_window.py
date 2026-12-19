@@ -27,6 +27,7 @@ from views.conciliacion_view import ConciliacionView
 from views.auditoria_view import AuditoriaView
 from views.usuarios_view import UsuariosView
 from views.manual_view import ManualView
+from views.impresion_vales_view import ImpresionValesView
 
 from controllers.access_controller import AccessController
 from views.dialogs.nuevo_mes_dialog import NuevoMesDialog
@@ -319,10 +320,11 @@ class MainWindow(QMainWindow):
         # ==========================================
         # GRUPO 2: CONTROL POLICIAL PNP (SIN COBRANZAS NI TAPERS; INTEGRADOS EN CALENDARIO TICKETS)
         # ==========================================
-        sec_pol = CollapsibleCategory("Control Policial", "👮", "3", is_expanded=True)
+        sec_pol = CollapsibleCategory("Control Policial", "👮", "4", is_expanded=True)
         self._add_nav_item(sec_pol, "📋 Base de Datos PNP", 1, "Control Policial > Base de Datos de Efectivos")
         self._add_nav_item(sec_pol, "🎫 Matriz Mensual Tickets", 3, "Control Policial > Control Mensual por Efectivo")
         self._add_nav_item(sec_pol, "🎟️ Vales Policiales", 4, "Control Policial > Vales y Canjes")
+        self._add_nav_item(sec_pol, "🖨️ Impresión de Vales (BLP-)", 18, "Control Policial > Impresión Térmica BLP-")
         nav_layout.addWidget(sec_pol)
 
         # ==========================================
@@ -539,6 +541,7 @@ class MainWindow(QMainWindow):
         self.view_control_tapers = self.view_calendario.control_tapers_panel
         self._view_tapers_slot_redirect = QWidget()
         self.view_manual = ManualView()
+        self.view_impresion_vales = ImpresionValesView()
 
         self.stacked.addWidget(self.view_dashboard)        # 0
         self.stacked.addWidget(self.view_policias)         # 1
@@ -558,14 +561,18 @@ class MainWindow(QMainWindow):
         self.stacked.addWidget(self.view_usuarios)         # 15
         self.stacked.addWidget(self._view_tapers_slot_redirect)  # 16 (redirige a Calendario Tickets > Tapers y Canjes)
         self.stacked.addWidget(self.view_manual)           # 17
+        self.stacked.addWidget(self.view_impresion_vales)  # 18
 
         self.breadcrumbs[9] = "Admin Dashboard > Bitácora Observaciones"
         self.breadcrumbs[10] = "Admin Dashboard > Reportes y Exportación"
         self.breadcrumbs[11] = "Admin Dashboard > Configuración Precios"
         self.breadcrumbs[12] = "Admin Dashboard > Copias de Seguridad"
+        self.breadcrumbs[18] = "Control Policial > Impresión Térmica BLP-"
 
-        # Sincronización cruzada en tiempo real entre Vales, Calendario Tickets (incl. Tapers y Canjes), Calendario Financiero y Dashboard
+        # Sincronización cruzada en tiempo real entre Vales, Impresión BLP-, Calendario Tickets, Calendario Financiero y Dashboard
         self.view_vales.vales_actualizados.connect(self._sync_desde_vales)
+        self.view_vales.abrir_impresion_solicitada.connect(lambda: self._cambiar_vista(18))
+        self.view_impresion_vales.vales_impresos_actualizados.connect(self._sync_desde_impresion_vales)
         self.view_calendario.datos_actualizados.connect(self._sync_desde_calendario)
         self.view_dashboard.admin_modulo_solicitado.connect(self._cambiar_vista)
 
@@ -588,17 +595,24 @@ class MainWindow(QMainWindow):
             self.nav_buttons[0].setChecked(True)
 
     def _sync_desde_vales(self):
-        for idx in (0, 2, 8):
+        for idx in (0, 2, 8, 13, 18):
             self._view_loaded_state.pop(idx, None)
         cur_idx = self.stacked.currentIndex()
-        if cur_idx in (0, 2, 8):
+        if cur_idx in (0, 2, 8, 13, 18):
+            self._refresh_single_view(cur_idx)
+
+    def _sync_desde_impresion_vales(self):
+        for idx in (0, 2, 4, 8, 13, 18):
+            self._view_loaded_state.pop(idx, None)
+        cur_idx = self.stacked.currentIndex()
+        if cur_idx in (0, 2, 4, 8, 13, 18):
             self._refresh_single_view(cur_idx)
 
     def _sync_desde_calendario(self):
-        for idx in (0, 2, 4, 8, 13):
+        for idx in (0, 2, 4, 8, 13, 18):
             self._view_loaded_state.pop(idx, None)
         cur_idx = self.stacked.currentIndex()
-        if cur_idx in (0, 2, 4, 8, 13):
+        if cur_idx in (0, 2, 4, 8, 13, 18):
             self._refresh_single_view(cur_idx)
 
     def toggle_fullscreen(self):

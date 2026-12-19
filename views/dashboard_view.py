@@ -218,6 +218,28 @@ class DashboardView(QWidget):
         self.btn_admin_tools.setVisible(False)
         header_box.addWidget(self.btn_admin_tools)
 
+        self.btn_imprimir_vales = QPushButton("🖨️ Imprimir Vales")
+        self.btn_imprimir_vales.setCursor(Qt.PointingHandCursor)
+        self.btn_imprimir_vales.setToolTip("Abrir módulo de Impresión Térmica BLP- (80mm / Autocorte)")
+        self.btn_imprimir_vales.setStyleSheet("""
+            QPushButton {
+                background-color: #18181B;
+                color: #F4F4F5;
+                font-weight: 800;
+                font-size: 12px;
+                padding: 7px 14px;
+                border-radius: 8px;
+                border: 1px solid #3F3F46;
+            }
+            QPushButton:hover {
+                background-color: #27272A;
+                border: 1px solid #DC2626;
+                color: #FFFFFF;
+            }
+        """)
+        self.btn_imprimir_vales.clicked.connect(lambda: self.admin_modulo_solicitado.emit(18))
+        header_box.addWidget(self.btn_imprimir_vales)
+
         self.btn_whatsapp = QPushButton("📲 Copiar WhatsApp")
         self.btn_whatsapp.setStyleSheet("""
             QPushButton {

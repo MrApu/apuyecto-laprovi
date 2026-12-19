@@ -8,6 +8,7 @@ class MovimientoTicket:
     fecha: str = ""
     tipo_movimiento: str = "DEBE"  # 'DEBE' o 'PAGO'
     cantidad_tickets: int = 1
+    cantidad_tapers: int = 0
     precio_unitario: float = 12.0
     monto_total: float = 0.0
     medio_pago: Optional[str] = "EFECTIVO"
@@ -41,10 +42,17 @@ class ResumenCuentaPolicia:
     tickets_debe_total: int = 0
     tickets_pago_total: int = 0
     saldo_tickets_debe: int = 0
+    tapers_debe_total: int = 0
+    tapers_pago_total: int = 0
+    saldo_tapers_debe: int = 0
     monto_debe_total: float = 0.0
     monto_pago_total: float = 0.0
     saldo_monto_debe: float = 0.0
     estado: str = "AL DÍA"
+
+    @property
+    def tiene_deuda_pendiente(self) -> bool:
+        return self.saldo_tickets_debe > 0 or self.saldo_tapers_debe > 0
 
     @property
     def nombre_completo(self) -> str:

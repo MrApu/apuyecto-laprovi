@@ -13,14 +13,16 @@ class RegistrarPagoCuentaDialog(QDialog):
         policia: ResumenCuentaPolicia,
         precio_defecto: float = 12.0,
         parent=None,
-        movimiento: Optional[MovimientoTicket] = None
+        movimiento: Optional[MovimientoTicket] = None,
+        precio_taper_defecto: float = 1.0,
     ):
         super().__init__(parent)
         self.policia = policia
         self.precio_defecto = precio_defecto
+        self.precio_taper_defecto = max(0.0, float(precio_taper_defecto or 0.0))
         self.movimiento = movimiento
         is_edit = self.movimiento is not None
-        titulo_prefix = "✏️ Editar Pago de Tickets" if is_edit else "🟢 Registrar Pago de Tickets"
+        titulo_prefix = "✏️ Editar Pago (Tickets / Tapers)" if is_edit else "🟢 Registrar Pago (Tickets / Tapers)"
         self.setWindowTitle(f"{titulo_prefix} — {policia.apellidos}, {policia.nombres}")
         self.setMinimumWidth(430)
         self.setStyleSheet("""
@@ -61,7 +63,12 @@ class RegistrarPagoCuentaDialog(QDialog):
         lbl_nom.setStyleSheet("font-size: 15px; color: #FFFFFF; font-weight: bold;")
         lbl_det = QLabel(f"Código: {self.policia.codigo} | Área: {self.policia.area}")
         lbl_det.setStyleSheet("font-size: 12px; color: #A1A1AA;")
-        lbl_saldo = QLabel(f"Debe actualmente: <b style='color:#EF4444;'>{self.policia.saldo_tickets_debe} tickets (S/ {self.policia.saldo_monto_debe:.2f})</b>")
+        saldo_tap = getattr(self.policia, "saldo_tapers_debe", 0)
+        lbl_saldo = QLabel(
+            f"Debe actualmente: <b style='color:#EF4444;'>{self.policia.saldo_tickets_debe} tickets"
+            f" · <span style='color:#FBBF24;'>{saldo_tap} tapers</span> (S/ {self.policia.saldo_monto_debe:.2f})</b>"
+        )
+        lbl_saldo.setWordWrap(True)
         
         l_info.addWidget(lbl_nom)
         l_info.addWidget(lbl_det)
@@ -77,23 +84,37 @@ class RegistrarPagoCuentaDialog(QDialog):
         self.dt_fecha.setDate(QDate.currentDate())
         layout.addWidget(self.dt_fecha)
 
-        # Cantidad de tickets pagados
-        lbl_cant = QLabel("Tickets que Cancela / Paga:")
+        # Cantidad de tickets y tapers pagados
+        lbl_cant = QLabel("Tickets y/o Tapers que Cancela / Paga:")
         layout.addWidget(lbl_cant)
-        
+
         row_tk = QHBoxLayout()
         self.spn_tickets = QSpinBox()
-        self.spn_tickets.setRange(1, 9999)
-        val_ini = self.policia.saldo_tickets_debe if self.policia.saldo_tickets_debe > 0 else 1
+        self.spn_tickets.setRange(0, 9999)
+        saldo_tap_deb = getattr(self.policia, "saldo_tapers_debe", 0)
+        if self.policia.saldo_tickets_debe > 0:
+            val_ini = self.policia.saldo_tickets_debe
+        elif saldo_tap_deb > 0:
+            val_ini = 0
+        else:
+            val_ini = 1
         self.spn_tickets.setValue(val_ini)
+        self.spn_tickets.setSuffix(" tk")
         self.spn_tickets.valueChanged.connect(self._recalc_monto)
         row_tk.addWidget(self.spn_tickets, 2)
+
+        self.spn_tapers = QSpinBox()
+        self.spn_tapers.setRange(0, 9999)
+        self.spn_tapers.setSuffix(" tap")
+        self.spn_tapers.setValue(max(0, int(saldo_tap_deb or 0)))
+        self.spn_tapers.valueChanged.connect(self._recalc_monto)
+        row_tk.addWidget(self.spn_tapers, 2)
 
         btn_todo = QPushButton("Pagar Deuda Total")
         btn_todo.setCursor(Qt.PointingHandCursor)
         btn_todo.setStyleSheet("background-color: #27272A; color: #E4E4E7; border-radius: 6px; padding: 6px 12px; font-weight: bold;")
         btn_todo.clicked.connect(self._pagar_todo)
-        row_tk.addWidget(btn_todo, 1)
+        row_tk.addWidget(btn_todo, 2)
         layout.addLayout(row_tk)
 
         # Monto pagado
@@ -102,7 +123,11 @@ class RegistrarPagoCuentaDialog(QDialog):
         self.spn_total = QDoubleSpinBox()
         self.spn_total.setRange(0.0, 999999.0)
         self.spn_total.setPrefix("S/ ")
-        self.spn_total.setValue(round(self.spn_tickets.value() * self.precio_defecto, 2))
+        self.spn_total.setValue(round(
+            self.spn_tickets.value() * self.precio_defecto
+            + self.spn_tapers.value() * self.precio_taper_defecto,
+            2,
+        ))
         layout.addWidget(self.spn_total)
 
         # Medio de pago
@@ -149,8 +174,11 @@ class RegistrarPagoCuentaDialog(QDialog):
             if d.isValid():
                 self.dt_fecha.setDate(d)
             self.spn_tickets.blockSignals(True)
-            self.spn_tickets.setValue(max(1, int(self.movimiento.cantidad_tickets or 1)))
+            self.spn_tapers.blockSignals(True)
+            self.spn_tickets.setValue(max(0, int(self.movimiento.cantidad_tickets or 0)))
+            self.spn_tapers.setValue(max(0, int(getattr(self.movimiento, "cantidad_tapers", 0) or 0)))
             self.spn_tickets.blockSignals(False)
+            self.spn_tapers.blockSignals(False)
             self.spn_total.setValue(float(self.movimiento.monto_total or 0.0))
             if self.movimiento.medio_pago:
                 idx = self.cmb_medio.findText(self.movimiento.medio_pago)
@@ -158,28 +186,46 @@ class RegistrarPagoCuentaDialog(QDialog):
                     self.cmb_medio.setCurrentIndex(idx)
             self.txt_obs.setText(self.movimiento.observacion or "")
 
-        self.spn_tickets.setFocus()
-        self.spn_tickets.selectAll()
+        if self.spn_tickets.value() == 0 and self.spn_tapers.value() > 0:
+            self.spn_tapers.setFocus()
+            self.spn_tapers.selectAll()
+        else:
+            self.spn_tickets.setFocus()
+            self.spn_tickets.selectAll()
 
     def _commit_inputs(self):
         self.spn_tickets.interpretText()
+        self.spn_tapers.interpretText()
         self.spn_total.interpretText()
 
-    def _recalc_monto(self, val: int):
-        self.spn_total.setValue(round(val * self.precio_defecto, 2))
+    def _recalc_monto(self, _val: int = 0):
+        self.spn_tickets.interpretText()
+        self.spn_tapers.interpretText()
+        self.spn_total.setValue(round(
+            self.spn_tickets.value() * self.precio_defecto
+            + self.spn_tapers.value() * self.precio_taper_defecto,
+            2,
+        ))
 
     def _pagar_todo(self):
         deb = self.policia.saldo_tickets_debe
-        if deb > 0:
-            self.spn_tickets.setValue(deb)
+        deb_tap = max(0, int(getattr(self.policia, "saldo_tapers_debe", 0) or 0))
+        if deb > 0 or deb_tap > 0:
+            self.spn_tickets.blockSignals(True)
+            self.spn_tapers.blockSignals(True)
+            self.spn_tickets.setValue(max(0, deb))
+            self.spn_tapers.setValue(deb_tap)
+            self.spn_tickets.blockSignals(False)
+            self.spn_tapers.blockSignals(False)
             self.spn_total.setValue(self.policia.saldo_monto_debe)
         else:
             self.spn_tickets.setValue(1)
+            self.spn_tapers.setValue(0)
 
     def _guardar(self):
         self._commit_inputs()
-        if self.spn_tickets.value() <= 0 and self.spn_total.value() <= 0:
-            QMessageBox.warning(self, "Validación", "Debe ingresar tickets o monto pagado.")
+        if self.spn_tickets.value() <= 0 and self.spn_tapers.value() <= 0 and self.spn_total.value() <= 0:
+            QMessageBox.warning(self, "Validación", "Debe ingresar tickets, tapers o monto pagado.")
             return
         if self.movimiento and len(self.txt_motivo.text().strip()) < 3:
             QMessageBox.warning(self, "Motivo Obligatorio", "Ingrese un motivo descriptivo (mínimo 3 caracteres) para modificar este pago.")
@@ -192,6 +238,7 @@ class RegistrarPagoCuentaDialog(QDialog):
         return {
             "fecha": self.dt_fecha.date().toString("yyyy-MM-dd"),
             "cantidad_tickets": self.spn_tickets.value(),
+            "cantidad_tapers": self.spn_tapers.value(),
             "monto_total": self.spn_total.value(),
             "medio_pago": self.cmb_medio.currentText(),
             "observacion": self.txt_obs.text().strip() or None,

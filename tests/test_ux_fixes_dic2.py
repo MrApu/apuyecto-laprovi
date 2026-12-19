@@ -211,7 +211,7 @@ def test_cobranzas_editar_debe_y_pago_pero_historial_inmutable():
     # Verificar que CobranzasPanel tiene columna Editar (✏️) pero HistorialCobranzasDialog NO tiene editar ni borrar
     v_cal = CalendarioView()
     v_cal._set_view_mode(3)
-    assert v_cal.cobranzas_panel.tbl_historial.columnCount() == 6
+    assert v_cal.cobranzas_panel.tbl_historial.columnCount() == 7
     assert any("✏️" in b.text() for b in v_cal.cobranzas_panel.tbl_historial.findChildren(QPushButton))
 
     dlg_hist = HistorialCobranzasDialog(cuenta_service=cuenta_svc)

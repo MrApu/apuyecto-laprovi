@@ -26,23 +26,28 @@ class CuentaTicketService:
         monto_total: Optional[float] = None,
         observacion: Optional[str] = None,
         usuario: str = "USUARIO",
-        rol: str = "PERSONAL"
+        rol: str = "PERSONAL",
+        cantidad_tapers: int = 0,
+        precio_taper: float = 1.0,
     ) -> Tuple[bool, str, Optional[int]]:
-        if cantidad_tickets <= 0:
-            return False, "La cantidad de tickets debe ser mayor a 0.", None
+        cant_tk = max(0, int(cantidad_tickets or 0))
+        cant_tap = max(0, int(cantidad_tapers or 0))
+        if cant_tk <= 0 and cant_tap <= 0:
+            return False, "La cantidad de tickets o tapers debe ser mayor a 0.", None
 
         policia = self.policia_repo.get_by_id(policia_id)
         if not policia:
             return False, "El policía seleccionado no existe.", None
 
         if monto_total is None or monto_total <= 0:
-            monto_total = round(cantidad_tickets * precio_unitario, 2)
+            monto_total = round(cant_tk * precio_unitario + cant_tap * precio_taper, 2)
 
         mov = MovimientoTicket(
             policia_id=policia_id,
             fecha=fecha,
             tipo_movimiento="DEBE",
-            cantidad_tickets=cantidad_tickets,
+            cantidad_tickets=cant_tk,
+            cantidad_tapers=cant_tap,
             precio_unitario=precio_unitario,
             monto_total=monto_total,
             medio_pago=None,
@@ -51,6 +56,13 @@ class CuentaTicketService:
         )
         mov_id = self.repo.registrar_movimiento(mov)
 
+        det_items = []
+        if cant_tk > 0:
+            det_items.append(f"{cant_tk} tickets")
+        if cant_tap > 0:
+            det_items.append(f"{cant_tap} tapers")
+        resumen_items = " + ".join(det_items)
+
         self.audit_repo.registrar(
             accion="REGISTRAR_DEUDA_TICKETS",
             entidad="policias_cuentas_tickets",
@@ -58,13 +70,13 @@ class CuentaTicketService:
             rol=rol,
             datos_nuevos={
                 "policia_id": policia_id, "fecha": fecha, "tipo": "DEBE",
-                "cantidad_tickets": cantidad_tickets, "monto_total": monto_total,
-                "observacion": observacion
+                "cantidad_tickets": cant_tk, "cantidad_tapers": cant_tap,
+                "monto_total": monto_total, "observacion": observacion
             },
-            detalles=f"Policía: {policia.apellidos}, {policia.nombres} ({policia.codigo}) DEBE {cantidad_tickets} tickets (S/ {monto_total:.2f}) en fecha {fecha}.",
+            detalles=f"Policía: {policia.apellidos}, {policia.nombres} ({policia.codigo}) DEBE {resumen_items} (S/ {monto_total:.2f}) en fecha {fecha}.",
             usuario=usuario
         )
-        return True, f"Deuda de {cantidad_tickets} tickets (S/ {monto_total:.2f}) registrada a {policia.apellidos}.", mov_id
+        return True, f"Deuda de {resumen_items} (S/ {monto_total:.2f}) registrada a {policia.apellidos}.", mov_id
 
     def registrar_pago(
         self,
@@ -75,22 +87,26 @@ class CuentaTicketService:
         medio_pago: str = "EFECTIVO",
         observacion: Optional[str] = None,
         usuario: str = "USUARIO",
-        rol: str = "PERSONAL"
+        rol: str = "PERSONAL",
+        cantidad_tapers: int = 0,
     ) -> Tuple[bool, str, Optional[int]]:
-        if cantidad_tickets <= 0 and monto_total <= 0:
-            return False, "Debe ingresar al menos tickets pagados o monto.", None
+        cant_tk = max(0, int(cantidad_tickets or 0))
+        cant_tap = max(0, int(cantidad_tapers or 0))
+        if cant_tk <= 0 and cant_tap <= 0 and (monto_total or 0) <= 0:
+            return False, "Debe ingresar al menos tickets, tapers pagados o monto.", None
 
         policia = self.policia_repo.get_by_id(policia_id)
         if not policia:
             return False, "El policía seleccionado no existe.", None
 
-        precio_unitario = round(monto_total / cantidad_tickets, 2) if cantidad_tickets > 0 else 12.0
+        precio_unitario = round(monto_total / cant_tk, 2) if cant_tk > 0 else 12.0
 
         mov = MovimientoTicket(
             policia_id=policia_id,
             fecha=fecha,
             tipo_movimiento="PAGO",
-            cantidad_tickets=cantidad_tickets,
+            cantidad_tickets=cant_tk,
+            cantidad_tapers=cant_tap,
             precio_unitario=precio_unitario,
             monto_total=monto_total,
             medio_pago=medio_pago,
@@ -99,6 +115,13 @@ class CuentaTicketService:
         )
         mov_id = self.repo.registrar_movimiento(mov)
 
+        det_items = []
+        if cant_tk > 0:
+            det_items.append(f"{cant_tk} tickets")
+        if cant_tap > 0:
+            det_items.append(f"{cant_tap} tapers")
+        resumen_items = " + ".join(det_items) if det_items else "abono"
+
         self.audit_repo.registrar(
             accion="REGISTRAR_PAGO_TICKETS",
             entidad="policias_cuentas_tickets",
@@ -106,13 +129,13 @@ class CuentaTicketService:
             rol=rol,
             datos_nuevos={
                 "policia_id": policia_id, "fecha": fecha, "tipo": "PAGO",
-                "cantidad_tickets": cantidad_tickets, "monto_total": monto_total,
-                "medio_pago": medio_pago, "observacion": observacion
+                "cantidad_tickets": cant_tk, "cantidad_tapers": cant_tap,
+                "monto_total": monto_total, "medio_pago": medio_pago, "observacion": observacion
             },
-            detalles=f"Policía: {policia.apellidos}, {policia.nombres} ({policia.codigo}) PAGÓ {cantidad_tickets} tickets (S/ {monto_total:.2f}) vía {medio_pago}.",
+            detalles=f"Policía: {policia.apellidos}, {policia.nombres} ({policia.codigo}) PAGÓ {resumen_items} (S/ {monto_total:.2f}) vía {medio_pago}.",
             usuario=usuario
         )
-        return True, f"Pago de {cantidad_tickets} tickets (S/ {monto_total:.2f}) registrado con éxito.", mov_id
+        return True, f"Pago de {resumen_items} (S/ {monto_total:.2f}) registrado con éxito.", mov_id
 
     def eliminar_movimiento(self, mov_id: int, usuario: str = "USUARIO", rol: str = "ADMINISTRADOR", motivo: Optional[str] = None) -> Tuple[bool, str]:
         mov = self.repo.get_by_id(mov_id)
@@ -146,7 +169,9 @@ class CuentaTicketService:
         observacion: Optional[str] = None,
         usuario: str = "USUARIO",
         rol: str = "ENCARGADO",
-        motivo: Optional[str] = None
+        motivo: Optional[str] = None,
+        cantidad_tapers: Optional[int] = None,
+        precio_taper: float = 1.0,
     ) -> Tuple[bool, str]:
         mov_actual = self.repo.get_by_id(mov_id)
         if not mov_actual:
@@ -154,23 +179,29 @@ class CuentaTicketService:
         if mov_actual.estado == "ANULADO":
             return False, "No se puede editar un movimiento que ya fue ANULADO."
 
+        cant_tk = max(0, int(cantidad_tickets or 0))
+        cant_tap = max(
+            0,
+            int(mov_actual.cantidad_tapers or 0) if cantidad_tapers is None else int(cantidad_tapers or 0),
+        )
+
         if mov_actual.tipo_movimiento == "DEBE":
-            if cantidad_tickets <= 0:
-                return False, "La cantidad de tickets debe ser mayor a 0."
+            if cant_tk <= 0 and cant_tap <= 0:
+                return False, "La cantidad de tickets o tapers debe ser mayor a 0."
             if monto_total is None or monto_total <= 0:
-                monto_calc = round(cantidad_tickets * precio_unitario, 2)
+                monto_calc = round(cant_tk * precio_unitario + cant_tap * precio_taper, 2)
             else:
                 monto_calc = round(monto_total, 2)
-            precio_eff = precio_unitario if precio_unitario > 0 else round(monto_calc / cantidad_tickets, 2)
+            precio_eff = precio_unitario if precio_unitario > 0 else (round(monto_calc / cant_tk, 2) if cant_tk > 0 else 12.0)
             medio_eff = None
         else:
-            if cantidad_tickets <= 0 and (monto_total is None or monto_total <= 0):
-                return False, "Debe ingresar al menos tickets pagados o monto."
+            if cant_tk <= 0 and cant_tap <= 0 and (monto_total is None or monto_total <= 0):
+                return False, "Debe ingresar al menos tickets, tapers pagados o monto."
             if monto_total is None or monto_total <= 0:
-                monto_calc = round(cantidad_tickets * precio_unitario, 2)
+                monto_calc = round(cant_tk * precio_unitario + cant_tap * precio_taper, 2)
             else:
                 monto_calc = round(monto_total, 2)
-            precio_eff = round(monto_calc / cantidad_tickets, 2) if cantidad_tickets > 0 else precio_unitario
+            precio_eff = round(monto_calc / cant_tk, 2) if cant_tk > 0 else precio_unitario
             medio_eff = medio_pago or mov_actual.medio_pago or "EFECTIVO"
 
         motivo_final = (motivo or "").strip() or "Corrección administrativa"
@@ -179,6 +210,7 @@ class CuentaTicketService:
             "fecha": mov_actual.fecha,
             "tipo_movimiento": mov_actual.tipo_movimiento,
             "cantidad_tickets": mov_actual.cantidad_tickets,
+            "cantidad_tapers": getattr(mov_actual, "cantidad_tapers", 0),
             "monto_total": mov_actual.monto_total,
             "medio_pago": mov_actual.medio_pago,
             "observacion": mov_actual.observacion,
@@ -189,7 +221,8 @@ class CuentaTicketService:
             policia_id=mov_actual.policia_id,
             fecha=fecha,
             tipo_movimiento=mov_actual.tipo_movimiento,
-            cantidad_tickets=cantidad_tickets,
+            cantidad_tickets=cant_tk,
+            cantidad_tapers=cant_tap,
             precio_unitario=precio_eff,
             monto_total=monto_calc,
             medio_pago=medio_eff,
@@ -202,7 +235,8 @@ class CuentaTicketService:
         despues = {
             "fecha": fecha,
             "tipo_movimiento": mov_actual.tipo_movimiento,
-            "cantidad_tickets": cantidad_tickets,
+            "cantidad_tickets": cant_tk,
+            "cantidad_tapers": cant_tap,
             "monto_total": monto_calc,
             "medio_pago": medio_eff,
             "observacion": observacion,
@@ -218,12 +252,12 @@ class CuentaTicketService:
             datos_nuevos=despues,
             detalles=(
                 f"Editado movimiento {mov_actual.tipo_movimiento} #{mov_id} (Policía ID {mov_actual.policia_id}): "
-                f"antes {mov_actual.cantidad_tickets} tk (S/ {mov_actual.monto_total:.2f}) en {mov_actual.fecha}; "
-                f"ahora {cantidad_tickets} tk (S/ {monto_calc:.2f}) en {fecha}. Motivo: {motivo_final}"
+                f"antes {mov_actual.cantidad_tickets} tk / {getattr(mov_actual, 'cantidad_tapers', 0)} tap (S/ {mov_actual.monto_total:.2f}) en {mov_actual.fecha}; "
+                f"ahora {cant_tk} tk / {cant_tap} tap (S/ {monto_calc:.2f}) en {fecha}. Motivo: {motivo_final}"
             ),
             usuario=usuario
         )
-        return True, f"Registro {mov_actual.tipo_movimiento} actualizado a {cantidad_tickets} tickets (S/ {monto_calc:.2f})."
+        return True, f"Registro {mov_actual.tipo_movimiento} actualizado ({cant_tk} tk, {cant_tap} tap — S/ {monto_calc:.2f})."
 
     def anular_movimiento(
         self,
@@ -320,12 +354,14 @@ class CuentaTicketService:
 
         debes_por_pol: Dict[int, List[MovimientoTicket]] = {}
         pagos_tk_por_pol: Dict[int, int] = {}
+        pagos_tap_por_pol: Dict[int, int] = {}
         pagos_monto_por_pol: Dict[int, float] = {}
 
         for m in todos_asc:
             pid = m.policia_id
             if m.tipo_movimiento == "PAGO":
                 pagos_tk_por_pol[pid] = pagos_tk_por_pol.get(pid, 0) + (m.cantidad_tickets or 0)
+                pagos_tap_por_pol[pid] = pagos_tap_por_pol.get(pid, 0) + (getattr(m, "cantidad_tapers", 0) or 0)
                 pagos_monto_por_pol[pid] = round(pagos_monto_por_pol.get(pid, 0.0) + (m.monto_total or 0.0), 2)
             else:
                 debes_por_pol.setdefault(pid, []).append(m)
@@ -334,29 +370,45 @@ class CuentaTicketService:
 
         for pid, debe_list in debes_por_pol.items():
             tot_debe_tk = sum(d.cantidad_tickets or 0 for d in debe_list)
+            tot_debe_tap = sum(getattr(d, "cantidad_tapers", 0) or 0 for d in debe_list)
             tot_debe_monto = sum(d.monto_total or 0.0 for d in debe_list)
             pagado_tk_rem = pagos_tk_por_pol.get(pid, 0)
+            pagado_tap_rem = pagos_tap_por_pol.get(pid, 0)
             pagado_monto_rem = pagos_monto_por_pol.get(pid, 0.0)
 
-            if pagado_tk_rem >= tot_debe_tk or (tot_debe_monto > 0 and pagado_monto_rem >= tot_debe_monto - 0.01):
+            all_tk_paid = pagado_tk_rem >= tot_debe_tk
+            all_tap_paid = pagado_tap_rem >= tot_debe_tap
+            cash_paid_only = (tot_debe_tap == 0 and tot_debe_monto > 0 and pagado_monto_rem >= tot_debe_monto - 0.01)
+            if (all_tk_paid and all_tap_paid) or cash_paid_only:
                 continue
 
             for m in debe_list:
                 cant = m.cantidad_tickets or 0
+                cant_tap = getattr(m, "cantidad_tapers", 0) or 0
                 monto = m.monto_total or 0.0
-                if pagado_tk_rem >= cant:
+                if pagado_tk_rem >= cant and pagado_tap_rem >= cant_tap:
                     pagado_tk_rem -= cant
+                    pagado_tap_rem -= cant_tap
                     pagado_monto_rem = max(0.0, round(pagado_monto_rem - monto, 2))
                     continue
 
-                rem_tk = cant - pagado_tk_rem
-                if monto > 0 and cant > 0:
-                    precio_eff = monto / cant
-                    rem_monto = round(rem_tk * precio_eff, 2)
+                used_tk = min(cant, pagado_tk_rem)
+                used_tap = min(cant_tap, pagado_tap_rem)
+                rem_tk = max(0, cant - used_tk)
+                rem_tap = max(0, cant_tap - used_tap)
+                pagado_tk_rem = max(0, pagado_tk_rem - used_tk)
+                pagado_tap_rem = max(0, pagado_tap_rem - used_tap)
+
+                tot_items = cant + cant_tap
+                rem_items = rem_tk + rem_tap
+                if monto > 0 and tot_items > 0:
+                    if cant_tap == 0 and cant > 0:
+                        rem_monto = round(rem_tk * (monto / cant), 2)
+                    else:
+                        rem_monto = round(monto * (rem_items / tot_items), 2)
                 else:
                     rem_monto = max(0.0, round(monto - pagado_monto_rem, 2))
-                pagado_tk_rem = 0
-                pagado_monto_rem = 0.0
+                pagado_monto_rem = max(0.0, round(pagado_monto_rem - (monto - rem_monto), 2))
 
                 f = m.fecha
                 if fecha_desde and f < fecha_desde:
@@ -370,6 +422,8 @@ class CuentaTicketService:
                     "nombre": m.policia_nombre_completo,
                     "tickets": rem_tk,
                     "tickets_original": cant,
+                    "tapers": rem_tap,
+                    "tapers_original": cant_tap,
                     "monto": rem_monto,
                     "medio": "PENDIENTE",
                     "obs": m.observacion or ""

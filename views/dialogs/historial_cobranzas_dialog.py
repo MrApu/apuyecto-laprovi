@@ -158,7 +158,7 @@ class HistorialCobranzasDialog(QDialog):
         self.table = QTableWidget()
         headers = [
             "Fecha Mov.", "Tipo", "Código", "Policía / Efectivo", "Área",
-            "Tickets", "Monto (S/)", "Medio Pago", "Estado", "Observación / Motivo", "Registrado el"
+            "Tickets", "Tapers", "Monto (S/)", "Medio Pago", "Estado", "Observación / Motivo", "Registrado el"
         ]
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
@@ -171,8 +171,9 @@ class HistorialCobranzasDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(9, QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(10, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(9, QHeaderView.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(10, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(11, QHeaderView.ResizeToContents)
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -252,25 +253,33 @@ class HistorialCobranzasDialog(QDialog):
             it_tk.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.table.setItem(r, 5, it_tk)
 
+            cant_tap = int(getattr(m, "cantidad_tapers", 0) or 0)
+            it_tap = QTableWidgetItem(f"{cant_tap} tap" if cant_tap > 0 else "0")
+            it_tap.setTextAlignment(Qt.AlignCenter)
+            if cant_tap > 0:
+                it_tap.setForeground(QColor("#FBBF24"))
+                it_tap.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            self.table.setItem(r, 6, it_tap)
+
             it_mo = QTableWidgetItem(f"S/ {m.monto_total:,.2f}")
             it_mo.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.table.setItem(r, 6, it_mo)
+            self.table.setItem(r, 7, it_mo)
 
             medio = "-" if es_debe else (m.medio_pago or "EFECTIVO")
-            self.table.setItem(r, 7, QTableWidgetItem(medio))
+            self.table.setItem(r, 8, QTableWidgetItem(medio))
 
             it_est = QTableWidgetItem("⛔ ANULADO" if es_anulado else "✅ ACTIVO")
             it_est.setTextAlignment(Qt.AlignCenter)
             it_est.setForeground(QColor("#F87171") if es_anulado else QColor("#10B981"))
-            self.table.setItem(r, 8, it_est)
+            self.table.setItem(r, 9, it_est)
 
             obs_parts = [m.observacion] if m.observacion else []
             if es_anulado and m.motivo_anulacion:
                 obs_parts.append(f"Motivo anulación: {m.motivo_anulacion}")
             elif m.motivo_modificacion:
                 obs_parts.append(f"Editado: {m.motivo_modificacion}")
-            self.table.setItem(r, 9, QTableWidgetItem(" | ".join(obs_parts) or "-"))
-            self.table.setItem(r, 10, QTableWidgetItem(m.fecha_registro or "-"))
+            self.table.setItem(r, 10, QTableWidgetItem(" | ".join(obs_parts) or "-"))
+            self.table.setItem(r, 11, QTableWidgetItem(m.fecha_registro or "-"))
 
         self.lbl_tot_reg.setText(f"{len(self.movimientos)} movimientos")
         self.lbl_tot_debe.setText(f"{debe_tk} tk (S/ {debe_m:,.2f})")
@@ -280,7 +289,9 @@ class HistorialCobranzasDialog(QDialog):
         lines = ["📜 *HISTORIAL PERMANENTE DE DEUDAS Y PAGOS PNP — LA PROVINCIAL*"]
         for m in self.movimientos[:40]:
             tag = "🔴 DEBE" if m.tipo_movimiento == "DEBE" else f"🟢 PAGÓ ({m.medio_pago or 'EFECTIVO'})"
-            lines.append(f"• {m.fecha} | {tag} | {m.policia_nombre_completo}: {m.cantidad_tickets} tk (S/ {m.monto_total:.2f})")
+            cant_tap = int(getattr(m, "cantidad_tapers", 0) or 0)
+            tap_txt = f" + {cant_tap} tap" if cant_tap > 0 else ""
+            lines.append(f"• {m.fecha} | {tag} | {m.policia_nombre_completo}: {m.cantidad_tickets} tk{tap_txt} (S/ {m.monto_total:.2f})")
         if len(self.movimientos) > 40:
             lines.append(f"... y {len(self.movimientos) - 40} registros más.")
         QApplication.clipboard().setText("\n".join(lines))

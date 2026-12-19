@@ -1,0 +1,349 @@
+import os
+import sqlite3
+import pytest
+from PySide6.QtWidgets import QApplication, QTableWidget
+
+from database.connection import DatabaseManager
+from database.migrations import run_v2_migrations
+from models.policia import Policia
+from models.vale_impreso import ValeImpreso, ItemBloqueImpresion, formatear_codigo_blp
+from repositories.policia_repository import PoliciaRepository
+from repositories.vale_repository import ValeRepository
+from repositories.vale_policia_repository import ValePoliciaRepository
+from services.cuenta_ticket_service import CuentaTicketService
+from services.vale_impreso_service import ValeImpresoService
+from services.thermal_printer_service import (
+    ThermalPrinterService,
+    ThermalPrinterConfig,
+    ESC_INIT,
+    GS_CUT_PARTIAL_FEED,
+    formatear_ticket_texto,
+    generar_escpos_ticket,
+    resolver_impresora_objetivo,
+)
+
+
+@pytest.fixture
+def qapp():
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([])
+    return app
+
+
+@pytest.fixture
+def isolated_db(tmp_path, monkeypatch):
+    db_file = tmp_path / "test_impresion_tapers.db"
+    monkeypatch.setenv("CONTROL_POLICIAL_DB", str(db_file))
+    DatabaseManager._instance = None
+    db = DatabaseManager.get_instance()
+    yield db
+    DatabaseManager._instance = None
+
+
+def _seed_policias(db: DatabaseManager):
+    repo = PoliciaRepository(db)
+    p1 = repo.create(Policia(codigo="PNP001", apellidos="PEREZ LOPEZ", nombres="JUAN CARLOS", area="COMISARIA"))
+    p2 = repo.create(Policia(codigo="PNP002", apellidos="GOMEZ RUIZ", nombres="MARIA ELENA", area="TRANSITO"))
+    return p1, p2
+
+
+def test_migracion_agrega_vales_impresos_y_cantidad_tapers(tmp_path):
+    """Una BD previa a vales_impresos y cantidad_tapers migra conservando deudas previas."""
+    from pathlib import Path
+    schema_sql = Path("database/schema.sql").read_text(encoding="utf-8")
+    # Simula un esquema previo: sin tabla vales_impresos y con tabla policias_cuentas_tickets sin cantidad_tapers
+    idx_cut = schema_sql.find("CREATE TABLE IF NOT EXISTS vales_impresos")
+    assert idx_cut > 0
+    legacy_sql = schema_sql[:idx_cut] + """
+    CREATE TABLE IF NOT EXISTS policias_cuentas_tickets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        policia_id INTEGER NOT NULL,
+        fecha TEXT NOT NULL,
+        tipo_movimiento TEXT NOT NULL CHECK (tipo_movimiento IN ('DEBE', 'PAGO')),
+        cantidad_tickets INTEGER NOT NULL CHECK (cantidad_tickets > 0),
+        precio_unitario REAL NOT NULL DEFAULT 12.0 CHECK (precio_unitario >= 0),
+        monto_total REAL NOT NULL DEFAULT 0.0 CHECK (monto_total >= 0),
+        medio_pago TEXT DEFAULT 'EFECTIVO',
+        observacion TEXT,
+        estado TEXT NOT NULL DEFAULT 'ACTIVO' CHECK (estado IN ('ACTIVO', 'ANULADO')),
+        motivo_anulacion TEXT,
+        creado_por TEXT DEFAULT 'USUARIO',
+        modificado_por TEXT,
+        motivo_modificacion TEXT,
+        fecha_modificacion TEXT,
+        fecha_registro TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    """
+
+    legacy_db = tmp_path / "legacy_before_tapers.db"
+    conn = sqlite3.connect(legacy_db)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(legacy_sql)
+    conn.execute("INSERT INTO policias (id, codigo, apellidos, nombres, area) VALUES (1, 'PNP10', 'RUIZ', 'CARLOS', 'PATRULLA')")
+    conn.execute(
+        "INSERT INTO policias_cuentas_tickets (policia_id, fecha, tipo_movimiento, cantidad_tickets, precio_unitario, monto_total) "
+        "VALUES (1, '2026-12-10', 'DEBE', 2, 12.0, 24.0)"
+    )
+    conn.commit()
+
+    run_v2_migrations(conn)
+
+    # Verifica tabla vales_impresos creada y columna cantidad_tapers agregada
+    tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    assert "vales_impresos" in tbls
+
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(policias_cuentas_tickets)").fetchall()}
+    assert "cantidad_tapers" in cols
+
+    # Verifica que se preservó el registro previo
+    prev = conn.execute("SELECT cantidad_tickets, cantidad_tapers FROM policias_cuentas_tickets WHERE policia_id=1").fetchone()
+    assert prev["cantidad_tickets"] == 2
+    assert prev["cantidad_tapers"] == 0
+
+    # Verifica que ahora permite solo taper (cantidad_tickets = 0, cantidad_tapers = 1)
+    conn.execute(
+        "INSERT INTO policias_cuentas_tickets (policia_id, fecha, tipo_movimiento, cantidad_tickets, cantidad_tapers, precio_unitario, monto_total) "
+        "VALUES (1, '2026-12-18', 'DEBE', 0, 1, 0.0, 1.0)"
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_deudores_tapers_y_pagos_fifo(isolated_db, qapp):
+    """La zona de deudores controla tapers pendientes del día y los descuenta al pagar."""
+    p1_id, p2_id = _seed_policias(isolated_db)
+    svc = CuentaTicketService()
+
+    # p1 debe solo 2 tapers del día (0 tickets)
+    ok, msg, _ = svc.registrar_deuda(
+        policia_id=p1_id,
+        fecha="2026-12-18",
+        cantidad_tickets=0,
+        cantidad_tapers=2,
+        precio_unitario=12.0,
+        monto_total=2.0,
+        observacion="Llevó 2 tapers al local",
+        usuario="caja1",
+    )
+    assert ok, msg
+
+    # p2 debe 1 ticket + 1 taper
+    ok2, msg2, _ = svc.registrar_deuda(
+        policia_id=p2_id,
+        fecha="2026-12-18",
+        cantidad_tickets=1,
+        cantidad_tapers=1,
+        precio_unitario=12.0,
+        monto_total=13.0,
+        usuario="caja1",
+    )
+    assert ok2, msg2
+
+    deudores = svc.get_deudores_activos()
+    assert len(deudores) == 2
+    d1 = next(d for d in deudores if d.policia_id == p1_id)
+    assert d1.saldo_tickets_debe == 0
+    assert d1.saldo_tapers_debe == 2
+    assert d1.estado == "DEBE"
+
+    d2 = next(d for d in deudores if d.policia_id == p2_id)
+    assert d2.saldo_tickets_debe == 1
+    assert d2.saldo_tapers_debe == 1
+
+    # Calendario FIFO por fecha muestra tapers pendientes del día 2026-12-18
+    pend_map = svc.get_deudas_pendientes_por_fecha("2026-12")
+    assert len(pend_map["2026-12-18"]) == 2
+    item_p1 = next(x for x in pend_map["2026-12-18"] if x["policia_id"] == p1_id)
+    assert item_p1["tickets"] == 0
+    assert item_p1["tapers"] == 2
+
+    # p1 paga sus 2 tapers otro día -> sale de deudores activos y del día en calendario
+    ok_p, msg_p, _ = svc.registrar_pago(
+        policia_id=p1_id,
+        fecha="2026-12-19",
+        cantidad_tickets=0,
+        cantidad_tapers=2,
+        monto_total=2.0,
+        medio_pago="YAPE",
+        usuario="caja1",
+    )
+    assert ok_p, msg_p
+
+    deudores_despues = svc.get_deudores_activos()
+    assert [d.policia_id for d in deudores_despues] == [p2_id]
+
+    pend_despues = svc.get_deudas_pendientes_por_fecha("2026-12")
+    assert [x["policia_id"] for x in pend_despues["2026-12-18"]] == [p2_id]
+
+    # Verificar diálogo Solo Taper y Panel Cobranzas en Qt
+    from views.dialogs.registrar_deuda_ticket_dialog import RegistrarDeudaTicketDialog
+    from views.components.cobranzas_panel import CobranzasPanel
+
+    cta_p2 = next(c for c in svc.get_resumen_cuentas() if c.policia_id == p2_id)
+    dlg = RegistrarDeudaTicketDialog(cta_p2, tickets_inicial=0, tapers_inicial=1, precio_taper_defecto=1.5)
+    data_dlg = dlg.get_data()
+    assert data_dlg["cantidad_tickets"] == 0
+    assert data_dlg["cantidad_tapers"] == 1
+    assert data_dlg["monto_total"] == 1.5
+
+    panel = CobranzasPanel(cuenta_service=svc)
+    panel.cargar_datos()
+    assert panel.lbl_kpi_tapers_debe.text() == "1 tapers (1 pol.)"
+    assert panel.tbl_policias.columnCount() == 9
+
+
+def test_escpos_formato_y_corte_individual(monkeypatch):
+    """Genera el formato COMANDA desde BLP-000001 con apellidos, corte ESC/POS y 1 job por vale."""
+    assert formatear_codigo_blp(1) == "BLP-000001"
+    assert formatear_codigo_blp(42) == "BLP-000042"
+
+    v = ValeImpreso(
+        codigo="BLP-000001",
+        correlativo=1,
+        apellidos_impresos="PEREZ LOPEZ",
+        atiende="CAJA 1",
+        fecha_emision="2026-12-18",
+        hora_emision="14:03",
+        fecha_valido_hasta="2027-01-17",
+    )
+    texto = "\n".join(formatear_ticket_texto(v, width_chars=48))
+    assert "COMANDA" in texto
+    assert "Codigo: BLP-000001" in texto
+    assert "Policia: PEREZ LOPEZ" in texto
+    assert "Atiende: CAJA 1" in texto
+    assert "Fecha: 18-12-26 02:03 p. m." in texto
+    assert "1   VALE POLICIAL :" in texto
+    assert "VALIDO HASTA EL" in texto
+    assert "17/01/27" in texto
+
+    payload = generar_escpos_ticket(v)
+    assert payload.startswith(ESC_INIT)
+    assert b"BLP-000001" in payload
+    assert b"PEREZ LOPEZ" in payload
+    assert payload.endswith(GS_CUT_PARTIAL_FEED)
+
+    # Auto-detección de impresora Xprinter simulada
+    monkeypatch.setattr(
+        "services.thermal_printer_service.listar_impresoras",
+        lambda: [
+            {"name": "Microsoft Print to PDF", "is_default": True, "is_thermal": False},
+            {"name": "Xprinter XP-Q801K 80mm", "is_default": False, "is_thermal": True},
+        ],
+    )
+    nombre_det, es_term, _ = resolver_impresora_objetivo("AUTO")
+    assert nombre_det == "Xprinter XP-Q801K 80mm"
+    assert es_term is True
+
+    # Envío por bloque debe emitir 1 documento RAW independiente por cada vale (corte individual)
+    enviados = []
+
+    def fake_raw(printer_name, raw_bytes, doc_name):
+        enviados.append((printer_name, raw_bytes, doc_name))
+        return True, "OK"
+
+    svc_imp = ThermalPrinterService(raw_sender=fake_raw)
+    lote = [
+        ValeImpreso(codigo=formatear_codigo_blp(i), correlativo=i, apellidos_impresos="PEREZ", fecha_emision="2026-12-18", hora_emision="10:00", fecha_valido_hasta="2027-01-17")
+        for i in range(1, 6)
+    ]
+    ok, cnt, _ = svc_imp.imprimir_lote(lote, config=ThermalPrinterConfig(printer_name="AUTO"))
+    assert ok is True
+    assert cnt == 5
+    assert len(enviados) == 5
+    assert enviados[0][0] == "Xprinter XP-Q801K 80mm"
+    assert "BLP-000001" in enviados[0][2]
+    assert "BLP-000005" in enviados[4][2]
+    assert all(p[1].endswith(GS_CUT_PARTIAL_FEED) for p in enviados)
+
+
+def test_bloque_enlaza_calendario_reimprime_y_anula(isolated_db, monkeypatch):
+    """Imprimir por bloque genera BLP-000001+, enlaza Vales Entregados, reimprime sin duplicar y revierte al anular."""
+    p1_id, p2_id = _seed_policias(isolated_db)
+    monkeypatch.setattr(
+        "services.thermal_printer_service.listar_impresoras",
+        lambda: [{"name": "POS-80 Thermal", "is_default": True, "is_thermal": True}],
+    )
+    trabajos = []
+    printer_svc = ThermalPrinterService(
+        raw_sender=lambda p, b, doc: (trabajos.append((p, b, doc)), (True, "OK"))[1]
+    )
+    svc = ValeImpresoService(db=isolated_db, printer_service=printer_svc)
+
+    items = [
+        ItemBloqueImpresion(policia_id=p1_id, policia_codigo="PNP001", apellidos="PEREZ LOPEZ", nombres="JUAN CARLOS", cantidad=3, tickets_por_vale=1),
+        ItemBloqueImpresion(policia_id=p2_id, policia_codigo="PNP002", apellidos="GOMEZ RUIZ", nombres="MARIA ELENA", cantidad=2, tickets_por_vale=1),
+    ]
+    ok, msg, generados = svc.generar_e_imprimir_bloque(
+        items=items,
+        fecha_emision="2026-12-18",
+        hora_emision="14:15",
+        fecha_valido_hasta="2027-01-17",
+        atiende="CAJA 1",
+        local_id="restaurante",
+        enlazar_calendario=True,
+        usuario="caja1",
+    )
+    assert ok, msg
+    assert [v.codigo for v in generados] == ["BLP-000001", "BLP-000002", "BLP-000003", "BLP-000004", "BLP-000005"]
+    assert generados[0].apellidos_impresos == "PEREZ LOPEZ"
+    assert generados[3].apellidos_impresos == "GOMEZ RUIZ"
+    assert len(trabajos) == 5
+
+    # Enlazado automáticamente a Vales Entregados (Calendario de Tickets)
+    vale_repo = ValeRepository(isolated_db)
+    vp_repo = ValePoliciaRepository(isolated_db)
+    v_dia = vale_repo.get_by_fecha("2026-12-18", "restaurante")
+    assert v_dia is not None
+    assert v_dia.vales_entregados == 5
+    movs_vp = vp_repo.get_all(mes_prefijo="2026-12")
+    assert sum(m.cantidad_vales for m in movs_vp) == 5
+
+    # Siguiente correlativo avanza a BLP-000006
+    assert svc.get_next_codigo() == "BLP-000006"
+
+    # Reimprimir 2 vales NO duplica correlativos ni suma al calendario
+    ok_re, _ = svc.reimprimir_vales([generados[0].id, generados[3].id], usuario="caja1")
+    assert ok_re
+    assert len(trabajos) == 7
+    assert svc.get_next_codigo() == "BLP-000006"
+    assert vale_repo.get_by_fecha("2026-12-18", "restaurante").vales_entregados == 5
+
+    # Anular 2 vales del primer efectivo descuenta exactamente 2 de Vales Entregados (queda en 3)
+    ok_an, msg_an = svc.anular_vales([generados[0].id, generados[1].id], "Error de digitación", usuario="apu")
+    assert ok_an, msg_an
+    assert vale_repo.get_by_fecha("2026-12-18", "restaurante").vales_entregados == 3
+    historial = svc.get_all()
+    anulados = [v for v in historial if v.estado == "ANULADO"]
+    assert len(anulados) == 2
+
+
+def test_impresion_vales_view_y_main_window(isolated_db, qapp):
+    """ImpresionValesView usa NoEditTriggers, previsualiza el ticket y MainWindow integra ruta 18 y readonly."""
+    _seed_policias(isolated_db)
+    from views.impresion_vales_view import ImpresionValesView
+    from views.main_window import MainWindow
+
+    view = ImpresionValesView()
+    assert view.tbl_policias.editTriggers() == QTableWidget.NoEditTriggers
+    assert view.tbl_cola.editTriggers() == QTableWidget.NoEditTriggers
+    assert view.tbl_historial.editTriggers() == QTableWidget.NoEditTriggers
+
+    # Bloqueo Guest
+    view.set_readonly_mode(True)
+    assert not view.btn_generar_imprimir.isEnabled()
+    assert not view.btn_solo_guardar.isEnabled()
+
+    view.set_readonly_mode(False)
+    assert view.btn_generar_imprimir.isEnabled()
+
+    # Seleccionar policía y verificar vista previa incluye apellido y BLP-000001
+    view.tbl_policias.selectRow(0)
+    view._actualizar_preview()
+    prev_txt = view.lbl_preview_paper.text()
+    assert "BLP-000001" in prev_txt
+    assert "COMANDA" in prev_txt
+
+    win = MainWindow()
+    assert 18 in win.nav_buttons
+    win.close()
