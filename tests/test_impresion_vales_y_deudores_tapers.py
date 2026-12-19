@@ -319,31 +319,181 @@ def test_bloque_enlaza_calendario_reimprime_y_anula(isolated_db, monkeypatch):
 
 
 def test_impresion_vales_view_y_main_window(isolated_db, qapp):
-    """ImpresionValesView usa NoEditTriggers, previsualiza el ticket y MainWindow integra ruta 18 y readonly."""
+    """ImpresionValesView simplificada: oculta lista <3 chars, sugiere apellido >=3 chars, botón refrescar, 1 intangible y sin modo/tk/obs."""
     _seed_policias(isolated_db)
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+    from services.auth_service import AuthService
+    from views.components.smart_input_helper import SmartInputHelper
     from views.impresion_vales_view import ImpresionValesView
     from views.main_window import MainWindow
 
+    SmartInputHelper.install(qapp)
+    ok_auth, _, user_caja = AuthService(db=isolated_db).authenticate_pin("caja1", "2526")
+    assert ok_auth and user_caja is not None
+    AuthService.set_active_user(user_caja, isolated_db)
+
     view = ImpresionValesView()
-    assert view.tbl_policias.editTriggers() == QTableWidget.NoEditTriggers
-    assert view.tbl_cola.editTriggers() == QTableWidget.NoEditTriggers
-    assert view.tbl_historial.editTriggers() == QTableWidget.NoEditTriggers
+    view.show()
+    qapp.processEvents()
 
-    # Bloqueo Guest
-    view.set_readonly_mode(True)
-    assert not view.btn_generar_imprimir.isEnabled()
-    assert not view.btn_solo_guardar.isEnabled()
+    try:
+        assert view.tbl_policias.editTriggers() == QTableWidget.NoEditTriggers
+        assert view.tbl_cola.editTriggers() == QTableWidget.NoEditTriggers
+        assert view.tbl_historial.editTriggers() == QTableWidget.NoEditTriggers
 
-    view.set_readonly_mode(False)
-    assert view.btn_generar_imprimir.isEnabled()
+        # Elementos eliminados según requerimientos
+        assert not hasattr(view, "cmb_driver")
+        assert not hasattr(view, "dt_emision")
+        assert not hasattr(view, "tm_emision")
+        assert not hasattr(view, "spn_tk_por_vale")
+        assert not hasattr(view, "txt_obs_lote")
+        assert not any(b.text() in ("1", "5", "10", "20") for b in view.findChildren(QPushButton))
 
-    # Seleccionar policía y verificar vista previa incluye apellido y BLP-000001
-    view.tbl_policias.selectRow(0)
-    view._actualizar_preview()
-    prev_txt = view.lbl_preview_paper.text()
-    assert "BLP-000001" in prev_txt
-    assert "COMANDA" in prev_txt
+        # 1 intangible en Cant. vales (por defecto = 1 y texto real vacío para sobrescribir directo)
+        assert view.spn_cant_pol.value() == 1
+        assert view.spn_cant_pol.lineEdit().placeholderText() == "1"
+        assert view.spn_cant_pol.lineEdit().text() == ""
+        QTest.mouseClick(view.spn_cant_pol.lineEdit(), Qt.LeftButton)
+        qapp.processEvents()
+        QTest.keyClicks(view.spn_cant_pol.lineEdit(), "15")
+        qapp.processEvents()
+        assert view.spn_cant_pol.value() == 15
+
+        # Lista de policías oculta cuando el buscador está vacío o con < 3 caracteres
+        assert view.tbl_policias.isVisible() is False
+        view.txt_buscar_pol.setText("PE")
+        assert view.tbl_policias.isVisible() is False
+        assert "3" in view.lbl_pol_sugerencia.text()
+
+        # Desde 3 caracteres aparece la lista sugiriendo el apellido correspondiente
+        view.txt_buscar_pol.setText("PER")
+        assert view.tbl_policias.isVisible() is True
+        assert view.tbl_policias.rowCount() >= 1
+        assert "PEREZ" in view.tbl_policias.item(0, 1).text()
+        assert "PEREZ" in view.lbl_pol_sugerencia.text()
+
+        # Vista previa usa fecha/hora actual automática y apellido sugerido
+        prev_txt = view.lbl_preview_paper.text()
+        assert "BLP-000001" in prev_txt
+        assert "PEREZ LOPEZ" in prev_txt
+        assert "COMANDA" in prev_txt
+
+        # Agregar a cola colapsa lista y regresa Cant. vales a 1 intangible
+        view.btn_agregar_cola.click()
+        qapp.processEvents()
+        assert view.tbl_cola.rowCount() == 1
+        assert view.txt_buscar_pol.text() == ""
+        assert view.tbl_policias.isVisible() is False
+        assert view.spn_cant_pol.value() == 1
+        assert view.spn_cant_pol.lineEdit().text() == ""
+
+        # Refrescar recoge un nuevo policía agregado en Base de Datos PNP
+        PoliciaRepository(isolated_db).create(Policia(codigo="PNP003", apellidos="SALAZAR VEGA", nombres="LUIS", area="ESCORT"))
+        view.btn_refrescar_pol.click()
+        view.txt_buscar_pol.setText("SAL")
+        assert view.tbl_policias.isVisible() is True
+        assert view.tbl_policias.rowCount() == 1
+        assert "SALAZAR VEGA" in view.tbl_policias.item(0, 1).text()
+
+        # Bloqueo Guest
+        view.set_readonly_mode(True)
+        assert not view.btn_generar_imprimir.isEnabled()
+        assert not view.btn_solo_guardar.isEnabled()
+
+        view.set_readonly_mode(False)
+        assert view.btn_generar_imprimir.isEnabled()
+    finally:
+        view.close()
+        AuthService.reset_session()
 
     win = MainWindow()
     assert 18 in win.nav_buttons
     win.close()
+
+
+def test_todos_calendarios_registro_inician_en_fecha_actual(isolated_db, qapp, monkeypatch):
+    """Compras, gastos, pagos al personal, deudas, pagos y vales inician por defecto en la fecha actual."""
+    from PySide6.QtCore import QDate
+    from PySide6.QtWidgets import QDateEdit, QDialog
+    from models.cuenta_ticket import ResumenCuentaPolicia
+    from services.auth_service import AuthService
+    from views.dialogs.compra_dialog import CompraSimpleDialog
+    from views.dialogs.vale_policia_dialog import ValePoliciaDialog
+    from views.dialogs.registrar_deuda_ticket_dialog import RegistrarDeudaTicketDialog
+    from views.dialogs.registrar_pago_cuenta_dialog import RegistrarPagoCuentaDialog
+    from views.egresos_view import EgresosView
+
+    ok_auth, _, user_caja = AuthService(db=isolated_db).authenticate_pin("caja1", "2526")
+    assert ok_auth and user_caja is not None
+    AuthService.set_active_user(user_caja, isolated_db)
+
+    try:
+        hoy = QDate.currentDate()
+
+        # 1. Compra nueva (incluso si Egresos estuviera viendo otro período) inicia en HOY
+        dlg_c = CompraSimpleDialog(anio=2025, mes=1)
+        assert dlg_c.dt_fecha.date() == hoy
+        dlg_c.close()
+
+        # 2. Gasto y Pago Personal nuevos en EgresosView inician en HOY (no día 1)
+        ev = EgresosView()
+        ev.current_year = 2025
+        ev.current_month = 1
+        captured_dates = []
+
+        def fake_exec(dlg_self):
+            for dt_w in dlg_self.findChildren(QDateEdit):
+                captured_dates.append(dt_w.date())
+            return QDialog.Rejected
+
+        monkeypatch.setattr(QDialog, "exec", fake_exec)
+        ev._add_gasto()
+        ev._add_personal()
+        assert len(captured_dates) == 2
+        assert all(d == hoy for d in captured_dates)
+        ev.close()
+
+        # 3. Vales, Deudas y Pagos nuevos inician en HOY
+        dlg_vp = ValePoliciaDialog(policias=[])
+        assert dlg_vp.dt_fecha.date() == hoy
+        dlg_vp.close()
+
+        dummy_cta = ResumenCuentaPolicia(policia_id=1, codigo="PNP1", apellidos="PEREZ", nombres="JUAN", area="COMISARIA")
+        dlg_d = RegistrarDeudaTicketDialog(dummy_cta)
+        assert dlg_d.dt_fecha.date() == hoy
+        dlg_d.close()
+
+        dlg_p = RegistrarPagoCuentaDialog(dummy_cta)
+        assert dlg_p.dt_fecha.date() == hoy
+        dlg_p.close()
+    finally:
+        AuthService.reset_session()
+
+
+def test_virtual_printer_usa_gdi_y_driver_raw_usa_fallback_gdi():
+    """Si la impresora es virtual PDF/XPS usa GDI por ticket; si driver rechaza RAW (1804) cae limpio a GDI."""
+    lote = [
+        ValeImpreso(codigo="BLP-000001", correlativo=1, apellidos_impresos="PEREZ", fecha_emision="2026-12-19", hora_emision="09:00", fecha_valido_hasta="2027-01-18"),
+        ValeImpreso(codigo="BLP-000002", correlativo=2, apellidos_impresos="PEREZ", fecha_emision="2026-12-19", hora_emision="09:00", fecha_valido_hasta="2027-01-18"),
+    ]
+    raw_calls = []
+    gdi_calls = []
+    svc_virtual = ThermalPrinterService(
+        raw_sender=lambda p, b, d: (raw_calls.append((p, d)), (True, "OK"))[1],
+        gdi_sender=lambda p, v, w, mm: (gdi_calls.append((p, v.codigo)), (True, "GDI OK"))[1],
+    )
+    ok_v, cnt_v, _ = svc_virtual.imprimir_lote(lote, config=ThermalPrinterConfig(printer_name="Microsoft Print to PDF"))
+    assert ok_v and cnt_v == 2
+    assert len(raw_calls) == 0
+    assert [c[1] for c in gdi_calls] == ["BLP-000001", "BLP-000002"]
+
+    gdi_fb = []
+    svc_fb = ThermalPrinterService(
+        raw_sender=lambda p, b, d: (False, "Error datatype Win32: 1804"),
+        gdi_sender=lambda p, v, w, mm: (gdi_fb.append((p, v.codigo)), (True, "GDI FB"))[1],
+    )
+    ok_f, cnt_f, _ = svc_fb.imprimir_lote(lote, config=ThermalPrinterConfig(printer_name="Xprinter XP-80T"))
+    assert ok_f and cnt_f == 2
+    assert [c[1] for c in gdi_fb] == ["BLP-000001", "BLP-000002"]

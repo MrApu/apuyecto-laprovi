@@ -217,19 +217,82 @@ def generar_escpos_ticket(
     return b"".join(chunks)
 
 
-def _es_impresora_termica_nombre(nombre: str) -> bool:
+def _es_impresora_virtual_nombre(nombre: str) -> bool:
     low = (nombre or "").lower()
+    return any(v in low for v in ("microsoft print to pdf", "pdf", "xps", "onenote", "fax"))
+
+
+def _es_impresora_termica_nombre(nombre: str, extra: str = "") -> bool:
+    low = f"{nombre or ''} {extra or ''}".lower()
     return any(kw in low for kw in THERMAL_PRINTER_KEYWORDS)
 
 
-def _listar_impresoras_winspool() -> List[Tuple[str, bool]]:
-    """Lista impresoras instaladas mediante winspool.drv sin requerir QApplication."""
-    resultados: List[Tuple[str, bool]] = []
+def _listar_impresoras_winspool() -> List[dict]:
+    """Lista impresoras instaladas mediante winspool.drv (nombre, puerto, controlador, térmica)."""
+    resultados: List[dict] = []
     try:
         winspool = ctypes.WinDLL("winspool.drv")
         PRINTER_ENUM_LOCAL = 0x00000002
         PRINTER_ENUM_CONNECTIONS = 0x00000004
         flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
+
+        default_name = ""
+        size_def = wintypes.DWORD(260)
+        def_buf = ctypes.create_unicode_buffer(size_def.value)
+        if winspool.GetDefaultPrinterW(def_buf, ctypes.byref(size_def)):
+            default_name = def_buf.value or ""
+
+        # Intentar PRINTER_INFO_2W para obtener también pPortName y pDriverName
+        class PRINTER_INFO_2W(ctypes.Structure):
+            _fields_ = [
+                ("pServerName", wintypes.LPWSTR),
+                ("pPrinterName", wintypes.LPWSTR),
+                ("pShareName", wintypes.LPWSTR),
+                ("pPortName", wintypes.LPWSTR),
+                ("pDriverName", wintypes.LPWSTR),
+                ("pComment", wintypes.LPWSTR),
+                ("pLocation", wintypes.LPWSTR),
+                ("pDevMode", ctypes.c_void_p),
+                ("pSepFile", wintypes.LPWSTR),
+                ("pPrintProcessor", wintypes.LPWSTR),
+                ("pDatatype", wintypes.LPWSTR),
+                ("pParameters", wintypes.LPWSTR),
+                ("pSecurityDescriptor", ctypes.c_void_p),
+                ("Attributes", wintypes.DWORD),
+                ("Priority", wintypes.DWORD),
+                ("DefaultPriority", wintypes.DWORD),
+                ("StartTime", wintypes.DWORD),
+                ("UntilTime", wintypes.DWORD),
+                ("Status", wintypes.DWORD),
+                ("cJobs", wintypes.DWORD),
+                ("AveragePPM", wintypes.DWORD),
+            ]
+
+        needed = wintypes.DWORD(0)
+        returned = wintypes.DWORD(0)
+        winspool.EnumPrintersW(flags, None, 2, None, 0, ctypes.byref(needed), ctypes.byref(returned))
+        if needed.value > 0:
+            buf = ctypes.create_string_buffer(needed.value)
+            ok = winspool.EnumPrintersW(flags, None, 2, buf, needed.value, ctypes.byref(needed), ctypes.byref(returned))
+            if ok and returned.value > 0:
+                arr_type = PRINTER_INFO_2W * returned.value
+                arr = ctypes.cast(buf, ctypes.POINTER(arr_type)).contents
+                for item in arr:
+                    name = (item.pPrinterName or "").strip()
+                    if not name:
+                        continue
+                    driver = (item.pDriverName or "").strip()
+                    port = (item.pPortName or "").strip()
+                    extra = f"{driver} {port}"
+                    resultados.append({
+                        "name": name,
+                        "driver": driver,
+                        "port": port,
+                        "is_default": name == default_name,
+                        "is_virtual": _es_impresora_virtual_nombre(name),
+                        "is_thermal": _es_impresora_termica_nombre(name, extra),
+                    })
+                return resultados
 
         class PRINTER_INFO_4W(ctypes.Structure):
             _fields_ = [
@@ -249,57 +312,73 @@ def _listar_impresoras_winspool() -> List[Tuple[str, bool]]:
         if not ok:
             return resultados
 
-        # Impresora predeterminada
-        default_name = ""
-        size_def = wintypes.DWORD(260)
-        def_buf = ctypes.create_unicode_buffer(size_def.value)
-        if winspool.GetDefaultPrinterW(def_buf, ctypes.byref(size_def)):
-            default_name = def_buf.value or ""
-
         arr_type = PRINTER_INFO_4W * returned.value
         arr = ctypes.cast(buf, ctypes.POINTER(arr_type)).contents
         for item in arr:
-            if item.pPrinterName:
-                resultados.append((item.pPrinterName, item.pPrinterName == default_name))
+            name = (item.pPrinterName or "").strip()
+            if name:
+                resultados.append({
+                    "name": name,
+                    "driver": "",
+                    "port": "",
+                    "is_default": name == default_name,
+                    "is_virtual": _es_impresora_virtual_nombre(name),
+                    "is_thermal": _es_impresora_termica_nombre(name),
+                })
     except Exception:
         pass
     return resultados
 
 
 def listar_impresoras() -> List[dict]:
-    """Devuelve impresoras disponibles en Windows indicando cuál es térmica y cuál es predeterminada."""
+    """Devuelve todas las impresoras instaladas en Windows indicando térmica, física y predeterminada."""
     encontradas: List[dict] = []
-    vistos = set()
+    por_nombre = {}
 
-    # Intentar primero vía QtPrintSupport si está disponible
+    # Primero consultar WinSpool para capturar nombre, puerto y controlador reales
+    for winfo in _listar_impresoras_winspool():
+        name = winfo["name"]
+        if name not in por_nombre:
+            por_nombre[name] = winfo
+            encontradas.append(winfo)
+
+    # Completar con QtPrintSupport (makeAndModel / description)
     try:
         from PySide6.QtPrintSupport import QPrinterInfo
         default_qt = QPrinterInfo.defaultPrinterName()
         for info in QPrinterInfo.availablePrinters():
             name = (info.printerName() or "").strip()
-            if name and name not in vistos:
-                vistos.add(name)
-                encontradas.append({
+            if not name:
+                continue
+            extra = f"{info.makeAndModel() or ''} {info.description() or ''}"
+            is_def = (name == default_qt) or info.isDefault()
+            is_term = _es_impresora_termica_nombre(name, extra)
+            if name in por_nombre:
+                por_nombre[name]["is_default"] = por_nombre[name]["is_default"] or is_def
+                por_nombre[name]["is_thermal"] = por_nombre[name]["is_thermal"] or is_term
+            else:
+                item = {
                     "name": name,
-                    "is_default": (name == default_qt) or info.isDefault(),
-                    "is_thermal": _es_impresora_termica_nombre(name),
-                })
+                    "driver": info.makeAndModel() or "",
+                    "port": "",
+                    "is_default": is_def,
+                    "is_virtual": _es_impresora_virtual_nombre(name),
+                    "is_thermal": is_term,
+                }
+                por_nombre[name] = item
+                encontradas.append(item)
     except Exception:
         pass
 
-    # Completar o respaldar con WinSpool nativo
-    for name, is_def in _listar_impresoras_winspool():
-        clean = (name or "").strip()
-        if clean and clean not in vistos:
-            vistos.add(clean)
-            encontradas.append({
-                "name": clean,
-                "is_default": is_def,
-                "is_thermal": _es_impresora_termica_nombre(clean),
-            })
-
-    # Priorizar térmicas primero, luego predeterminada, luego alfabético
-    encontradas.sort(key=lambda x: (not x["is_thermal"], not x["is_default"], x["name"].lower()))
+    # Priorizar: 1) Térmicas, 2) Físicas instaladas, 3) Predeterminada, 4) Alfabético
+    encontradas.sort(
+        key=lambda x: (
+            not x.get("is_thermal", False),
+            x.get("is_virtual", False),
+            not x.get("is_default", False),
+            x["name"].lower(),
+        )
+    )
     return encontradas
 
 
@@ -496,13 +575,16 @@ class ThermalPrinterService:
 
         copias = max(1, min(5, int(cfg.copias_por_vale or 1)))
         enviados = 0
+        # Por defecto: ESC/POS RAW con autocorte automático para impresoras térmicas/físicas;
+        # Driver GDI (1 trabajo por vale) automáticamente si la cola seleccionada es virtual (PDF/XPS/OneNote/Fax).
+        usar_gdi_auto = (cfg.driver_mode == DRIVER_WINDOWS_GDI) or _es_impresora_virtual_nombre(printer_name)
 
         for v in vales:
             for copia_idx in range(copias):
                 sufijo = f" (c{copia_idx + 1})" if copias > 1 else ""
                 doc_title = f"La Provincial - Vale {v.codigo}{sufijo}"
 
-                if cfg.driver_mode == DRIVER_WINDOWS_GDI:
+                if usar_gdi_auto:
                     ok, msg = self._gdi_sender(
                         printer_name,
                         v,
@@ -512,6 +594,15 @@ class ThermalPrinterService:
                 else:
                     payload = self.build_escpos_payload(v, cfg)
                     ok, msg = self._raw_sender(printer_name, payload, doc_title)
+                    # Si el driver de Windows rechaza datatype RAW (ej. driver v4/XPS: Win32 1804/3003), reintentar vía GDI 1 trabajo por vale
+                    if not ok and enviados == 0 and any(k in msg.lower() for k in ("1804", "3003", "datatype")):
+                        usar_gdi_auto = True
+                        ok, msg = self._gdi_sender(
+                            printer_name,
+                            v,
+                            int(cfg.width_chars or DEFAULT_PRINTER_WIDTH_CHARS),
+                            float(cfg.paper_width_mm or DEFAULT_PAPER_WIDTH_MM),
+                        )
 
                 if not ok:
                     return (

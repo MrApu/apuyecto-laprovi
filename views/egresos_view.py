@@ -383,7 +383,7 @@ class EgresosView(QWidget):
         dlg.setWindowTitle("Registrar Gasto Operativo")
         layout = QFormLayout(dlg)
 
-        dt_edit = QDateEdit(QDate(self.current_year, self.current_month, 1))
+        dt_edit = QDateEdit(QDate.currentDate())
         dt_edit.setCalendarPopup(True)
         layout.addRow("Fecha:", dt_edit)
 
@@ -460,7 +460,7 @@ class EgresosView(QWidget):
             dt = datetime.strptime(gasto.fecha, "%Y-%m-%d")
             dt_edit = QDateEdit(QDate(dt.year, dt.month, dt.day))
         except Exception:
-            dt_edit = QDateEdit(QDate(self.current_year, self.current_month, 1))
+            dt_edit = QDateEdit(QDate.currentDate())
         dt_edit.setCalendarPopup(True)
         layout.addRow("Fecha:", dt_edit)
 
@@ -550,7 +550,7 @@ class EgresosView(QWidget):
         dlg.setWindowTitle("Registrar Pago al Personal")
         layout = QFormLayout(dlg)
 
-        dt_edit = QDateEdit(QDate(self.current_year, self.current_month, 1))
+        dt_edit = QDateEdit(QDate.currentDate())
         dt_edit.setCalendarPopup(True)
         layout.addRow("Fecha:", dt_edit)
 
@@ -631,7 +631,7 @@ class EgresosView(QWidget):
             dt = datetime.strptime(pago.fecha, "%Y-%m-%d")
             dt_edit = QDateEdit(QDate(dt.year, dt.month, dt.day))
         except Exception:
-            dt_edit = QDateEdit(QDate(self.current_year, self.current_month, 1))
+            dt_edit = QDateEdit(QDate.currentDate())
         dt_edit.setCalendarPopup(True)
         layout.addRow("Fecha:", dt_edit)
 

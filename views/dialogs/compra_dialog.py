@@ -83,13 +83,12 @@ class CompraSimpleDialog(QDialog):
         form.setSpacing(12)
         form.setLabelAlignment(Qt.AlignRight)
 
-        # 1. Fecha (Solo se muestra en la sección de egresos o cuando mostrar_fecha=True)
-        now = datetime.now()
+        # 1. Fecha (al registrar nuevo inicia siempre con la fecha actual; el usuario puede cambiarla si desea)
         if self.dia and 1 <= self.dia <= 31:
-            initial_day = self.dia
+            fecha_inicial = QDate(self.anio, self.mes, self.dia)
         else:
-            initial_day = now.day if (now.year == self.anio and now.month == self.mes) else 1
-        self.dt_fecha = QDateEdit(QDate(self.anio, self.mes, initial_day))
+            fecha_inicial = QDate.currentDate()
+        self.dt_fecha = QDateEdit(fecha_inicial)
         self.dt_fecha.setCalendarPopup(True)
         if self.mostrar_fecha:
             form.addRow("📅 Fecha:", self.dt_fecha)

@@ -56,20 +56,30 @@ class SmartInputHelper(QObject):
         return isinstance(obj, (QSpinBox, QDoubleSpinBox))
 
     @staticmethod
-    def _supports_zero_ghost(spin: QAbstractSpinBox) -> bool:
+    def _ghost_target_value(spin: QAbstractSpinBox) -> Optional[float]:
         if spin.isReadOnly() or not spin.isEnabled():
-            return False
+            return None
         if spin.specialValueText():
-            return False
+            return None
+        custom = spin.property("_smart_ghost_value")
         try:
-            return float(spin.minimum()) <= 0.0 <= float(spin.maximum())
+            tgt = float(custom) if custom is not None else 0.0
+            if float(spin.minimum()) <= tgt <= float(spin.maximum()):
+                return tgt
         except Exception:
-            return False
+            pass
+        return None
 
-    @staticmethod
-    def _is_zero(spin: QAbstractSpinBox) -> bool:
+    @classmethod
+    def _supports_zero_ghost(cls, spin: QAbstractSpinBox) -> bool:
+        return cls._ghost_target_value(spin) is not None
+
+    @classmethod
+    def _is_zero(cls, spin: QAbstractSpinBox) -> bool:
+        tgt = cls._ghost_target_value(spin)
+        cmp_val = 0.0 if tgt is None else tgt
         try:
-            return abs(float(spin.value())) < _ZERO_EPS
+            return abs(float(spin.value()) - cmp_val) < _ZERO_EPS
         except Exception:
             return False
 
@@ -110,8 +120,10 @@ class SmartInputHelper(QObject):
             return str(int(val))
 
     def _build_placeholder(self, spin: QAbstractSpinBox, prefix: str, suffix: str) -> str:
-        zero_val = 0.0 if isinstance(spin, QDoubleSpinBox) else 0
-        return f"{prefix}{self._format_numeric(spin, zero_val)}{suffix}"
+        tgt = self._ghost_target_value(spin)
+        base = 0.0 if tgt is None else tgt
+        val = float(base) if isinstance(spin, QDoubleSpinBox) else int(round(base))
+        return f"{prefix}{self._format_numeric(spin, val)}{suffix}"
 
     @staticmethod
     def _apply_placeholder_palette(le):
@@ -267,8 +279,9 @@ class SmartInputHelper(QObject):
                 self._enter_ghost_mode(spin)
             else:
                 le = spin.lineEdit()
-                if le is not None and not le.text().strip() and self._supports_zero_ghost(spin):
-                    spin.setValue(0)
+                tgt = self._ghost_target_value(spin)
+                if le is not None and not le.text().strip() and tgt is not None:
+                    spin.setValue(float(tgt) if isinstance(spin, QDoubleSpinBox) else int(round(tgt)))
                     self._enter_ghost_mode(spin)
         except RuntimeError:
             pass

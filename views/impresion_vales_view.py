@@ -1,12 +1,12 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import List, Optional
 
-from PySide6.QtCore import Qt, QDate, QTime, Signal
+from PySide6.QtCore import Qt, QDate, QTimer, Signal
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QHeaderView, QSpinBox, QLineEdit, QComboBox, QDateEdit,
-    QTimeEdit, QCheckBox, QTabWidget, QFrame, QSplitter, QMessageBox,
+    QCheckBox, QTabWidget, QFrame, QSplitter, QMessageBox,
     QInputDialog, QAbstractItemView
 )
 
@@ -18,9 +18,7 @@ from services.policia_service import PoliciaService
 from services.vale_impreso_service import ValeImpresoService
 from services.thermal_printer_service import (
     ThermalPrinterConfig,
-    ThermalPrinterService,
     DRIVER_RAW_ESCPOS,
-    DRIVER_WINDOWS_GDI,
     DEFAULT_PRINTER_WIDTH_CHARS,
 )
 from services.auth_service import AuthService
@@ -29,18 +27,18 @@ from views.components.toast import ToastManager
 
 
 CFG_PRINTER_NAME = "impresora_vales_nombre"
-CFG_PRINTER_DRIVER = "impresora_vales_driver"
 CFG_VALE_ATIENDE = "impresora_vales_atiende"
 CFG_VALE_SOLO_APELLIDOS = "impresora_vales_solo_apellidos"
+MIN_CHARS_SUGERENCIA_PNP = 3
 
 
 class ImpresionValesView(QWidget):
     """
     Módulo de Impresión Térmica de Vales Policiales (BLP-000001+):
-    - Preconfigurado para impresora térmica de 80mm tipo Xprinter / POS-80 (auto-corte individual).
-    - Cola por bloque para imprimir múltiples vales con el apellido correspondiente en un solo paso.
-    - Enlace automático con Vales Entregados (Calendario de Tickets).
-    - Historial correlativo de códigos BLP-, reimpresión sin duplicar y anulación trazable.
+    - Conecta impresoras instaladas en Windows con autocorte automático ticket por ticket.
+    - Búsqueda inteligente de policías: oculta la lista en reposo y sugiere desde 3 caracteres del apellido.
+    - Fecha y hora de emisión automáticas (momento actual); válido hasta configurable (por defecto +30 días).
+    - Cola por bloque con '1' intangible en cantidad y enlace directo con Vales Entregados (Calendario).
     """
 
     vales_impresos_actualizados = Signal()
@@ -72,6 +70,10 @@ class ImpresionValesView(QWidget):
         self._cargar_configuracion_impresora()
         self.cargar_datos()
 
+        self._clock_timer = QTimer(self)
+        self._clock_timer.timeout.connect(self._actualizar_reloj_preview)
+        self._clock_timer.start(30000)
+
     def _current_user_login(self) -> str:
         user = AuthService.get_active_user(self.db)
         return user.username if user else "USUARIO"
@@ -96,8 +98,8 @@ class ImpresionValesView(QWidget):
         title_col.addWidget(lbl_title)
 
         lbl_sub = QLabel(
-            "Emisión correlativa desde BLP-000001 con apellidos del efectivo, impresión por bloque con autocorte individual "
-            "(Xprinter 80mm / POS-80) y enlace directo al Calendario de Tickets."
+            "Emisión correlativa desde BLP-000001 con apellidos del efectivo, corte automático ticket por ticket "
+            "en la impresora instalada y enlace directo con Vales Entregados (Calendario)."
         )
         lbl_sub.setWordWrap(True)
         lbl_sub.setStyleSheet("font-size: 12px; color: #A1A1AA;")
@@ -116,7 +118,7 @@ class ImpresionValesView(QWidget):
         header.addLayout(badges_row)
         main_layout.addLayout(header)
 
-        # Barra de configuración predefinida Xprinter 80mm / POS-80
+        # Barra de conexión automática a impresoras instaladas (autocorte 80mm por defecto)
         printer_bar = QFrame()
         printer_bar.setStyleSheet(
             "QFrame { background-color: #141414; border: 1px solid #27272A; border-radius: 10px; }"
@@ -125,35 +127,24 @@ class ImpresionValesView(QWidget):
         pb_layout.setContentsMargins(12, 8, 12, 8)
         pb_layout.setSpacing(10)
 
-        lbl_imp = QLabel("🖨️ Impresora 80mm:")
+        lbl_imp = QLabel("🖨️ Impresora instalada:")
         lbl_imp.setStyleSheet("color: #E4E4E7; font-weight: 700; font-size: 12px; border: none;")
         pb_layout.addWidget(lbl_imp)
 
         self.cmb_printer = QComboBox()
-        self.cmb_printer.setMinimumWidth(240)
+        self.cmb_printer.setMinimumWidth(290)
         self.cmb_printer.currentIndexChanged.connect(self._on_printer_config_changed)
         pb_layout.addWidget(self.cmb_printer)
 
-        self.btn_detectar = QPushButton("🔄 Detectar")
+        self.btn_detectar = QPushButton("🔄 Detectar Impresoras")
         self.btn_detectar.setCursor(Qt.PointingHandCursor)
         self.btn_detectar.setStyleSheet(
             "background-color: #27272A; color: #FFFFFF; border: 1px solid #3F3F46; border-radius: 6px; padding: 5px 10px; font-weight: 700;"
         )
-        self.btn_detectar.clicked.connect(self._refrescar_impresoras)
+        self.btn_detectar.clicked.connect(lambda: self._refrescar_impresoras(guardar=True))
         pb_layout.addWidget(self.btn_detectar)
 
-        lbl_modo = QLabel("Modo:")
-        lbl_modo.setStyleSheet("color: #A1A1AA; font-weight: 700; font-size: 12px; border: none;")
-        pb_layout.addWidget(lbl_modo)
-
-        self.cmb_driver = QComboBox()
-        self.cmb_driver.addItem("ESC/POS RAW — Xprinter 80mm (Autocorte c/vale)", DRIVER_RAW_ESCPOS)
-        self.cmb_driver.addItem("Driver Windows 80mm (1 trabajo por vale)", DRIVER_WINDOWS_GDI)
-        self.cmb_driver.setMinimumWidth(235)
-        self.cmb_driver.currentIndexChanged.connect(self._on_printer_config_changed)
-        pb_layout.addWidget(self.cmb_driver)
-
-        self.lbl_printer_status = QLabel("Perfil Xprinter 80mm listo")
+        self.lbl_printer_status = QLabel("Listo para conectar impresora térmica 80mm")
         self.lbl_printer_status.setWordWrap(True)
         self.lbl_printer_status.setStyleSheet("color: #F59E0B; font-size: 11px; font-weight: 700; border: none;")
         pb_layout.addWidget(self.lbl_printer_status, 1)
@@ -218,13 +209,13 @@ class ImpresionValesView(QWidget):
 
         splitter = QSplitter(Qt.Horizontal)
 
-        # Panel izquierdo: Parámetros + Selector + Cola
+        # Panel izquierdo: Parámetros + Búsqueda inteligente + Cola
         left_widget = QWidget()
         left_lay = QVBoxLayout(left_widget)
         left_lay.setContentsMargins(0, 0, 4, 0)
         left_lay.setSpacing(10)
 
-        # Card 1: Datos de la comanda / emisión
+        # Card 1: Datos de impresión (Emisión fecha/hora siempre actuales y automáticas)
         cfg_card = QFrame()
         cfg_card.setStyleSheet(
             "QFrame { background-color: #141414; border: 1px solid #27272A; border-radius: 8px; }"
@@ -242,29 +233,24 @@ class ImpresionValesView(QWidget):
         self.txt_atiende.textChanged.connect(self._on_datos_ticket_changed)
         row1.addWidget(self.txt_atiende)
 
-        row1.addWidget(self._muted_lbl("Emisión:"))
-        self.dt_emision = QDateEdit(QDate.currentDate())
-        self.dt_emision.setCalendarPopup(True)
-        self.dt_emision.setDisplayFormat("dd-MM-yy")
-        self.dt_emision.dateChanged.connect(self._on_fecha_emision_changed)
-        row1.addWidget(self.dt_emision)
-
-        self.tm_emision = QTimeEdit(QTime.currentTime())
-        self.tm_emision.setDisplayFormat("hh:mm AP")
-        self.tm_emision.timeChanged.connect(self._actualizar_preview)
-        row1.addWidget(self.tm_emision)
-
         row1.addWidget(self._muted_lbl("Válido hasta:"))
         self.dt_valido = QDateEdit(QDate.currentDate().addDays(30))
         self.dt_valido.setCalendarPopup(True)
         self.dt_valido.setDisplayFormat("dd/MM/yy")
         self.dt_valido.dateChanged.connect(self._actualizar_preview)
         row1.addWidget(self.dt_valido)
+
+        self.lbl_auto_fecha = QLabel()
+        self.lbl_auto_fecha.setStyleSheet(
+            "color: #34D399; font-size: 11px; font-weight: 700; "
+            "background-color: #064E3B; border: 1px solid #047857; border-radius: 6px; padding: 4px 10px;"
+        )
+        row1.addWidget(self.lbl_auto_fecha)
         row1.addStretch()
         cfg_grid.addLayout(row1)
 
         row2 = QHBoxLayout()
-        row2.setSpacing(12)
+        row2.setSpacing(14)
         self.chk_solo_apellidos = QCheckBox("Imprimir solo apellidos del policía")
         self.chk_solo_apellidos.setChecked(True)
         self.chk_solo_apellidos.setStyleSheet("color: #FFFFFF; font-weight: 700; font-size: 12px;")
@@ -275,21 +261,11 @@ class ImpresionValesView(QWidget):
         self.chk_enlazar_cal.setChecked(True)
         self.chk_enlazar_cal.setStyleSheet("color: #34D399; font-weight: 700; font-size: 12px;")
         row2.addWidget(self.chk_enlazar_cal)
-
-        row2.addWidget(self._muted_lbl("Tk/vale:"))
-        self.spn_tk_por_vale = QSpinBox()
-        self.spn_tk_por_vale.setRange(1, 20)
-        self.spn_tk_por_vale.setValue(1)
-        self.spn_tk_por_vale.setFixedWidth(72)
-        row2.addWidget(self.spn_tk_por_vale)
-
-        self.txt_obs_lote = QLineEdit()
-        self.txt_obs_lote.setPlaceholderText("Observación opcional del bloque...")
-        row2.addWidget(self.txt_obs_lote, 1)
+        row2.addStretch()
         cfg_grid.addLayout(row2)
         left_lay.addWidget(cfg_card)
 
-        # Card 2: Buscador reactivo de policías y cantidad
+        # Card 2: Búsqueda bajo demanda de apellidos PNP (oculta en reposo, sugiere desde 3 caracteres)
         pol_card = QFrame()
         pol_card.setStyleSheet(
             "QFrame { background-color: #141414; border: 1px solid #27272A; border-radius: 8px; }"
@@ -301,26 +277,28 @@ class ImpresionValesView(QWidget):
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
         self.txt_buscar_pol = QLineEdit()
-        self.txt_buscar_pol.setPlaceholderText("🔎 Buscar policía por apellidos, nombres o código (ej: PEREZ)...")
+        self.txt_buscar_pol.setPlaceholderText("🔎 Escribe los 3 primeros caracteres del apellido (ej: PER)...")
         self.txt_buscar_pol.textChanged.connect(self._filtrar_policias)
+        self.txt_buscar_pol.returnPressed.connect(self._agregar_seleccionado_a_cola)
         search_row.addWidget(self.txt_buscar_pol, 1)
+
+        self.btn_refrescar_pol = QPushButton("🔄 Refrescar")
+        self.btn_refrescar_pol.setToolTip("Recargar lista desde Base de Datos PNP por si se agregaron o editaron efectivos")
+        self.btn_refrescar_pol.setCursor(Qt.PointingHandCursor)
+        self.btn_refrescar_pol.setStyleSheet(
+            "background-color: #27272A; color: #FFFFFF; border: 1px solid #3F3F46; border-radius: 6px; padding: 6px 10px; font-weight: 700;"
+        )
+        self.btn_refrescar_pol.clicked.connect(self._on_refrescar_policias_clicked)
+        search_row.addWidget(self.btn_refrescar_pol)
 
         search_row.addWidget(self._muted_lbl("Cant. vales:"))
         self.spn_cant_pol = QSpinBox()
         self.spn_cant_pol.setRange(1, 200)
         self.spn_cant_pol.setValue(1)
+        self.spn_cant_pol.setProperty("_smart_ghost_value", 1)
         self.spn_cant_pol.setFixedWidth(82)
+        self.spn_cant_pol.setToolTip("Por defecto es 1; escribe directo cualquier cantidad")
         search_row.addWidget(self.spn_cant_pol)
-
-        for qv in (1, 5, 10, 20):
-            b_q = QPushButton(f"{qv}")
-            b_q.setCursor(Qt.PointingHandCursor)
-            b_q.setFixedWidth(34)
-            b_q.setStyleSheet(
-                "background-color: #27272A; color: #FFFFFF; border: 1px solid #3F3F46; border-radius: 5px; font-weight: 800;"
-            )
-            b_q.clicked.connect(lambda _checked=False, n=qv: self.spn_cant_pol.setValue(n))
-            search_row.addWidget(b_q)
 
         self.btn_agregar_cola = QPushButton("➕ Agregar al Bloque")
         self.btn_agregar_cola.setCursor(Qt.PointingHandCursor)
@@ -339,19 +317,27 @@ class ImpresionValesView(QWidget):
         search_row.addWidget(self.btn_imprimir_directo)
         pol_lay.addLayout(search_row)
 
+        self.lbl_pol_sugerencia = QLabel(
+            "💡 Escribe al menos 3 caracteres del apellido del policía para ver sugerencias."
+        )
+        self.lbl_pol_sugerencia.setWordWrap(True)
+        self.lbl_pol_sugerencia.setStyleSheet("color: #A1A1AA; font-size: 11px; font-weight: 600; border: none;")
+        pol_lay.addWidget(self.lbl_pol_sugerencia)
+
         self.tbl_policias = QTableWidget(0, 4)
         self.tbl_policias.setHorizontalHeaderLabels(["Código", "Apellidos (Ticket)", "Nombres", "Área"])
         self.tbl_policias.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tbl_policias.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl_policias.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl_policias.verticalHeader().setVisible(False)
-        self.tbl_policias.setMaximumHeight(195)
+        self.tbl_policias.setMaximumHeight(175)
         self.tbl_policias.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.tbl_policias.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.tbl_policias.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.tbl_policias.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        self.tbl_policias.itemSelectionChanged.connect(self._actualizar_preview)
+        self.tbl_policias.itemSelectionChanged.connect(self._on_policia_selection_changed)
         self.tbl_policias.doubleClicked.connect(lambda _idx: self._agregar_seleccionado_a_cola())
+        self.tbl_policias.setVisible(False)
         pol_lay.addWidget(self.tbl_policias)
         left_lay.addWidget(pol_card)
 
@@ -365,7 +351,7 @@ class ImpresionValesView(QWidget):
         cola_lay.setSpacing(6)
 
         cola_hdr = QHBoxLayout()
-        lbl_cola_t = QLabel("📦 Cola de Impresión por Bloque (Cada vale se corta por separado)")
+        lbl_cola_t = QLabel("📦 Cola de Impresión por Bloque (Cada vale se imprime y corta por separado)")
         lbl_cola_t.setStyleSheet("color: #FFFFFF; font-weight: 800; font-size: 13px; border: none;")
         cola_hdr.addWidget(lbl_cola_t)
         cola_hdr.addStretch()
@@ -449,8 +435,8 @@ class ImpresionValesView(QWidget):
         prev_lay.addWidget(paper_frame)
 
         lbl_cut_hint = QLabel(
-            "✂️ Cada vale en el bloque se envía como un ticket individual con comando ESC/POS de autocorte (GS V 66 3), "
-            "evitando imprimir todo pegado o de 1 en 1."
+            "✂️ Cada vale en la cola se envía ticket por ticket con autocorte automático (ESC/POS 80mm), "
+            "con la fecha y hora exacta del momento de impresión."
         )
         lbl_cut_hint.setWordWrap(True)
         lbl_cut_hint.setStyleSheet("color: #A1A1AA; font-size: 11px; border: none;")
@@ -528,11 +514,6 @@ class ImpresionValesView(QWidget):
                 self.txt_atiende.setText(atiende_saved)
             solo_ap = self.config_repo.get_valor(CFG_VALE_SOLO_APELLIDOS, "1")
             self.chk_solo_apellidos.setChecked(solo_ap != "0")
-
-            driver_saved = self.config_repo.get_valor(CFG_PRINTER_DRIVER, DRIVER_RAW_ESCPOS)
-            idx_drv = self.cmb_driver.findData(driver_saved)
-            if idx_drv >= 0:
-                self.cmb_driver.setCurrentIndex(idx_drv)
         finally:
             self._bloqueando_cfg_signals = False
 
@@ -543,12 +524,14 @@ class ImpresionValesView(QWidget):
         try:
             preferida = self.config_repo.get_valor(CFG_PRINTER_NAME, "AUTO") or "AUTO"
             self.cmb_printer.clear()
-            self.cmb_printer.addItem("⚡ [AUTO] Detectar Xprinter 80mm / POS-80", "AUTO")
+            self.cmb_printer.addItem("⚡ [AUTO] Detectar Xprinter / Impresora instalada", "AUTO")
             encontradas = self.printer_service.listar_impresoras()
             for p in encontradas:
                 etiqueta = p["name"]
                 if p.get("is_thermal"):
                     etiqueta = f"🖨️ {etiqueta} (Térmica 80mm)"
+                elif not p.get("is_virtual"):
+                    etiqueta = f"🖨️ {etiqueta} (Instalada)"
                 elif p.get("is_default"):
                     etiqueta = f"⭐ {etiqueta} (Predeterminada)"
                 self.cmb_printer.addItem(etiqueta, p["name"])
@@ -581,14 +564,13 @@ class ImpresionValesView(QWidget):
         user_login = self._current_user_login()
         try:
             self.config_repo.set_valor(CFG_PRINTER_NAME, str(self.cmb_printer.currentData() or "AUTO"), usuario=user_login)
-            self.config_repo.set_valor(CFG_PRINTER_DRIVER, str(self.cmb_driver.currentData() or DRIVER_RAW_ESCPOS), usuario=user_login)
         except Exception:
             pass
 
     def _build_printer_config(self) -> ThermalPrinterConfig:
         return ThermalPrinterConfig(
             printer_name=str(self.cmb_printer.currentData() or "AUTO"),
-            driver_mode=str(self.cmb_driver.currentData() or DRIVER_RAW_ESCPOS),
+            driver_mode=DRIVER_RAW_ESCPOS,
             width_chars=DEFAULT_PRINTER_WIDTH_CHARS,
             corte_individual=True,
         )
@@ -610,7 +592,15 @@ class ImpresionValesView(QWidget):
         self._cargar_resumen_y_correlativo()
         self._refrescar_tabla_cola()
         self._cargar_historial()
-        self._actualizar_preview()
+        self._actualizar_reloj_preview()
+
+    def _on_refrescar_policias_clicked(self):
+        self._policias_activos = self.policia_service.get_all(solo_activos=True)
+        self._filtrar_policias()
+        ToastManager.show_info(
+            f"Lista actualizada desde Base de Datos PNP ({len(self._policias_activos)} efectivos activos).",
+            self,
+        )
 
     def _cargar_resumen_y_correlativo(self):
         hoy_iso = datetime.now().strftime("%Y-%m-%d")
@@ -623,16 +613,45 @@ class ImpresionValesView(QWidget):
     def _filtrar_policias(self):
         q = (self.txt_buscar_pol.text() or "").strip().lower()
         if not q:
-            filtrados = list(self._policias_activos)
-        else:
-            filtrados = [
-                p for p in self._policias_activos
-                if q in (p.apellidos or "").lower()
-                or q in (p.nombres or "").lower()
-                or q in (p.codigo or "").lower()
-                or q in (p.area or "").lower()
-            ]
+            self._policias_filtrados = []
+            self.tbl_policias.setRowCount(0)
+            self.tbl_policias.setVisible(False)
+            self.lbl_pol_sugerencia.setText(
+                "💡 Escribe al menos 3 caracteres del apellido del policía para ver sugerencias."
+            )
+            self.lbl_pol_sugerencia.setStyleSheet("color: #A1A1AA; font-size: 11px; font-weight: 600; border: none;")
+            self._actualizar_preview()
+            return
+
+        if len(q) < MIN_CHARS_SUGERENCIA_PNP:
+            self._policias_filtrados = []
+            self.tbl_policias.setRowCount(0)
+            self.tbl_policias.setVisible(False)
+            self.lbl_pol_sugerencia.setText(
+                f"✏️ Sigue escribiendo ({len(q)}/{MIN_CHARS_SUGERENCIA_PNP} caracteres mínimos para sugerir apellido)..."
+            )
+            self.lbl_pol_sugerencia.setStyleSheet("color: #F59E0B; font-size: 11px; font-weight: 700; border: none;")
+            self._actualizar_preview()
+            return
+
+        filtrados = [
+            p for p in self._policias_activos
+            if q in (p.apellidos or "").lower()
+            or q in (p.nombres or "").lower()
+            or q in (p.codigo or "").lower()
+            or q in (p.area or "").lower()
+        ]
+        # Priorizar coincidencia exacta al inicio del apellido, luego dentro del apellido
+        filtrados.sort(
+            key=lambda p: (
+                not (p.apellidos or "").lower().startswith(q),
+                q not in (p.apellidos or "").lower(),
+                (p.apellidos or "").lower(),
+                (p.nombres or "").lower(),
+            )
+        )
         self._policias_filtrados = filtrados
+        self.tbl_policias.setVisible(True)
         self.tbl_policias.setRowCount(len(filtrados))
         for row, p in enumerate(filtrados):
             it_cod = QTableWidgetItem(p.codigo or "-")
@@ -646,19 +665,39 @@ class ImpresionValesView(QWidget):
             self.tbl_policias.setItem(row, 1, it_ap)
             self.tbl_policias.setItem(row, 2, it_nom)
             self.tbl_policias.setItem(row, 3, it_area)
-        if filtrados and self.tbl_policias.currentRow() < 0:
+
+        if filtrados:
             self.tbl_policias.selectRow(0)
+            top = filtrados[0]
+            self.lbl_pol_sugerencia.setText(
+                f"✅ Sugerencia: {(top.apellidos or '').upper()}, {top.nombres} ({top.codigo}) "
+                "— presiona Enter o ➕ Agregar al Bloque"
+            )
+            self.lbl_pol_sugerencia.setStyleSheet("color: #34D399; font-size: 11px; font-weight: 700; border: none;")
+        else:
+            self.lbl_pol_sugerencia.setText(
+                f"⚠️ No se encontró ningún policía activo con '{q.upper()}'. Usa 🔄 Refrescar si lo agregaste recién."
+            )
+            self.lbl_pol_sugerencia.setStyleSheet("color: #F87171; font-size: 11px; font-weight: 700; border: none;")
+        self._actualizar_preview()
+
+    def _on_policia_selection_changed(self):
+        pol = self._policia_seleccionada()
+        if pol and self.tbl_policias.isVisible():
+            self.lbl_pol_sugerencia.setText(
+                f"✅ Seleccionado: {(pol.apellidos or '').upper()}, {pol.nombres} ({pol.codigo}) "
+                "— presiona Enter o ➕ Agregar al Bloque"
+            )
+            self.lbl_pol_sugerencia.setStyleSheet("color: #34D399; font-size: 11px; font-weight: 700; border: none;")
+        self._actualizar_preview()
 
     def _policia_seleccionada(self) -> Optional[Policia]:
+        if not self._policias_filtrados:
+            return None
         row = self.tbl_policias.currentRow()
         if 0 <= row < len(self._policias_filtrados):
             return self._policias_filtrados[row]
-        return None
-
-    def _on_fecha_emision_changed(self, qd: QDate):
-        if qd.isValid():
-            self.dt_valido.setDate(qd.addDays(30))
-        self._actualizar_preview()
+        return self._policias_filtrados[0]
 
     def _on_datos_ticket_changed(self):
         self._actualizar_preview()
@@ -684,16 +723,15 @@ class ImpresionValesView(QWidget):
             return
         pol = self._policia_seleccionada()
         if not pol or not pol.id:
-            ToastManager.show_warning("Selecciona un policía de la lista primero.")
+            ToastManager.show_warning("Escribe al menos 3 letras del apellido y selecciona un policía.")
+            self.txt_buscar_pol.setFocus()
             return
-        cant = int(self.spn_cant_pol.value())
-        tk_por_vale = int(self.spn_tk_por_vale.value())
+        cant = max(1, int(self.spn_cant_pol.value()))
         incluir_nom = not self.chk_solo_apellidos.isChecked()
 
         existente = next((c for c in self._cola if c.policia_id == pol.id), None)
         if existente:
             existente.cantidad += cant
-            existente.tickets_por_vale = tk_por_vale
             existente.incluir_nombres = incluir_nom
         else:
             self._cola.append(
@@ -704,12 +742,16 @@ class ImpresionValesView(QWidget):
                     nombres=pol.nombres or "",
                     area=pol.area or "",
                     cantidad=cant,
-                    tickets_por_vale=tk_por_vale,
+                    tickets_por_vale=1,
                     incluir_nombres=incluir_nom,
                 )
             )
         self._refrescar_tabla_cola()
+        # Colapsar lista y restaurar '1' intangible listo para el siguiente efectivo
+        self.txt_buscar_pol.clear()
+        self.spn_cant_pol.setValue(1)
         self._actualizar_preview()
+        self.txt_buscar_pol.setFocus()
 
     def _quitar_de_cola(self, idx: int):
         if 0 <= idx < len(self._cola):
@@ -756,8 +798,16 @@ class ImpresionValesView(QWidget):
         efectivos = len(self._cola)
         self.lbl_resumen_cola.setText(f"{total_vales} vale(s) en {efectivos} efectivo(s) — corte individual")
 
+    def _actualizar_reloj_preview(self):
+        ahora = datetime.now()
+        suf = "p. m." if ahora.hour >= 12 else "a. m."
+        hh_12 = ahora.hour % 12 or 12
+        self.lbl_auto_fecha.setText(
+            f"🕒 Emisión automática: {ahora.strftime('%d/%m/%Y')} {hh_12:02d}:{ahora.minute:02d} {suf}"
+        )
+        self._actualizar_preview()
+
     def _actualizar_preview(self):
-        # Mostrar en preview el seleccionado en cola, o el policía seleccionado en lista
         nombre_prev = "APELLIDO POLICIA"
         row_cola = self.tbl_cola.currentRow()
         if 0 <= row_cola < len(self._cola):
@@ -772,16 +822,16 @@ class ImpresionValesView(QWidget):
             elif self._cola:
                 nombre_prev = self._cola[0].nombre_impreso
 
+        ahora = datetime.now()
         sample = ValeImpreso(
             codigo=formatear_codigo_blp(self._next_correlativo_cache),
             correlativo=self._next_correlativo_cache,
             apellidos_impresos=nombre_prev or "APELLIDO POLICIA",
             atiende=(self.txt_atiende.text() or "CAJA 1").strip().upper(),
-            fecha_emision=self.dt_emision.date().toString("yyyy-MM-dd"),
-            hora_emision=self.tm_emision.time().toString("HH:mm"),
+            fecha_emision=ahora.strftime("%Y-%m-%d"),
+            hora_emision=ahora.strftime("%H:%M"),
             fecha_valido_hasta=self.dt_valido.date().toString("yyyy-MM-dd"),
         )
-        # Usar 38 chars en vista previa para que quepa limpio en la tarjeta derecha (48 chars reales en papel 80mm)
         self.lbl_preview_paper.setText(self.printer_service.preview_texto(sample, width_chars=36))
 
     def _imprimir_directo_seleccionado(self):
@@ -789,7 +839,8 @@ class ImpresionValesView(QWidget):
             return
         pol = self._policia_seleccionada()
         if not pol or not pol.id:
-            ToastManager.show_warning("Selecciona un policía de la lista primero.")
+            ToastManager.show_warning("Escribe al menos 3 letras del apellido y selecciona un policía.")
+            self.txt_buscar_pol.setFocus()
             return
         item = ItemBloqueImpresion(
             policia_id=pol.id,
@@ -797,8 +848,8 @@ class ImpresionValesView(QWidget):
             apellidos=pol.apellidos or "",
             nombres=pol.nombres or "",
             area=pol.area or "",
-            cantidad=int(self.spn_cant_pol.value()),
-            tickets_por_vale=int(self.spn_tk_por_vale.value()),
+            cantidad=max(1, int(self.spn_cant_pol.value())),
+            tickets_por_vale=1,
             incluir_nombres=not self.chk_solo_apellidos.isChecked(),
         )
         self._ejecutar_emision(imprimir=True, items_override=[item])
@@ -809,10 +860,9 @@ class ImpresionValesView(QWidget):
 
         items = items_override if items_override is not None else list(self._cola)
         if not items:
-            # Si no hay nada en cola, usar automáticamente al policía seleccionado
             pol = self._policia_seleccionada()
             if not pol or not pol.id:
-                ToastManager.show_warning("Agrega efectivos a la cola o selecciona un policía.")
+                ToastManager.show_warning("Agrega efectivos a la cola o busca/selecciona un policía.")
                 return
             items = [
                 ItemBloqueImpresion(
@@ -821,8 +871,8 @@ class ImpresionValesView(QWidget):
                     apellidos=pol.apellidos or "",
                     nombres=pol.nombres or "",
                     area=pol.area or "",
-                    cantidad=int(self.spn_cant_pol.value()),
-                    tickets_por_vale=int(self.spn_tk_por_vale.value()),
+                    cantidad=max(1, int(self.spn_cant_pol.value())),
+                    tickets_por_vale=1,
                     incluir_nombres=not self.chk_solo_apellidos.isChecked(),
                 )
             ]
@@ -830,18 +880,19 @@ class ImpresionValesView(QWidget):
         total_vales = sum(i.cantidad for i in items)
         msg_confirm = (
             f"Se generarán {total_vales} vale(s) desde {formatear_codigo_blp(self._next_correlativo_cache)}.\n"
+            f"• Fecha y hora de emisión: Actuales (automático)\n"
             f"• Enlace con Vales Entregados (Calendario): {'SÍ' if self.chk_enlazar_cal.isChecked() else 'NO'}\n"
-            f"• Acción de impresora: {'Enviar ' + str(total_vales) + ' corte(s) individual(es) a 80mm' if imprimir else 'Solo guardar en historial (sin imprimir ahora)'}\n\n"
+            f"• Acción de impresora: {'Enviar ' + str(total_vales) + ' ticket(s) con corte individual' if imprimir else 'Solo guardar en historial (sin imprimir ahora)'}\n\n"
             "¿Deseas continuar?"
         )
         if QMessageBox.question(self, "Confirmar Bloque de Vales", msg_confirm) != QMessageBox.Yes:
             return
 
-        fecha_emi = self.dt_emision.date().toString("yyyy-MM-dd")
-        hora_emi = self.tm_emision.time().toString("HH:mm")
+        ahora = datetime.now()
+        fecha_emi = ahora.strftime("%Y-%m-%d")
+        hora_emi = ahora.strftime("%H:%M")
         fecha_val = self.dt_valido.date().toString("yyyy-MM-dd")
         atiende = (self.txt_atiende.text() or "CAJA 1").strip().upper()
-        obs = (self.txt_obs_lote.text() or "").strip() or None
         user_login = self._current_user_login()
         enlazar = self.chk_enlazar_cal.isChecked()
         cfg = self._build_printer_config()
@@ -857,7 +908,7 @@ class ImpresionValesView(QWidget):
                 enlazar_calendario=enlazar,
                 printer_config=cfg,
                 usuario=user_login,
-                observacion_lote=obs,
+                observacion_lote=None,
             )
         else:
             p_name, _, _ = self.printer_service.resolver_impresora(cfg.printer_name)
@@ -871,12 +922,14 @@ class ImpresionValesView(QWidget):
                 enlazar_calendario=enlazar,
                 impresora=p_name or "PENDIENTE_IMPRESION",
                 usuario=user_login,
-                observacion_lote=obs,
+                observacion_lote=None,
             )
 
         if generados:
             if items_override is None:
                 self._cola.clear()
+            self.txt_buscar_pol.clear()
+            self.spn_cant_pol.setValue(1)
             self.cargar_datos()
             self.vales_impresos_actualizados.emit()
 
@@ -896,7 +949,7 @@ class ImpresionValesView(QWidget):
             atiende=(self.txt_atiende.text() or "CAJA 1").strip().upper(),
             fecha_emision=hoy.strftime("%Y-%m-%d"),
             hora_emision=hoy.strftime("%H:%M"),
-            fecha_valido_hasta=(hoy + timedelta(days=30)).strftime("%Y-%m-%d"),
+            fecha_valido_hasta=self.dt_valido.date().toString("yyyy-MM-dd"),
         )
         ok, _, msg = self.printer_service.imprimir_lote([prueba], config=self._build_printer_config())
         if ok:
