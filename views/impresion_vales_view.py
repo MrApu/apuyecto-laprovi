@@ -2,12 +2,12 @@ from datetime import datetime
 from typing import List, Optional
 
 from PySide6.QtCore import Qt, QDate, QTimer, Signal
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QHeaderView, QSpinBox, QLineEdit, QComboBox, QDateEdit,
     QCheckBox, QTabWidget, QFrame, QSplitter, QMessageBox,
-    QInputDialog, QAbstractItemView
+    QInputDialog, QAbstractItemView, QScrollArea
 )
 
 from models.local import LOCAL_RESTAURANTE
@@ -19,7 +19,15 @@ from services.vale_impreso_service import ValeImpresoService
 from services.thermal_printer_service import (
     ThermalPrinterConfig,
     DRIVER_RAW_ESCPOS,
+    DRIVER_WINDOWS_GDI,
     DEFAULT_PRINTER_WIDTH_CHARS,
+    FUENTES_TICKET_DISPONIBLES,
+    DEFAULT_FONT_FAMILY,
+    DEFAULT_FONT_SIZE,
+    DEFAULT_FONT_BOLD,
+    _es_impresora_solo_texto,
+    renderizar_ticket_en_painter,
+    medir_altura_ticket_px,
 )
 from services.auth_service import AuthService
 from controllers.access_controller import AccessController
@@ -29,7 +37,59 @@ from views.components.toast import ToastManager
 CFG_PRINTER_NAME = "impresora_vales_nombre"
 CFG_VALE_ATIENDE = "impresora_vales_atiende"
 CFG_VALE_SOLO_APELLIDOS = "impresora_vales_solo_apellidos"
+CFG_TICKET_FONT_FAMILY = "impresora_vales_fuente"
+CFG_TICKET_FONT_SIZE = "impresora_vales_tamano"
+CFG_TICKET_FONT_BOLD = "impresora_vales_negrita"
 MIN_CHARS_SUGERENCIA_PNP = 3
+
+
+class TicketPreviewWidget(QWidget):
+    """Lienzo WYSIWYG de papel térmico 80mm que usa exactamente el mismo motor de dibujo que la impresora."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._vale: Optional[ValeImpreso] = None
+        self._cfg = ThermalPrinterConfig()
+        self._texto_cache: str = ""
+        # 80mm físicos a 96 DPI ≈ 302 px
+        self.setFixedWidth(304)
+        self.setMinimumHeight(210)
+
+    def text(self) -> str:
+        return self._texto_cache
+
+    def set_ticket(self, vale: ValeImpreso, config: ThermalPrinterConfig, texto_respaldo: str = ""):
+        self._vale = vale
+        self._cfg = config
+        self._texto_cache = texto_respaldo
+        printable_w = max(120.0, float(self.width() - 28))
+        content_h = medir_altura_ticket_px(printable_w, vale, config=config, dpi_ref=96)
+        self.setFixedHeight(max(200, int(content_h + 46)))
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            rect = self.rect()
+            # Papel térmico blanco puro con bordes de corte
+            painter.fillRect(rect, QColor(255, 255, 255))
+            pen_border = QPen(QColor("#CBD5E1"), 1, Qt.PenStyle.DashLine)
+            painter.setPen(pen_border)
+            painter.drawRect(0, 0, rect.width() - 1, rect.height() - 1)
+
+            if self._vale is not None:
+                renderizar_ticket_en_painter(
+                    painter,
+                    printable_width_px=float(rect.width() - 28),
+                    vale=self._vale,
+                    config=self._cfg,
+                    origin_x=14.0,
+                    origin_y=22.0,
+                    for_printer=False,
+                )
+        finally:
+            painter.end()
 
 
 class ImpresionValesView(QWidget):
@@ -402,10 +462,10 @@ class ImpresionValesView(QWidget):
         cola_lay.addLayout(actions_row)
         left_lay.addWidget(cola_card, 1)
 
-        # Panel derecho: Vista previa fiel del papel térmico 80mm
+        # Panel derecho: Tipografía editable + Vista previa fiel del papel térmico 80mm
         preview_card = QFrame()
-        preview_card.setMinimumWidth(335)
-        preview_card.setMaximumWidth(390)
+        preview_card.setMinimumWidth(360)
+        preview_card.setMaximumWidth(430)
         preview_card.setStyleSheet(
             "QFrame { background-color: #141414; border: 1px solid #27272A; border-radius: 10px; }"
         )
@@ -413,35 +473,84 @@ class ImpresionValesView(QWidget):
         prev_lay.setContentsMargins(12, 12, 12, 12)
         prev_lay.setSpacing(8)
 
-        lbl_pv_title = QLabel("🧾 Vista Previa Ticket Térmico 80mm")
+        pv_hdr = QHBoxLayout()
+        lbl_pv_title = QLabel("🧾 Vista Previa y Letra del Ticket (80mm)")
         lbl_pv_title.setStyleSheet("color: #FFFFFF; font-weight: 800; font-size: 13px; border: none;")
-        prev_lay.addWidget(lbl_pv_title)
+        pv_hdr.addWidget(lbl_pv_title)
+        pv_hdr.addStretch()
 
-        paper_frame = QFrame()
-        paper_frame.setStyleSheet(
-            "QFrame { background-color: #F8FAFC; border: 2px dashed #94A3B8; border-radius: 6px; }"
+        self.btn_reset_estilo = QPushButton("↺ Modelo")
+        self.btn_reset_estilo.setToolTip("Restaurar al estilo recomendado del modelo (Arial 11 pt Negrita)")
+        self.btn_reset_estilo.setCursor(Qt.PointingHandCursor)
+        self.btn_reset_estilo.setStyleSheet(
+            "background-color: #27272A; color: #E4E4E7; border: 1px solid #3F3F46; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 700;"
         )
-        paper_lay = QVBoxLayout(paper_frame)
-        paper_lay.setContentsMargins(12, 14, 12, 14)
+        self.btn_reset_estilo.clicked.connect(self._restaurar_estilo_modelo)
+        pv_hdr.addWidget(self.btn_reset_estilo)
+        prev_lay.addLayout(pv_hdr)
 
-        self.lbl_preview_paper = QLabel()
-        self.lbl_preview_paper.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        self.lbl_preview_paper.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        font_mono = QFont("Consolas", 9)
-        font_mono.setStyleHint(QFont.StyleHint.TypeWriter)
-        self.lbl_preview_paper.setFont(font_mono)
-        self.lbl_preview_paper.setStyleSheet("color: #0F172A; background: transparent; border: none;")
-        paper_lay.addWidget(self.lbl_preview_paper)
-        prev_lay.addWidget(paper_frame)
+        # Barra de configuración de Fuente, Tamaño y Negrita con vista en vivo
+        font_box = QFrame()
+        font_box.setStyleSheet(
+            "QFrame { background-color: #18181B; border: 1px solid #27272A; border-radius: 7px; }"
+        )
+        font_lay = QVBoxLayout(font_box)
+        font_lay.setContentsMargins(8, 7, 8, 7)
+        font_lay.setSpacing(6)
+
+        font_r1 = QHBoxLayout()
+        font_r1.setSpacing(6)
+        font_r1.addWidget(self._muted_lbl("Fuente:"))
+        self.cmb_font_family = QComboBox()
+        for f_name in FUENTES_TICKET_DISPONIBLES:
+            self.cmb_font_family.addItem(f_name, f_name)
+        self.cmb_font_family.currentIndexChanged.connect(self._on_font_config_changed)
+        font_r1.addWidget(self.cmb_font_family, 1)
+        font_lay.addLayout(font_r1)
+
+        font_r2 = QHBoxLayout()
+        font_r2.setSpacing(8)
+        font_r2.addWidget(self._muted_lbl("Tamaño:"))
+        self.spn_font_size = QSpinBox()
+        self.spn_font_size.setRange(7, 18)
+        self.spn_font_size.setValue(DEFAULT_FONT_SIZE)
+        self.spn_font_size.setSuffix(" pt")
+        self.spn_font_size.setFixedWidth(84)
+        self.spn_font_size.valueChanged.connect(self._on_font_config_changed)
+        font_r2.addWidget(self.spn_font_size)
+
+        self.chk_font_bold = QCheckBox("Negrita (Negro intenso)")
+        self.chk_font_bold.setChecked(DEFAULT_FONT_BOLD)
+        self.chk_font_bold.setStyleSheet("color: #FFFFFF; font-weight: 800; font-size: 12px;")
+        self.chk_font_bold.toggled.connect(self._on_font_config_changed)
+        font_r2.addWidget(self.chk_font_bold)
+        font_r2.addStretch()
+        font_lay.addLayout(font_r2)
+        prev_lay.addWidget(font_box)
+
+        paper_scroll = QScrollArea()
+        paper_scroll.setWidgetResizable(True)
+        paper_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        paper_scroll.setStyleSheet(
+            "QScrollArea { background-color: #09090B; border: 1px solid #27272A; border-radius: 6px; }"
+        )
+        paper_container = QWidget()
+        paper_container.setStyleSheet("background-color: #09090B;")
+        paper_wrap = QHBoxLayout(paper_container)
+        paper_wrap.setContentsMargins(10, 12, 10, 12)
+        paper_wrap.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+
+        self.lbl_preview_paper = TicketPreviewWidget()
+        paper_wrap.addWidget(self.lbl_preview_paper)
+        paper_scroll.setWidget(paper_container)
+        prev_lay.addWidget(paper_scroll, 1)
 
         lbl_cut_hint = QLabel(
-            "✂️ Cada vale en la cola se envía ticket por ticket con autocorte automático (ESC/POS 80mm), "
-            "con la fecha y hora exacta del momento de impresión."
+            "✂️ Vista real en negro sólido: lo que ves en este ticket blanco es el formato exacto, márgenes y letra que imprimirá cada vale individual."
         )
         lbl_cut_hint.setWordWrap(True)
         lbl_cut_hint.setStyleSheet("color: #A1A1AA; font-size: 11px; border: none;")
         prev_lay.addWidget(lbl_cut_hint)
-        prev_lay.addStretch()
 
         splitter.addWidget(left_widget)
         splitter.addWidget(preview_card)
@@ -514,6 +623,22 @@ class ImpresionValesView(QWidget):
                 self.txt_atiende.setText(atiende_saved)
             solo_ap = self.config_repo.get_valor(CFG_VALE_SOLO_APELLIDOS, "1")
             self.chk_solo_apellidos.setChecked(solo_ap != "0")
+
+            font_saved = self.config_repo.get_valor(CFG_TICKET_FONT_FAMILY, DEFAULT_FONT_FAMILY)
+            idx_f = self.cmb_font_family.findData(font_saved)
+            if idx_f < 0 and font_saved:
+                self.cmb_font_family.addItem(font_saved, font_saved)
+                idx_f = self.cmb_font_family.findData(font_saved)
+            self.cmb_font_family.setCurrentIndex(max(0, idx_f))
+
+            try:
+                sz_saved = int(float(self.config_repo.get_valor(CFG_TICKET_FONT_SIZE, str(DEFAULT_FONT_SIZE)) or DEFAULT_FONT_SIZE))
+            except (ValueError, TypeError):
+                sz_saved = DEFAULT_FONT_SIZE
+            self.spn_font_size.setValue(max(7, min(18, sz_saved)))
+
+            bold_saved = self.config_repo.get_valor(CFG_TICKET_FONT_BOLD, "1" if DEFAULT_FONT_BOLD else "0")
+            self.chk_font_bold.setChecked(bold_saved != "0")
         finally:
             self._bloqueando_cfg_signals = False
 
@@ -567,12 +692,42 @@ class ImpresionValesView(QWidget):
         except Exception:
             pass
 
+    def _on_font_config_changed(self):
+        self._actualizar_preview()
+        if not self._bloqueando_cfg_signals and not self._readonly_mode:
+            user_login = self._current_user_login()
+            try:
+                self.config_repo.set_valor(CFG_TICKET_FONT_FAMILY, str(self.cmb_font_family.currentData() or DEFAULT_FONT_FAMILY), usuario=user_login)
+                self.config_repo.set_valor(CFG_TICKET_FONT_SIZE, str(int(self.spn_font_size.value())), usuario=user_login)
+                self.config_repo.set_valor(CFG_TICKET_FONT_BOLD, "1" if self.chk_font_bold.isChecked() else "0", usuario=user_login)
+            except Exception:
+                pass
+
+    def _restaurar_estilo_modelo(self):
+        self._bloqueando_cfg_signals = True
+        try:
+            idx = self.cmb_font_family.findData(DEFAULT_FONT_FAMILY)
+            if idx >= 0:
+                self.cmb_font_family.setCurrentIndex(idx)
+            self.spn_font_size.setValue(DEFAULT_FONT_SIZE)
+            self.chk_font_bold.setChecked(DEFAULT_FONT_BOLD)
+        finally:
+            self._bloqueando_cfg_signals = False
+        self._on_font_config_changed()
+
     def _build_printer_config(self) -> ThermalPrinterConfig:
+        pref = str(self.cmb_printer.currentData() or "AUTO")
+        resolved, _, _ = self.printer_service.resolver_impresora(pref)
+        # Usar GDI en Windows (excepto colas literales Generic/Text Only) para respetar fuente, tamaño, negrita y negro sólido 1:1
+        drv_mode = DRIVER_RAW_ESCPOS if _es_impresora_solo_texto(resolved or pref) else DRIVER_WINDOWS_GDI
         return ThermalPrinterConfig(
-            printer_name=str(self.cmb_printer.currentData() or "AUTO"),
-            driver_mode=DRIVER_RAW_ESCPOS,
+            printer_name=pref,
+            driver_mode=drv_mode,
             width_chars=DEFAULT_PRINTER_WIDTH_CHARS,
             corte_individual=True,
+            font_family=str(self.cmb_font_family.currentData() or DEFAULT_FONT_FAMILY),
+            font_size=int(self.spn_font_size.value()),
+            font_bold=self.chk_font_bold.isChecked(),
         )
 
     def set_local(self, local_id: str):
@@ -832,7 +987,8 @@ class ImpresionValesView(QWidget):
             hora_emision=ahora.strftime("%H:%M"),
             fecha_valido_hasta=self.dt_valido.date().toString("yyyy-MM-dd"),
         )
-        self.lbl_preview_paper.setText(self.printer_service.preview_texto(sample, width_chars=36))
+        txt_preview = self.printer_service.preview_texto(sample, width_chars=38)
+        self.lbl_preview_paper.set_ticket(sample, self._build_printer_config(), txt_preview)
 
     def _imprimir_directo_seleccionado(self):
         if not self._check_write("Imprimir vale directo"):

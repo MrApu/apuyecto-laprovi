@@ -497,3 +497,101 @@ def test_virtual_printer_usa_gdi_y_driver_raw_usa_fallback_gdi():
     ok_f, cnt_f, _ = svc_fb.imprimir_lote(lote, config=ThermalPrinterConfig(printer_name="Xprinter XP-80T"))
     assert ok_f and cnt_f == 2
     assert [c[1] for c in gdi_fb] == ["BLP-000001", "BLP-000002"]
+
+
+def test_render_impresion_negro_solido_y_sin_recorte_superior(qapp):
+    """Render térmico dibuja en negro sólido #000000, respeta fuente/tamaño/negrita y evita recorte en borde superior."""
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from services.thermal_printer_service import renderizar_ticket_en_painter, medir_altura_ticket_px
+
+    v = ValeImpreso(
+        codigo="BLP-000001",
+        correlativo=1,
+        apellidos_impresos="PEREZ LOPEZ",
+        atiende="CAJA 1",
+        fecha_emision="2026-12-20",
+        hora_emision="10:15",
+        fecha_valido_hasta="2027-01-19",
+    )
+
+    cfg_11 = ThermalPrinterConfig(font_family="Arial", font_size=11, font_bold=True)
+    cfg_16 = ThermalPrinterConfig(font_family="Times New Roman", font_size=16, font_bold=False)
+    h11 = medir_altura_ticket_px(270.0, v, config=cfg_11)
+    h16 = medir_altura_ticket_px(270.0, v, config=cfg_16)
+    assert h16 > h11
+
+    img = QImage(576, 650, QImage.Format.Format_ARGB32)
+    img.fill(QColor(255, 255, 255))
+    img.setDotsPerMeterX(int(203 / 0.0254))
+    img.setDotsPerMeterY(int(203 / 0.0254))
+    p = QPainter(img)
+    try:
+        drawn_h = renderizar_ticket_en_painter(
+            p, printable_width_px=520.0, vale=v, config=cfg_11, origin_x=28.0, origin_y=45.0, for_printer=True
+        )
+    finally:
+        p.end()
+
+    assert drawn_h > 100
+    # Margen superior libre (y < 40 debe seguir blanco sin cortar "COMANDA")
+    has_top_black = any(img.pixelColor(x, y).red() < 200 for y in range(0, 40) for x in range(0, 576, 4))
+    assert has_top_black is False
+    # En zona impresa deben existir píxeles negro puro (0, 0, 0), sin texto lavado gris claro
+    black_pixels = sum(
+        1 for y in range(45, min(640, int(drawn_h + 45)), 2) for x in range(28, 540, 2)
+        if img.pixelColor(x, y).red() == 0 and img.pixelColor(x, y).green() == 0 and img.pixelColor(x, y).blue() == 0
+    )
+    assert black_pixels > 50
+
+
+def test_tipografia_configurable_vista_previa_wysiwyg(isolated_db, qapp):
+    """Permite editar Fuente (Arial, Times New Roman, etc.), Tamaño y Negrita, ver cambio en vivo y persistirlo."""
+    _seed_policias(isolated_db)
+    from services.auth_service import AuthService
+    from services.thermal_printer_service import DRIVER_WINDOWS_GDI
+    from views.impresion_vales_view import ImpresionValesView
+
+    ok_auth, _, user_caja = AuthService(db=isolated_db).authenticate_pin("caja1", "2526")
+    assert ok_auth and user_caja is not None
+    AuthService.set_active_user(user_caja, isolated_db)
+
+    try:
+        v1 = ImpresionValesView()
+        fuentes_ui = [v1.cmb_font_family.itemText(i) for i in range(v1.cmb_font_family.count())]
+        assert "Arial" in fuentes_ui
+        assert "Times New Roman" in fuentes_ui
+        assert v1.cmb_font_family.currentData() == "Arial"
+        assert v1.spn_font_size.value() == 11
+        assert v1.chk_font_bold.isChecked() is True
+        h_inicial = v1.lbl_preview_paper.height()
+
+        # Cambiar a Times New Roman 16pt sin negrita -> vista previa crece y config se actualiza + persiste
+        idx_tnr = v1.cmb_font_family.findData("Times New Roman")
+        assert idx_tnr >= 0
+        v1.cmb_font_family.setCurrentIndex(idx_tnr)
+        v1.spn_font_size.setValue(16)
+        v1.chk_font_bold.setChecked(False)
+        qapp.processEvents()
+
+        cfg = v1._build_printer_config()
+        assert cfg.font_family == "Times New Roman"
+        assert cfg.font_size == 16
+        assert cfg.font_bold is False
+        assert cfg.driver_mode == DRIVER_WINDOWS_GDI
+        assert v1.lbl_preview_paper.height() > h_inicial
+        v1.close()
+
+        # Reabrir vista confirma persistencia de tipografía en SQLite
+        v2 = ImpresionValesView()
+        assert v2.cmb_font_family.currentData() == "Times New Roman"
+        assert v2.spn_font_size.value() == 16
+        assert v2.chk_font_bold.isChecked() is False
+
+        # Botón Modelo restaura Arial 11pt Negrita
+        v2.btn_reset_estilo.click()
+        assert v2.cmb_font_family.currentData() == "Arial"
+        assert v2.spn_font_size.value() == 11
+        assert v2.chk_font_bold.isChecked() is True
+        v2.close()
+    finally:
+        AuthService.reset_session()

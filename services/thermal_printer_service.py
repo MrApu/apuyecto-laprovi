@@ -22,6 +22,20 @@ GS_CUT_FULL = b"\x1d\x56\x00"          # GS V 0 - Corte total inmediato
 DEFAULT_PRINTER_WIDTH_CHARS = 48
 DEFAULT_PAPER_WIDTH_MM = 80.0
 
+FUENTES_TICKET_DISPONIBLES = [
+    "Arial",
+    "Times New Roman",
+    "Segoe UI",
+    "Calibri",
+    "Tahoma",
+    "Verdana",
+    "Consolas",
+    "Courier New",
+]
+DEFAULT_FONT_FAMILY = "Arial"
+DEFAULT_FONT_SIZE = 11
+DEFAULT_FONT_BOLD = True
+
 DRIVER_RAW_ESCPOS = "RAW_ESCPOS"
 DRIVER_WINDOWS_GDI = "DRIVER_GDI"
 
@@ -59,6 +73,9 @@ class ThermalPrinterConfig:
     feed_lines: int = 4
     corte_individual: bool = True
     copias_por_vale: int = 1
+    font_family: str = DEFAULT_FONT_FAMILY
+    font_size: int = DEFAULT_FONT_SIZE
+    font_bold: bool = DEFAULT_FONT_BOLD
 
 
 def normalizar_texto_impresion(texto: str) -> str:
@@ -176,6 +193,7 @@ def generar_escpos_ticket(
     chunks: List[bytes] = [
         ESC_INIT,
         ESC_CODEPAGE_PC850,
+        b"\n",
         # Encabezado centrado
         ESC_ALIGN_CENTER,
         ESC_BOLD_ON,
@@ -472,60 +490,259 @@ def enviar_raw_windows(printer_name: str, payload: bytes, doc_name: str) -> Tupl
         winspool.ClosePrinter(hPrinter)
 
 
+def _es_impresora_solo_texto(nombre: str, driver: str = "") -> bool:
+    low = f"{nombre or ''} {driver or ''}".lower()
+    return "generic / text" in low
+
+
+def _build_ticket_qfont(cfg: ThermalPrinterConfig, for_printer: bool = False):
+    from PySide6.QtGui import QFont
+
+    family = (cfg.font_family or DEFAULT_FONT_FAMILY).strip() or DEFAULT_FONT_FAMILY
+    size = max(7, min(18, int(cfg.font_size or DEFAULT_FONT_SIZE)))
+    font = QFont(family, size)
+    font.setBold(bool(cfg.font_bold))
+    if for_printer:
+        # En cabezal térmico 203 DPI evita suavizado grisáceo y dispara tinta 100% negra sólida
+        font.setStyleStrategy(QFont.StyleStrategy.NoAntialias)
+    return font
+
+
+def _wrap_text_lines(text: str, fm, max_width: float) -> List[str]:
+    """Divide texto en múltiples líneas si excede el ancho útil sin cortar palabras bruscamente."""
+    if not text or fm.horizontalAdvance(text) <= max_width:
+        return [text]
+    words = text.split(" ")
+    lines: List[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip() if cur else w
+        if fm.horizontalAdvance(cand) <= max_width or not cur:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    return lines or [text]
+
+
+def renderizar_ticket_en_painter(
+    painter,
+    printable_width_px: float,
+    vale: ValeImpreso,
+    config: Optional[ThermalPrinterConfig] = None,
+    origin_x: float = 0.0,
+    origin_y: float = 0.0,
+    for_printer: bool = False,
+) -> float:
+    """
+    Renderiza un vale policial idéntico al modelo físico (COMANDA, negro sólido, fuente configurable).
+    Compartido por la Vista Previa 80mm y por el motor de impresión Windows GDI para fidelidad 1:1.
+    Retorna el alto total dibujado en píxeles desde origin_y.
+    """
+    from PySide6.QtCore import Qt, QRectF
+    from PySide6.QtGui import QColor, QPainter
+
+    cfg = config or ThermalPrinterConfig()
+    w = max(80.0, float(printable_width_px))
+
+    fecha_hora = formatear_fecha_hora_comanda(vale.fecha_emision, vale.hora_emision)
+    valido_hasta = formatear_fecha_validez_corta(vale.fecha_valido_hasta)
+    policia_txt = normalizar_texto_impresion(vale.apellidos_impresos).upper()
+    atiende_txt = normalizar_texto_impresion(vale.atiende or "CAJA 1").upper()
+    codigo_txt = normalizar_texto_impresion(vale.codigo).upper()
+
+    font = _build_ticket_qfont(cfg, for_printer=for_printer)
+    painter.save()
+    try:
+        if for_printer:
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, False)
+        painter.setPen(QColor(0, 0, 0))
+        painter.setFont(font)
+        fm = painter.fontMetrics()
+
+        line_h = max(12.0, float(fm.height()) * 1.24)
+        gap_h = line_h * 0.65
+
+        # Calcular cantidad exacta de '=' que llenan todo el ancho útil de lado a lado
+        eq_w = max(1.0, float(fm.horizontalAdvance("=")))
+        eq_count = max(12, int(w / eq_w))
+        sep_eq = "=" * eq_count
+
+        y = float(origin_y)
+
+        # 1. Título centrado "COMANDA"
+        title_rect = QRectF(origin_x, y, w, line_h)
+        painter.drawText(title_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter, "COMANDA")
+        y += line_h + gap_h
+
+        # 2. Datos del vale
+        for raw_ln in (
+            f"Codigo: {codigo_txt}",
+            f"Policia: {policia_txt}",
+            f"Atiende: {atiende_txt}",
+            f"Fecha: {fecha_hora}",
+        ):
+            for sub_ln in _wrap_text_lines(raw_ln, fm, w):
+                painter.drawText(
+                    QRectF(origin_x, y, w, line_h),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    sub_ln,
+                )
+                y += line_h
+
+        # 3. Separador medio
+        painter.drawText(
+            QRectF(origin_x, y, w, line_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            sep_eq,
+        )
+        y += line_h + gap_h
+
+        # 4. Bloque principal: "1   VALE POLICIAL :" / "VALIDO HASTA EL" / "DD/MM/YY" alineado bajo "VALE"
+        indent_px = float(fm.horizontalAdvance("1   "))
+        body_x = origin_x + indent_px
+        body_w = max(40.0, w - indent_px)
+
+        painter.drawText(
+            QRectF(origin_x, y, indent_px, line_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            "1",
+        )
+        painter.drawText(
+            QRectF(body_x, y, body_w, line_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            "VALE POLICIAL :",
+        )
+        y += line_h
+
+        painter.drawText(
+            QRectF(body_x, y, body_w, line_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            "VALIDO HASTA EL",
+        )
+        y += line_h
+
+        painter.drawText(
+            QRectF(body_x, y, body_w, line_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            valido_hasta,
+        )
+        y += line_h + gap_h
+
+        # 5. Separador inferior
+        painter.drawText(
+            QRectF(origin_x, y, w, line_h),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            sep_eq,
+        )
+        y += line_h
+
+        return y - float(origin_y)
+    finally:
+        painter.restore()
+
+
+def medir_altura_ticket_px(
+    printable_width_px: float,
+    vale: ValeImpreso,
+    config: Optional[ThermalPrinterConfig] = None,
+    dpi_ref: int = 96,
+) -> float:
+    """Calcula el alto requerido del ticket sin dibujar sobre impresora."""
+    from PySide6.QtGui import QImage, QPainter
+
+    img = QImage(16, 16, QImage.Format.Format_ARGB32)
+    img.setDotsPerMeterX(int(dpi_ref / 0.0254))
+    img.setDotsPerMeterY(int(dpi_ref / 0.0254))
+    painter = QPainter(img)
+    try:
+        return renderizar_ticket_en_painter(
+            painter,
+            printable_width_px=printable_width_px,
+            vale=vale,
+            config=config,
+            origin_x=0.0,
+            origin_y=0.0,
+            for_printer=False,
+        )
+    finally:
+        painter.end()
+
+
 def imprimir_ticket_gdi_windows(
     printer_name: str,
     vale: ValeImpreso,
     width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS,
     paper_width_mm: float = DEFAULT_PAPER_WIDTH_MM,
+    config: Optional[ThermalPrinterConfig] = None,
 ) -> Tuple[bool, str]:
     """
-    Envía 1 vale como un trabajo individual mediante el Driver Windows (QPrinter 80mm).
-    Al crear un QPrinter por vale, incluso los drivers sin RAW cortan cada ticket por separado.
+    Envía 1 vale como trabajo individual en negro sólido mediante Driver Windows (QPrinter 80mm).
+    Usa exactamente la fuente, tamaño y negrita configurados y separa cada vale para autocorte.
     """
     try:
         from PySide6.QtCore import QSizeF, QMarginsF
-        from PySide6.QtGui import QFont, QPainter, QPageLayout, QPageSize
+        from PySide6.QtGui import QPainter, QPageLayout, QPageSize
         from PySide6.QtPrintSupport import QPrinter
     except Exception as exc:
         return False, f"PySide6 QtPrintSupport no disponible: {exc}"
 
+    cfg = config or ThermalPrinterConfig(width_chars=width_chars, paper_width_mm=paper_width_mm)
     printer = QPrinter(QPrinter.PrinterMode.HighResolution)
     printer.setPrinterName(printer_name)
     if not printer.isValid():
         return False, f"La impresora '{printer_name}' no es válida o no está disponible."
 
     printer.setDocName(f"La Provincial - {vale.codigo}")
-    # Papel continuo térmico de 80mm (ancho útil ~76mm, alto compacto por ticket)
-    page_size = QPageSize(QSizeF(float(paper_width_mm or 80.0), 75.0), QPageSize.Unit.Millimeter, "Ticket80mm")
-    printer.setPageSize(page_size)
-    printer.setPageMargins(QMarginsF(2.0, 2.0, 2.0, 2.0), QPageLayout.Unit.Millimeter)
 
-    lineas = formatear_ticket_texto(vale, width_chars=width_chars)
+    w_mm = float(cfg.paper_width_mm or paper_width_mm or 80.0)
+    margin_lr_mm = 4.0
+    margin_top_mm = 6.5
+    margin_bot_mm = 7.5
+    printable_mm = max(50.0, w_mm - (margin_lr_mm * 2.0))
+
+    # Estimar altura precisa para papel continuo 80mm según el tamaño de letra seleccionado
+    dpi_y = max(96, int(printer.logicalDpiY() or 203))
+    dpi_x = max(96, int(printer.logicalDpiX() or 203))
+    printable_px_est = (printable_mm / 25.4) * dpi_x
+    content_h_px = medir_altura_ticket_px(printable_px_est, vale, config=cfg, dpi_ref=dpi_y)
+    page_h_mm = max(62.0, (content_h_px / dpi_y) * 25.4 + margin_top_mm + margin_bot_mm + 4.0)
+
+    page_size = QPageSize(QSizeF(w_mm, page_h_mm), QPageSize.Unit.Millimeter, "Ticket80mm")
+    printer.setPageSize(page_size)
+    printer.setPageMargins(
+        QMarginsF(margin_lr_mm, margin_top_mm, margin_lr_mm, margin_bot_mm),
+        QPageLayout.Unit.Millimeter,
+    )
+
     painter = QPainter()
     if not painter.begin(printer):
         return False, f"No se pudo iniciar la impresión GDI en '{printer_name}'."
 
     try:
-        font = QFont("Consolas", 9)
-        font.setStyleHint(QFont.StyleHint.TypeWriter)
-        painter.setFont(font)
-        fm = painter.fontMetrics()
-        line_h = int(fm.height() * 1.25)
-        y = line_h
-        for ln in lineas:
-            painter.drawText(10, y, ln)
-            y += line_h
+        paint_rect = printer.pageLayout().paintRectPixels(dpi_x)
+        printable_w = float(paint_rect.width() or printable_px_est)
+        renderizar_ticket_en_painter(
+            painter,
+            printable_width_px=printable_w,
+            vale=vale,
+            config=cfg,
+            origin_x=0.0,
+            origin_y=0.0,
+            for_printer=True,
+        )
     finally:
         painter.end()
 
-    return True, f"Impreso vía Driver Windows ({printer_name})"
+    return True, f"Impreso en negro sólido vía Windows ({printer_name})"
 
 
 class ThermalPrinterService:
     """
     Servicio preconfigurado para impresora térmica 80mm (Xprinter / POS-80).
-    Imprime lotes de vales enviando cada vale como un documento separado con comando de auto-corte,
-    evitando que queden pegados en una sola tira o tener que imprimir 1 por 1.
+    Imprime lotes de vales enviando cada vale como un trabajo separado con fuente/tamaño/negrita reales.
     """
 
     def __init__(
@@ -533,6 +750,8 @@ class ThermalPrinterService:
         raw_sender: Optional[Callable[[str, bytes, str], Tuple[bool, str]]] = None,
         gdi_sender: Optional[Callable[[str, ValeImpreso, int, float], Tuple[bool, str]]] = None,
     ):
+        self._has_custom_raw_sender = raw_sender is not None
+        self._has_custom_gdi_sender = gdi_sender is not None
         self._raw_sender = raw_sender or enviar_raw_windows
         self._gdi_sender = gdi_sender or imprimir_ticket_gdi_windows
 
@@ -551,6 +770,22 @@ class ThermalPrinterService:
     @staticmethod
     def build_escpos_payload(vale: ValeImpreso, config: Optional[ThermalPrinterConfig] = None) -> bytes:
         return generar_escpos_ticket(vale, config=config)
+
+    def _enviar_gdi(self, printer_name: str, vale: ValeImpreso, cfg: ThermalPrinterConfig) -> Tuple[bool, str]:
+        if self._has_custom_gdi_sender:
+            return self._gdi_sender(
+                printer_name,
+                vale,
+                int(cfg.width_chars or DEFAULT_PRINTER_WIDTH_CHARS),
+                float(cfg.paper_width_mm or DEFAULT_PAPER_WIDTH_MM),
+            )
+        return imprimir_ticket_gdi_windows(
+            printer_name,
+            vale,
+            width_chars=int(cfg.width_chars or DEFAULT_PRINTER_WIDTH_CHARS),
+            paper_width_mm=float(cfg.paper_width_mm or DEFAULT_PAPER_WIDTH_MM),
+            config=cfg,
+        )
 
     def imprimir_lote(
         self,
@@ -575,9 +810,10 @@ class ThermalPrinterService:
 
         copias = max(1, min(5, int(cfg.copias_por_vale or 1)))
         enviados = 0
-        # Por defecto: ESC/POS RAW con autocorte automático para impresoras térmicas/físicas;
-        # Driver GDI (1 trabajo por vale) automáticamente si la cola seleccionada es virtual (PDF/XPS/OneNote/Fax).
-        usar_gdi_auto = (cfg.driver_mode == DRIVER_WINDOWS_GDI) or _es_impresora_virtual_nombre(printer_name)
+        usar_gdi_auto = (
+            (cfg.driver_mode == DRIVER_WINDOWS_GDI and not self._has_custom_raw_sender)
+            or _es_impresora_virtual_nombre(printer_name)
+        )
 
         for v in vales:
             for copia_idx in range(copias):
@@ -585,24 +821,13 @@ class ThermalPrinterService:
                 doc_title = f"La Provincial - Vale {v.codigo}{sufijo}"
 
                 if usar_gdi_auto:
-                    ok, msg = self._gdi_sender(
-                        printer_name,
-                        v,
-                        int(cfg.width_chars or DEFAULT_PRINTER_WIDTH_CHARS),
-                        float(cfg.paper_width_mm or DEFAULT_PAPER_WIDTH_MM),
-                    )
+                    ok, msg = self._enviar_gdi(printer_name, v, cfg)
                 else:
                     payload = self.build_escpos_payload(v, cfg)
                     ok, msg = self._raw_sender(printer_name, payload, doc_title)
-                    # Si el driver de Windows rechaza datatype RAW (ej. driver v4/XPS: Win32 1804/3003), reintentar vía GDI 1 trabajo por vale
                     if not ok and enviados == 0 and any(k in msg.lower() for k in ("1804", "3003", "datatype")):
                         usar_gdi_auto = True
-                        ok, msg = self._gdi_sender(
-                            printer_name,
-                            v,
-                            int(cfg.width_chars or DEFAULT_PRINTER_WIDTH_CHARS),
-                            float(cfg.paper_width_mm or DEFAULT_PAPER_WIDTH_MM),
-                        )
+                        ok, msg = self._enviar_gdi(printer_name, v, cfg)
 
                 if not ok:
                     return (
