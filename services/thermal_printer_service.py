@@ -35,6 +35,21 @@ FUENTES_TICKET_DISPONIBLES = [
 DEFAULT_FONT_FAMILY = "Arial"
 DEFAULT_FONT_SIZE = 11
 DEFAULT_FONT_BOLD = True
+DEFAULT_TITLE_ALIGN = "LEFT"  # LEFT | CENTER | RIGHT (al costado deja espacio para sello)
+DEFAULT_MARGIN_TOP_MM = 2.0
+DEFAULT_MARGIN_BOTTOM_MM = 4.0
+DEFAULT_TICKET_TEMPLATE = (
+    "COMANDA\n"
+    "Codigo: {CODIGO}\n"
+    "Policia: {POLICIA}\n"
+    "Atiende: {ATIENDE}\n"
+    "Fecha: {FECHA}\n"
+    "{SEPARADOR}\n"
+    "1   VALE POLICIAL :\n"
+    "    VALIDO HASTA EL\n"
+    "    {VALIDO_HASTA}\n"
+    "{SEPARADOR}"
+)
 
 DRIVER_RAW_ESCPOS = "RAW_ESCPOS"
 DRIVER_WINDOWS_GDI = "DRIVER_GDI"
@@ -76,6 +91,9 @@ class ThermalPrinterConfig:
     font_family: str = DEFAULT_FONT_FAMILY
     font_size: int = DEFAULT_FONT_SIZE
     font_bold: bool = DEFAULT_FONT_BOLD
+    title_align: str = DEFAULT_TITLE_ALIGN
+    margin_top_mm: float = DEFAULT_MARGIN_TOP_MM
+    template_text: str = DEFAULT_TICKET_TEMPLATE
 
 
 def normalizar_texto_impresion(texto: str) -> str:
@@ -145,84 +163,106 @@ def formatear_fecha_validez_corta(fecha_iso: str) -> str:
         return fecha_txt
 
 
-def formatear_ticket_texto(
+def construir_lineas_ticket(
     vale: ValeImpreso,
-    width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS,
+    sep_eq: str,
+    sep_dash: str,
+    template_text: Optional[str] = None,
 ) -> List[str]:
-    """Genera las líneas exactas del ticket siguiendo el formato físico COMANDA."""
-    w = max(32, min(64, int(width_chars or DEFAULT_PRINTER_WIDTH_CHARS)))
-    sep_eq = "=" * w
+    """Expande la plantilla editable del ticket sustituyendo variables manteniendo líneas en blanco del usuario."""
     fecha_hora = formatear_fecha_hora_comanda(vale.fecha_emision, vale.hora_emision)
     valido_hasta = formatear_fecha_validez_corta(vale.fecha_valido_hasta)
     policia_txt = normalizar_texto_impresion(vale.apellidos_impresos).upper()
     atiende_txt = normalizar_texto_impresion(vale.atiende or "CAJA 1").upper()
     codigo_txt = normalizar_texto_impresion(vale.codigo).upper()
 
-    lineas = [
-        "COMANDA".center(w),
-        "",
-        f"Codigo: {codigo_txt}",
-        f"Policia: {policia_txt}",
-        f"Atiende: {atiende_txt}",
-        f"Fecha: {fecha_hora}",
-        sep_eq,
-        "",
-        "1   VALE POLICIAL :",
-        "    VALIDO HASTA EL",
-        f"    {valido_hasta}",
-        "",
-        sep_eq,
-    ]
-    return lineas
+    plantilla = template_text if (template_text is not None and template_text.strip() != "") else DEFAULT_TICKET_TEMPLATE
+    reemplazos = {
+        "{CODIGO}": codigo_txt,
+        "{codigo}": codigo_txt,
+        "{POLICIA}": policia_txt,
+        "{policia}": policia_txt,
+        "{ATIENDE}": atiende_txt,
+        "{atiende}": atiende_txt,
+        "{FECHA}": fecha_hora,
+        "{fecha}": fecha_hora,
+        "{VALIDO_HASTA}": valido_hasta,
+        "{valido_hasta}": valido_hasta,
+        "{SEPARADOR}": sep_eq,
+        "{separador}": sep_eq,
+        "{SEPARADOR_GUION}": sep_dash,
+        "{separador_guion}": sep_dash,
+    }
+    resultado: List[str] = []
+    for raw_ln in str(plantilla).splitlines():
+        ln = raw_ln
+        for k, v in reemplazos.items():
+            if k in ln:
+                ln = ln.replace(k, v)
+        resultado.append(ln.rstrip())
+    return resultado
+
+
+def formatear_ticket_texto(
+    vale: ValeImpreso,
+    width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS,
+    config: Optional[ThermalPrinterConfig] = None,
+) -> List[str]:
+    """Genera las líneas del ticket respetando plantilla editable y alineación del encabezado."""
+    cfg = config or ThermalPrinterConfig(width_chars=width_chars)
+    w = max(32, min(64, int(cfg.width_chars or width_chars or DEFAULT_PRINTER_WIDTH_CHARS)))
+    sep_eq = "=" * w
+    sep_dash = "-" * w
+    raw_lines = construir_lineas_ticket(vale, sep_eq=sep_eq, sep_dash=sep_dash, template_text=cfg.template_text)
+    align = (cfg.title_align or DEFAULT_TITLE_ALIGN).upper()
+
+    out: List[str] = []
+    first_non_empty_done = False
+    for ln in raw_lines:
+        if not first_non_empty_done and ln.strip():
+            first_non_empty_done = True
+            txt = ln.strip()
+            if align == "CENTER":
+                out.append(txt.center(w))
+            elif align == "RIGHT":
+                out.append(txt.rjust(w))
+            else:
+                out.append(txt)
+        else:
+            out.append(ln)
+    return out
 
 
 def generar_escpos_ticket(
     vale: ValeImpreso,
     config: Optional[ThermalPrinterConfig] = None,
 ) -> bytes:
-    """Construye el payload ESC/POS completo (init + formato + auto-corte) para 1 vale individual."""
+    """Construye el payload ESC/POS completo (init + plantilla editable + auto-corte) para 1 vale individual."""
     cfg = config or ThermalPrinterConfig()
     w = max(32, min(64, int(cfg.width_chars or DEFAULT_PRINTER_WIDTH_CHARS)))
     sep_eq = "=" * w
-    fecha_hora = formatear_fecha_hora_comanda(vale.fecha_emision, vale.hora_emision)
-    valido_hasta = formatear_fecha_validez_corta(vale.fecha_valido_hasta)
-    policia_txt = normalizar_texto_impresion(vale.apellidos_impresos).upper()
-    atiende_txt = normalizar_texto_impresion(vale.atiende or "CAJA 1").upper()
-    codigo_txt = normalizar_texto_impresion(vale.codigo).upper()
+    sep_dash = "-" * w
+    lineas = construir_lineas_ticket(vale, sep_eq=sep_eq, sep_dash=sep_dash, template_text=cfg.template_text)
+    align = (cfg.title_align or DEFAULT_TITLE_ALIGN).upper()
 
-    chunks: List[bytes] = [
-        ESC_INIT,
-        ESC_CODEPAGE_PC850,
-        b"\n",
-        # Encabezado centrado
-        ESC_ALIGN_CENTER,
-        ESC_BOLD_ON,
-        ESC_SIZE_TALL,
-        encode_escpos_text("COMANDA\n"),
-        ESC_SIZE_NORMAL,
-        ESC_BOLD_OFF,
-        ESC_ALIGN_LEFT,
-        b"\n",
-        # Datos del vale
-        ESC_BOLD_ON,
-        encode_escpos_text(f"Codigo: {codigo_txt}\n"),
-        encode_escpos_text(f"Policia: {policia_txt}\n"),
-        ESC_BOLD_OFF,
-        encode_escpos_text(f"Atiende: {atiende_txt}\n"),
-        encode_escpos_text(f"Fecha: {fecha_hora}\n"),
-        encode_escpos_text(f"{sep_eq}\n"),
-        b"\n",
-        # Cuerpo principal del vale
-        ESC_BOLD_ON,
-        encode_escpos_text("1   VALE POLICIAL :\n"),
-        ESC_BOLD_OFF,
-        encode_escpos_text("    VALIDO HASTA EL\n"),
-        ESC_BOLD_ON,
-        encode_escpos_text(f"    {valido_hasta}\n"),
-        ESC_BOLD_OFF,
-        b"\n",
-        encode_escpos_text(f"{sep_eq}\n"),
-    ]
+    align_cmd = ESC_ALIGN_LEFT
+    if align == "CENTER":
+        align_cmd = ESC_ALIGN_CENTER
+    elif align == "RIGHT":
+        align_cmd = b"\x1b\x61\x02"
+
+    chunks: List[bytes] = [ESC_INIT, ESC_CODEPAGE_PC850]
+    extra_top = max(0, int(round((float(cfg.margin_top_mm or DEFAULT_MARGIN_TOP_MM) - 3.0) / 3.5)))
+    if extra_top > 0:
+        chunks.append(b"\n" * extra_top)
+
+    first_non_empty_done = False
+    for ln in lineas:
+        if not first_non_empty_done and ln.strip():
+            first_non_empty_done = True
+            chunks.extend([align_cmd, ESC_BOLD_ON, ESC_SIZE_TALL, encode_escpos_text(f"{ln.strip()}\n"), ESC_SIZE_NORMAL, ESC_BOLD_OFF, ESC_ALIGN_LEFT])
+        else:
+            chunks.append(encode_escpos_text(f"{ln}\n"))
 
     feed_n = max(1, min(8, int(cfg.feed_lines or 4)))
     chunks.append(b"\n" * feed_n)
@@ -537,21 +577,15 @@ def renderizar_ticket_en_painter(
     for_printer: bool = False,
 ) -> float:
     """
-    Renderiza un vale policial idéntico al modelo físico (COMANDA, negro sólido, fuente configurable).
-    Compartido por la Vista Previa 80mm y por el motor de impresión Windows GDI para fidelidad 1:1.
-    Retorna el alto total dibujado en píxeles desde origin_y.
+    Renderiza un vale policial editable en negro sólido y fiel 1:1 entre Vista Previa e Impresora 80mm.
+    Respeta plantilla libre, alineación de título (izquierda por defecto para sello), fuente, tamaño y negrita.
     """
+    import re
     from PySide6.QtCore import Qt, QRectF
     from PySide6.QtGui import QColor, QPainter
 
     cfg = config or ThermalPrinterConfig()
     w = max(80.0, float(printable_width_px))
-
-    fecha_hora = formatear_fecha_hora_comanda(vale.fecha_emision, vale.hora_emision)
-    valido_hasta = formatear_fecha_validez_corta(vale.fecha_valido_hasta)
-    policia_txt = normalizar_texto_impresion(vale.apellidos_impresos).upper()
-    atiende_txt = normalizar_texto_impresion(vale.atiende or "CAJA 1").upper()
-    codigo_txt = normalizar_texto_impresion(vale.codigo).upper()
 
     font = _build_ticket_qfont(cfg, for_printer=for_printer)
     painter.save()
@@ -562,82 +596,89 @@ def renderizar_ticket_en_painter(
         painter.setFont(font)
         fm = painter.fontMetrics()
 
-        line_h = max(12.0, float(fm.height()) * 1.24)
-        gap_h = line_h * 0.65
+        line_h = max(12.0, float(fm.height()) * 1.18)
 
-        # Calcular cantidad exacta de '=' que llenan todo el ancho útil de lado a lado
         eq_w = max(1.0, float(fm.horizontalAdvance("=")))
-        eq_count = max(12, int(w / eq_w))
-        sep_eq = "=" * eq_count
+        dash_w = max(1.0, float(fm.horizontalAdvance("-")))
+        sep_eq = "=" * max(12, int(w / eq_w))
+        sep_dash = "-" * max(12, int(w / dash_w))
+
+        lineas = construir_lineas_ticket(
+            vale,
+            sep_eq=sep_eq,
+            sep_dash=sep_dash,
+            template_text=cfg.template_text,
+        )
+
+        align_mode = (cfg.title_align or DEFAULT_TITLE_ALIGN).upper()
+        title_flag = Qt.AlignmentFlag.AlignLeft
+        if align_mode == "CENTER":
+            title_flag = Qt.AlignmentFlag.AlignHCenter
+        elif align_mode == "RIGHT":
+            title_flag = Qt.AlignmentFlag.AlignRight
 
         y = float(origin_y)
+        first_non_empty_done = False
+        pending_col_indent = 0.0
 
-        # 1. Título centrado "COMANDA"
-        title_rect = QRectF(origin_x, y, w, line_h)
-        painter.drawText(title_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter, "COMANDA")
-        y += line_h + gap_h
+        for ln in lineas:
+            if ln == "":
+                y += line_h * 0.72
+                pending_col_indent = 0.0
+                continue
 
-        # 2. Datos del vale
-        for raw_ln in (
-            f"Codigo: {codigo_txt}",
-            f"Policia: {policia_txt}",
-            f"Atiende: {atiende_txt}",
-            f"Fecha: {fecha_hora}",
-        ):
-            for sub_ln in _wrap_text_lines(raw_ln, fm, w):
+            if not first_non_empty_done:
+                first_non_empty_done = True
+                painter.drawText(
+                    QRectF(origin_x, y, w, line_h),
+                    title_flag | Qt.AlignmentFlag.AlignVCenter,
+                    ln.strip(),
+                )
+                y += line_h
+                pending_col_indent = 0.0
+                continue
+
+            # Mantener alineación vertical perfecta bajo '1   VALE POLICIAL :' en fuentes proporcionales
+            m_lead = re.match(r"^(\d+\s{2,})(.+)$", ln)
+            if m_lead:
+                prefix_txt, body_txt = m_lead.group(1), m_lead.group(2)
+                pending_col_indent = float(fm.horizontalAdvance(prefix_txt))
+                body_x = origin_x + pending_col_indent
+                body_w = max(40.0, w - pending_col_indent)
+                painter.drawText(
+                    QRectF(origin_x, y, pending_col_indent, line_h),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    prefix_txt.strip(),
+                )
+                for sub_ln in _wrap_text_lines(body_txt, fm, body_w):
+                    painter.drawText(
+                        QRectF(body_x, y, body_w, line_h),
+                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                        sub_ln,
+                    )
+                    y += line_h
+                continue
+
+            if pending_col_indent > 0.0 and ln.startswith("  "):
+                body_x = origin_x + pending_col_indent
+                body_w = max(40.0, w - pending_col_indent)
+                for sub_ln in _wrap_text_lines(ln.lstrip(), fm, body_w):
+                    painter.drawText(
+                        QRectF(body_x, y, body_w, line_h),
+                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                        sub_ln,
+                    )
+                    y += line_h
+                continue
+
+            pending_col_indent = 0.0
+            for sub_ln in _wrap_text_lines(ln, fm, w):
                 painter.drawText(
                     QRectF(origin_x, y, w, line_h),
                     Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                     sub_ln,
                 )
                 y += line_h
-
-        # 3. Separador medio
-        painter.drawText(
-            QRectF(origin_x, y, w, line_h),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            sep_eq,
-        )
-        y += line_h + gap_h
-
-        # 4. Bloque principal: "1   VALE POLICIAL :" / "VALIDO HASTA EL" / "DD/MM/YY" alineado bajo "VALE"
-        indent_px = float(fm.horizontalAdvance("1   "))
-        body_x = origin_x + indent_px
-        body_w = max(40.0, w - indent_px)
-
-        painter.drawText(
-            QRectF(origin_x, y, indent_px, line_h),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            "1",
-        )
-        painter.drawText(
-            QRectF(body_x, y, body_w, line_h),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            "VALE POLICIAL :",
-        )
-        y += line_h
-
-        painter.drawText(
-            QRectF(body_x, y, body_w, line_h),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            "VALIDO HASTA EL",
-        )
-        y += line_h
-
-        painter.drawText(
-            QRectF(body_x, y, body_w, line_h),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            valido_hasta,
-        )
-        y += line_h + gap_h
-
-        # 5. Separador inferior
-        painter.drawText(
-            QRectF(origin_x, y, w, line_h),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            sep_eq,
-        )
-        y += line_h
 
         return y - float(origin_y)
     finally:
@@ -699,16 +740,16 @@ def imprimir_ticket_gdi_windows(
 
     w_mm = float(cfg.paper_width_mm or paper_width_mm or 80.0)
     margin_lr_mm = 4.0
-    margin_top_mm = 6.5
-    margin_bot_mm = 7.5
+    margin_top_mm = max(0.0, float(cfg.margin_top_mm if cfg.margin_top_mm is not None else DEFAULT_MARGIN_TOP_MM))
+    margin_bot_mm = DEFAULT_MARGIN_BOTTOM_MM
     printable_mm = max(50.0, w_mm - (margin_lr_mm * 2.0))
 
-    # Estimar altura precisa para papel continuo 80mm según el tamaño de letra seleccionado
+    # Estimar altura precisa para papel continuo 80mm según la plantilla y tamaño de letra
     dpi_y = max(96, int(printer.logicalDpiY() or 203))
     dpi_x = max(96, int(printer.logicalDpiX() or 203))
     printable_px_est = (printable_mm / 25.4) * dpi_x
     content_h_px = medir_altura_ticket_px(printable_px_est, vale, config=cfg, dpi_ref=dpi_y)
-    page_h_mm = max(62.0, (content_h_px / dpi_y) * 25.4 + margin_top_mm + margin_bot_mm + 4.0)
+    page_h_mm = max(42.0, (content_h_px / dpi_y) * 25.4 + margin_top_mm + margin_bot_mm + 2.0)
 
     page_size = QPageSize(QSizeF(w_mm, page_h_mm), QPageSize.Unit.Millimeter, "Ticket80mm")
     printer.setPageSize(page_size)
@@ -764,8 +805,8 @@ class ThermalPrinterService:
         return resolver_impresora_objetivo(preferida)
 
     @staticmethod
-    def preview_texto(vale: ValeImpreso, width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS) -> str:
-        return "\n".join(formatear_ticket_texto(vale, width_chars=width_chars))
+    def preview_texto(vale: ValeImpreso, width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS, config: Optional[ThermalPrinterConfig] = None) -> str:
+        return "\n".join(formatear_ticket_texto(vale, width_chars=width_chars, config=config))
 
     @staticmethod
     def build_escpos_payload(vale: ValeImpreso, config: Optional[ThermalPrinterConfig] = None) -> bytes:

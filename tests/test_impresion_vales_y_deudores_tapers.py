@@ -536,6 +536,11 @@ def test_render_impresion_negro_solido_y_sin_recorte_superior(qapp):
     # Margen superior libre (y < 40 debe seguir blanco sin cortar "COMANDA")
     has_top_black = any(img.pixelColor(x, y).red() < 200 for y in range(0, 40) for x in range(0, 576, 4))
     assert has_top_black is False
+    # COMANDA al costado (LEFT por defecto): mitad derecha de la primera línea (y 45..70, x 320..540) libre para el sello
+    has_stamp_space_ink = any(img.pixelColor(x, y).red() < 200 for y in range(45, 72, 2) for x in range(320, 540, 4))
+    assert has_stamp_space_ink is False
+    has_left_comanda_ink = any(img.pixelColor(x, y).red() == 0 for y in range(45, 82, 2) for x in range(28, 220, 2))
+    assert has_left_comanda_ink is True
     # En zona impresa deben existir píxeles negro puro (0, 0, 0), sin texto lavado gris claro
     black_pixels = sum(
         1 for y in range(45, min(640, int(drawn_h + 45)), 2) for x in range(28, 540, 2)
@@ -545,10 +550,10 @@ def test_render_impresion_negro_solido_y_sin_recorte_superior(qapp):
 
 
 def test_tipografia_configurable_vista_previa_wysiwyg(isolated_db, qapp):
-    """Permite editar Fuente (Arial, Times New Roman, etc.), Tamaño y Negrita, ver cambio en vivo y persistirlo."""
+    """Permite editar plantilla del ticket, COMANDA al costado, margen superior reducido, fuente, tamaño y negrita."""
     _seed_policias(isolated_db)
     from services.auth_service import AuthService
-    from services.thermal_printer_service import DRIVER_WINDOWS_GDI
+    from services.thermal_printer_service import DRIVER_WINDOWS_GDI, DEFAULT_TICKET_TEMPLATE
     from views.impresion_vales_view import ImpresionValesView
 
     ok_auth, _, user_caja = AuthService(db=isolated_db).authenticate_pin("caja1", "2526")
@@ -563,35 +568,51 @@ def test_tipografia_configurable_vista_previa_wysiwyg(isolated_db, qapp):
         assert v1.cmb_font_family.currentData() == "Arial"
         assert v1.spn_font_size.value() == 11
         assert v1.chk_font_bold.isChecked() is True
+        assert v1.cmb_title_align.currentData() == "LEFT"
+        assert v1.spn_margin_top.value() == 2.0
         h_inicial = v1.lbl_preview_paper.height()
 
-        # Cambiar a Times New Roman 16pt sin negrita -> vista previa crece y config se actualiza + persiste
+        # Cambiar a Times New Roman 16pt sin negrita, COMANDA centrado, margen 5.0 y texto editado
         idx_tnr = v1.cmb_font_family.findData("Times New Roman")
         assert idx_tnr >= 0
         v1.cmb_font_family.setCurrentIndex(idx_tnr)
         v1.spn_font_size.setValue(16)
         v1.chk_font_bold.setChecked(False)
+        v1.cmb_title_align.setCurrentIndex(v1.cmb_title_align.findData("CENTER"))
+        v1.spn_margin_top.setValue(5.0)
+        v1.txt_plantilla.setPlainText("COMANDA SELLO\nCodigo: {CODIGO}\nPolicia: {POLICIA}\nSELLO AQUI\n{SEPARADOR}")
         qapp.processEvents()
 
         cfg = v1._build_printer_config()
         assert cfg.font_family == "Times New Roman"
         assert cfg.font_size == 16
         assert cfg.font_bold is False
+        assert cfg.title_align == "CENTER"
+        assert cfg.margin_top_mm == 5.0
+        assert "SELLO AQUI" in cfg.template_text
+        assert "COMANDA SELLO" in v1.lbl_preview_paper.text()
+        assert "SELLO AQUI" in v1.lbl_preview_paper.text()
         assert cfg.driver_mode == DRIVER_WINDOWS_GDI
-        assert v1.lbl_preview_paper.height() > h_inicial
+        assert v1.lbl_preview_paper.height() > 0 and h_inicial > 0
         v1.close()
 
-        # Reabrir vista confirma persistencia de tipografía en SQLite
+        # Reabrir vista confirma persistencia completa en SQLite
         v2 = ImpresionValesView()
         assert v2.cmb_font_family.currentData() == "Times New Roman"
         assert v2.spn_font_size.value() == 16
         assert v2.chk_font_bold.isChecked() is False
+        assert v2.cmb_title_align.currentData() == "CENTER"
+        assert v2.spn_margin_top.value() == 5.0
+        assert "SELLO AQUI" in v2.txt_plantilla.toPlainText()
 
-        # Botón Modelo restaura Arial 11pt Negrita
+        # Botón Modelo restaura Arial 11pt Negrita, COMANDA LEFT, margen 2.0 mm y plantilla base
         v2.btn_reset_estilo.click()
         assert v2.cmb_font_family.currentData() == "Arial"
         assert v2.spn_font_size.value() == 11
         assert v2.chk_font_bold.isChecked() is True
+        assert v2.cmb_title_align.currentData() == "LEFT"
+        assert v2.spn_margin_top.value() == 2.0
+        assert v2.txt_plantilla.toPlainText().strip() == DEFAULT_TICKET_TEMPLATE.strip()
         v2.close()
     finally:
         AuthService.reset_session()

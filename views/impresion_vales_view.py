@@ -5,9 +5,9 @@ from PySide6.QtCore import Qt, QDate, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
-    QTableWidgetItem, QHeaderView, QSpinBox, QLineEdit, QComboBox, QDateEdit,
+    QTableWidgetItem, QHeaderView, QSpinBox, QDoubleSpinBox, QLineEdit, QComboBox, QDateEdit,
     QCheckBox, QTabWidget, QFrame, QSplitter, QMessageBox,
-    QInputDialog, QAbstractItemView, QScrollArea
+    QInputDialog, QAbstractItemView, QScrollArea, QPlainTextEdit
 )
 
 from models.local import LOCAL_RESTAURANTE
@@ -25,6 +25,9 @@ from services.thermal_printer_service import (
     DEFAULT_FONT_FAMILY,
     DEFAULT_FONT_SIZE,
     DEFAULT_FONT_BOLD,
+    DEFAULT_TITLE_ALIGN,
+    DEFAULT_MARGIN_TOP_MM,
+    DEFAULT_TICKET_TEMPLATE,
     _es_impresora_solo_texto,
     renderizar_ticket_en_painter,
     medir_altura_ticket_px,
@@ -40,6 +43,9 @@ CFG_VALE_SOLO_APELLIDOS = "impresora_vales_solo_apellidos"
 CFG_TICKET_FONT_FAMILY = "impresora_vales_fuente"
 CFG_TICKET_FONT_SIZE = "impresora_vales_tamano"
 CFG_TICKET_FONT_BOLD = "impresora_vales_negrita"
+CFG_TICKET_TITLE_ALIGN = "impresora_vales_titulo_alineacion"
+CFG_TICKET_MARGIN_TOP_MM = "impresora_vales_margen_superior_mm"
+CFG_TICKET_TEMPLATE = "impresora_vales_plantilla"
 MIN_CHARS_SUGERENCIA_PNP = 3
 
 
@@ -53,10 +59,14 @@ class TicketPreviewWidget(QWidget):
         self._texto_cache: str = ""
         # 80mm físicos a 96 DPI ≈ 302 px
         self.setFixedWidth(304)
-        self.setMinimumHeight(210)
+        self.setMinimumHeight(180)
 
     def text(self) -> str:
         return self._texto_cache
+
+    def _top_margin_px(self) -> float:
+        mm = float(self._cfg.margin_top_mm if self._cfg.margin_top_mm is not None else DEFAULT_MARGIN_TOP_MM)
+        return max(2.0, (mm / 25.4) * 96.0)
 
     def set_ticket(self, vale: ValeImpreso, config: ThermalPrinterConfig, texto_respaldo: str = ""):
         self._vale = vale
@@ -64,7 +74,8 @@ class TicketPreviewWidget(QWidget):
         self._texto_cache = texto_respaldo
         printable_w = max(120.0, float(self.width() - 28))
         content_h = medir_altura_ticket_px(printable_w, vale, config=config, dpi_ref=96)
-        self.setFixedHeight(max(200, int(content_h + 46)))
+        top_px = self._top_margin_px()
+        self.setFixedHeight(max(170, int(content_h + top_px + 16)))
         self.update()
 
     def paintEvent(self, event):
@@ -85,7 +96,7 @@ class TicketPreviewWidget(QWidget):
                     vale=self._vale,
                     config=self._cfg,
                     origin_x=14.0,
-                    origin_y=22.0,
+                    origin_y=self._top_margin_px(),
                     for_printer=False,
                 )
         finally:
@@ -462,25 +473,25 @@ class ImpresionValesView(QWidget):
         cola_lay.addLayout(actions_row)
         left_lay.addWidget(cola_card, 1)
 
-        # Panel derecho: Tipografía editable + Vista previa fiel del papel térmico 80mm
+        # Panel derecho: Tipografía, Plantilla Editable + Vista previa fiel del papel térmico 80mm
         preview_card = QFrame()
-        preview_card.setMinimumWidth(360)
-        preview_card.setMaximumWidth(430)
+        preview_card.setMinimumWidth(365)
+        preview_card.setMaximumWidth(455)
         preview_card.setStyleSheet(
             "QFrame { background-color: #141414; border: 1px solid #27272A; border-radius: 10px; }"
         )
         prev_lay = QVBoxLayout(preview_card)
-        prev_lay.setContentsMargins(12, 12, 12, 12)
-        prev_lay.setSpacing(8)
+        prev_lay.setContentsMargins(12, 10, 12, 10)
+        prev_lay.setSpacing(6)
 
         pv_hdr = QHBoxLayout()
-        lbl_pv_title = QLabel("🧾 Vista Previa y Letra del Ticket (80mm)")
+        lbl_pv_title = QLabel("🧾 Diseño y Vista Previa del Ticket (80mm)")
         lbl_pv_title.setStyleSheet("color: #FFFFFF; font-weight: 800; font-size: 13px; border: none;")
         pv_hdr.addWidget(lbl_pv_title)
         pv_hdr.addStretch()
 
         self.btn_reset_estilo = QPushButton("↺ Modelo")
-        self.btn_reset_estilo.setToolTip("Restaurar al estilo recomendado del modelo (Arial 11 pt Negrita)")
+        self.btn_reset_estilo.setToolTip("Restaurar al estilo recomendado (Arial 11 pt Negrita, COMANDA al costado, margen 2 mm)")
         self.btn_reset_estilo.setCursor(Qt.PointingHandCursor)
         self.btn_reset_estilo.setStyleSheet(
             "background-color: #27272A; color: #E4E4E7; border: 1px solid #3F3F46; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 700;"
@@ -489,14 +500,14 @@ class ImpresionValesView(QWidget):
         pv_hdr.addWidget(self.btn_reset_estilo)
         prev_lay.addLayout(pv_hdr)
 
-        # Barra de configuración de Fuente, Tamaño y Negrita con vista en vivo
+        # Barra de configuración de Fuente, Tamaño, Negrita, Alineación COMANDA y Espacio arriba
         font_box = QFrame()
         font_box.setStyleSheet(
             "QFrame { background-color: #18181B; border: 1px solid #27272A; border-radius: 7px; }"
         )
         font_lay = QVBoxLayout(font_box)
-        font_lay.setContentsMargins(8, 7, 8, 7)
-        font_lay.setSpacing(6)
+        font_lay.setContentsMargins(8, 6, 8, 6)
+        font_lay.setSpacing(5)
 
         font_r1 = QHBoxLayout()
         font_r1.setSpacing(6)
@@ -506,27 +517,83 @@ class ImpresionValesView(QWidget):
             self.cmb_font_family.addItem(f_name, f_name)
         self.cmb_font_family.currentIndexChanged.connect(self._on_font_config_changed)
         font_r1.addWidget(self.cmb_font_family, 1)
-        font_lay.addLayout(font_r1)
 
-        font_r2 = QHBoxLayout()
-        font_r2.setSpacing(8)
-        font_r2.addWidget(self._muted_lbl("Tamaño:"))
+        font_r1.addWidget(self._muted_lbl("Tamaño:"))
         self.spn_font_size = QSpinBox()
         self.spn_font_size.setRange(7, 18)
         self.spn_font_size.setValue(DEFAULT_FONT_SIZE)
         self.spn_font_size.setSuffix(" pt")
-        self.spn_font_size.setFixedWidth(84)
+        self.spn_font_size.setFixedWidth(74)
         self.spn_font_size.valueChanged.connect(self._on_font_config_changed)
-        font_r2.addWidget(self.spn_font_size)
+        font_r1.addWidget(self.spn_font_size)
 
-        self.chk_font_bold = QCheckBox("Negrita (Negro intenso)")
+        self.chk_font_bold = QCheckBox("Negrita")
         self.chk_font_bold.setChecked(DEFAULT_FONT_BOLD)
         self.chk_font_bold.setStyleSheet("color: #FFFFFF; font-weight: 800; font-size: 12px;")
         self.chk_font_bold.toggled.connect(self._on_font_config_changed)
-        font_r2.addWidget(self.chk_font_bold)
-        font_r2.addStretch()
+        font_r1.addWidget(self.chk_font_bold)
+        font_lay.addLayout(font_r1)
+
+        font_r2 = QHBoxLayout()
+        font_r2.setSpacing(6)
+        font_r2.addWidget(self._muted_lbl("COMANDA:"))
+        self.cmb_title_align = QComboBox()
+        self.cmb_title_align.addItem("Al costado (Izquierda — sello)", "LEFT")
+        self.cmb_title_align.addItem("Centrado", "CENTER")
+        self.cmb_title_align.addItem("Derecha", "RIGHT")
+        self.cmb_title_align.currentIndexChanged.connect(self._on_font_config_changed)
+        font_r2.addWidget(self.cmb_title_align, 1)
+
+        font_r2.addWidget(self._muted_lbl("Arriba:"))
+        self.spn_margin_top = QDoubleSpinBox()
+        self.spn_margin_top.setRange(0.0, 15.0)
+        self.spn_margin_top.setSingleStep(0.5)
+        self.spn_margin_top.setDecimals(1)
+        self.spn_margin_top.setValue(DEFAULT_MARGIN_TOP_MM)
+        self.spn_margin_top.setSuffix(" mm")
+        self.spn_margin_top.setFixedWidth(82)
+        self.spn_margin_top.setToolTip("Espacio en blanco superior sobre COMANDA")
+        self.spn_margin_top.valueChanged.connect(self._on_font_config_changed)
+        font_r2.addWidget(self.spn_margin_top)
         font_lay.addLayout(font_r2)
         prev_lay.addWidget(font_box)
+
+        # Sección colapsable para editar directamente las líneas y espacios del ticket
+        self.btn_toggle_editor = QPushButton("✏️ Editar Texto y Espacios del Ticket (Ocultar)")
+        self.btn_toggle_editor.setCheckable(True)
+        self.btn_toggle_editor.setChecked(True)
+        self.btn_toggle_editor.setCursor(Qt.PointingHandCursor)
+        self.btn_toggle_editor.setStyleSheet(
+            "QPushButton { background-color: #1F2937; color: #F9FAFB; border: 1px solid #374151; "
+            "border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 700; text-align: left; } "
+            "QPushButton:checked { border-color: #DC2626; }"
+        )
+        self.btn_toggle_editor.toggled.connect(self._on_toggle_editor_plantilla)
+        prev_lay.addWidget(self.btn_toggle_editor)
+
+        self.editor_frame = QFrame()
+        self.editor_frame.setStyleSheet(
+            "QFrame { background-color: #18181B; border: 1px solid #27272A; border-radius: 7px; }"
+        )
+        ed_lay = QVBoxLayout(self.editor_frame)
+        ed_lay.setContentsMargins(6, 6, 6, 6)
+        ed_lay.setSpacing(4)
+
+        lbl_vars = QLabel("Variables: {CODIGO}  {POLICIA}  {ATIENDE}  {FECHA}  {VALIDO_HASTA}  {SEPARADOR}")
+        lbl_vars.setWordWrap(True)
+        lbl_vars.setStyleSheet("color: #9CA3AF; font-size: 10px; border: none;")
+        ed_lay.addWidget(lbl_vars)
+
+        self.txt_plantilla = QPlainTextEdit(DEFAULT_TICKET_TEMPLATE)
+        self.txt_plantilla.setMaximumHeight(112)
+        self.txt_plantilla.setMinimumHeight(88)
+        self.txt_plantilla.setFont(QFont("Consolas", 9))
+        self.txt_plantilla.setStyleSheet(
+            "QPlainTextEdit { background-color: #09090B; color: #F8FAFC; border: 1px solid #3F3F46; border-radius: 5px; padding: 4px; }"
+        )
+        self.txt_plantilla.textChanged.connect(self._on_font_config_changed)
+        ed_lay.addWidget(self.txt_plantilla)
+        prev_lay.addWidget(self.editor_frame)
 
         paper_scroll = QScrollArea()
         paper_scroll.setWidgetResizable(True)
@@ -537,7 +604,7 @@ class ImpresionValesView(QWidget):
         paper_container = QWidget()
         paper_container.setStyleSheet("background-color: #09090B;")
         paper_wrap = QHBoxLayout(paper_container)
-        paper_wrap.setContentsMargins(10, 12, 10, 12)
+        paper_wrap.setContentsMargins(10, 10, 10, 10)
         paper_wrap.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
 
         self.lbl_preview_paper = TicketPreviewWidget()
@@ -639,6 +706,19 @@ class ImpresionValesView(QWidget):
 
             bold_saved = self.config_repo.get_valor(CFG_TICKET_FONT_BOLD, "1" if DEFAULT_FONT_BOLD else "0")
             self.chk_font_bold.setChecked(bold_saved != "0")
+
+            align_saved = self.config_repo.get_valor(CFG_TICKET_TITLE_ALIGN, DEFAULT_TITLE_ALIGN)
+            idx_a = self.cmb_title_align.findData(align_saved)
+            self.cmb_title_align.setCurrentIndex(max(0, idx_a))
+
+            try:
+                mt_saved = float(self.config_repo.get_valor(CFG_TICKET_MARGIN_TOP_MM, str(DEFAULT_MARGIN_TOP_MM)) or DEFAULT_MARGIN_TOP_MM)
+            except (ValueError, TypeError):
+                mt_saved = DEFAULT_MARGIN_TOP_MM
+            self.spn_margin_top.setValue(max(0.0, min(15.0, mt_saved)))
+
+            tpl_saved = self.config_repo.get_valor(CFG_TICKET_TEMPLATE, "")
+            self.txt_plantilla.setPlainText(tpl_saved if tpl_saved.strip() else DEFAULT_TICKET_TEMPLATE)
         finally:
             self._bloqueando_cfg_signals = False
 
@@ -692,6 +772,13 @@ class ImpresionValesView(QWidget):
         except Exception:
             pass
 
+    def _on_toggle_editor_plantilla(self, checked: bool):
+        self.editor_frame.setVisible(checked)
+        self.btn_toggle_editor.setText(
+            "✏️ Editar Texto y Espacios del Ticket (Ocultar)" if checked
+            else "✏️ Editar Texto y Espacios del Ticket (Mostrar)"
+        )
+
     def _on_font_config_changed(self):
         self._actualizar_preview()
         if not self._bloqueando_cfg_signals and not self._readonly_mode:
@@ -700,6 +787,9 @@ class ImpresionValesView(QWidget):
                 self.config_repo.set_valor(CFG_TICKET_FONT_FAMILY, str(self.cmb_font_family.currentData() or DEFAULT_FONT_FAMILY), usuario=user_login)
                 self.config_repo.set_valor(CFG_TICKET_FONT_SIZE, str(int(self.spn_font_size.value())), usuario=user_login)
                 self.config_repo.set_valor(CFG_TICKET_FONT_BOLD, "1" if self.chk_font_bold.isChecked() else "0", usuario=user_login)
+                self.config_repo.set_valor(CFG_TICKET_TITLE_ALIGN, str(self.cmb_title_align.currentData() or DEFAULT_TITLE_ALIGN), usuario=user_login)
+                self.config_repo.set_valor(CFG_TICKET_MARGIN_TOP_MM, f"{float(self.spn_margin_top.value()):.1f}", usuario=user_login)
+                self.config_repo.set_valor(CFG_TICKET_TEMPLATE, self.txt_plantilla.toPlainText(), usuario=user_login)
             except Exception:
                 pass
 
@@ -711,6 +801,11 @@ class ImpresionValesView(QWidget):
                 self.cmb_font_family.setCurrentIndex(idx)
             self.spn_font_size.setValue(DEFAULT_FONT_SIZE)
             self.chk_font_bold.setChecked(DEFAULT_FONT_BOLD)
+            idx_a = self.cmb_title_align.findData(DEFAULT_TITLE_ALIGN)
+            if idx_a >= 0:
+                self.cmb_title_align.setCurrentIndex(idx_a)
+            self.spn_margin_top.setValue(DEFAULT_MARGIN_TOP_MM)
+            self.txt_plantilla.setPlainText(DEFAULT_TICKET_TEMPLATE)
         finally:
             self._bloqueando_cfg_signals = False
         self._on_font_config_changed()
@@ -728,6 +823,9 @@ class ImpresionValesView(QWidget):
             font_family=str(self.cmb_font_family.currentData() or DEFAULT_FONT_FAMILY),
             font_size=int(self.spn_font_size.value()),
             font_bold=self.chk_font_bold.isChecked(),
+            title_align=str(self.cmb_title_align.currentData() or DEFAULT_TITLE_ALIGN),
+            margin_top_mm=float(self.spn_margin_top.value()),
+            template_text=self.txt_plantilla.toPlainText(),
         )
 
     def set_local(self, local_id: str):
@@ -987,8 +1085,9 @@ class ImpresionValesView(QWidget):
             hora_emision=ahora.strftime("%H:%M"),
             fecha_valido_hasta=self.dt_valido.date().toString("yyyy-MM-dd"),
         )
-        txt_preview = self.printer_service.preview_texto(sample, width_chars=38)
-        self.lbl_preview_paper.set_ticket(sample, self._build_printer_config(), txt_preview)
+        cfg = self._build_printer_config()
+        txt_preview = self.printer_service.preview_texto(sample, width_chars=38, config=cfg)
+        self.lbl_preview_paper.set_ticket(sample, cfg, txt_preview)
 
     def _imprimir_directo_seleccionado(self):
         if not self._check_write("Imprimir vale directo"):
