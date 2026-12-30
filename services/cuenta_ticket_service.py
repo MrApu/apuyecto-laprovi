@@ -84,7 +84,7 @@ class CuentaTicketService:
         fecha: str,
         cantidad_tickets: int,
         monto_total: float,
-        medio_pago: str = "EFECTIVO",
+        medio_pago: str = "TICKETS",
         observacion: Optional[str] = None,
         usuario: str = "USUARIO",
         rol: str = "PERSONAL",
@@ -93,12 +93,13 @@ class CuentaTicketService:
         cant_tk = max(0, int(cantidad_tickets or 0))
         cant_tap = max(0, int(cantidad_tapers or 0))
         if cant_tk <= 0 and cant_tap <= 0 and (monto_total or 0) <= 0:
-            return False, "Debe ingresar al menos tickets, tapers pagados o monto.", None
+            return False, "Debe ingresar al menos tickets o tapers para compensar la deuda.", None
 
         policia = self.policia_repo.get_by_id(policia_id)
         if not policia:
             return False, "El policía seleccionado no existe.", None
 
+        medio_norm = (medio_pago or "TICKETS").strip().upper() or "TICKETS"
         precio_unitario = round(monto_total / cant_tk, 2) if cant_tk > 0 else 12.0
 
         mov = MovimientoTicket(
@@ -109,7 +110,7 @@ class CuentaTicketService:
             cantidad_tapers=cant_tap,
             precio_unitario=precio_unitario,
             monto_total=monto_total,
-            medio_pago=medio_pago,
+            medio_pago=medio_norm,
             observacion=observacion,
             creado_por=usuario
         )

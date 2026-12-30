@@ -67,9 +67,12 @@ class ValeImpresoService:
         y si enlazar_calendario=True registra automáticamente el ENTREGA en vales_policias
         y actualiza el Calendario de Tickets (vales_entregados).
         """
-        valid_items = [it for it in items if int(it.cantidad or 0) > 0 and int(it.policia_id or 0) > 0]
+        valid_items = [
+            it for it in items
+            if int(it.cantidad or 0) > 0 and (bool(it.sin_nombre) or (it.policia_id is not None and int(it.policia_id) > 0))
+        ]
         if not valid_items:
-            return False, "Agrega al menos un efectivo con cantidad >= 1.", []
+            return False, "Agrega al menos un bloque con cantidad >= 1 (con policía o en modo Sin Nombre).", []
 
         atiende_clean = (atiende or "CAJA 1").strip().upper() or "CAJA 1"
         fecha_emi = (fecha_emision or datetime.now().strftime("%Y-%m-%d")).strip()[:10]
@@ -88,6 +91,8 @@ class ValeImpresoService:
             cant = int(item.cantidad)
             tk_por_vale = max(1, int(item.tickets_por_vale or 1))
             total_tk = cant * tk_por_vale
+            es_sin_nombre = bool(item.sin_nombre) or not (item.policia_id and int(item.policia_id) > 0)
+            pid_target = None if es_sin_nombre else int(item.policia_id)
 
             corr_inicio_pol = next_corr
             corr_fin_pol = next_corr + cant - 1
@@ -97,11 +102,12 @@ class ValeImpresoService:
 
             vale_policia_id: Optional[int] = None
             if enlazar_calendario:
-                obs_auto = f"Impresión bloque {rango_txt}"
+                prefix_obs = "Impresión SIN NOMBRE" if es_sin_nombre else "Impresión bloque"
+                obs_auto = f"{prefix_obs} {rango_txt}"
                 if observacion_lote:
                     obs_auto = f"{obs_auto} | {observacion_lote}"
                 ok_v, msg_v, vp_id = self.vale_service.registrar_vale_policia(
-                    policia_id=int(item.policia_id),
+                    policia_id=pid_target,
                     fecha=fecha_emi,
                     cantidad_vales=cant,
                     tickets_equivalentes=total_tk,
@@ -114,7 +120,7 @@ class ValeImpresoService:
                     # Revertir enlaces previos si falla a mitad del bloque
                     for prev_vp in enlaces_creados:
                         self.vale_service.eliminar_vale_policia(prev_vp, usuario=usuario)
-                    return False, f"Error enlazando vales con calendario para {item.nombre_impreso}: {msg_v}", []
+                    return False, f"Error enlazando vales con calendario para {item.nombre_en_cola}: {msg_v}", []
                 vale_policia_id = vp_id
                 if vp_id is not None:
                     enlaces_creados.append(vp_id)
@@ -126,8 +132,9 @@ class ValeImpresoService:
                         codigo=cod,
                         correlativo=next_corr,
                         lote_id=lote_id,
-                        policia_id=int(item.policia_id),
-                        apellidos_impresos=item.nombre_impreso,
+                        policia_id=pid_target,
+                        apellidos_impresos="" if es_sin_nombre else item.nombre_impreso,
+                        sin_nombre=es_sin_nombre,
                         atiende=atiende_clean,
                         fecha_emision=fecha_emi,
                         hora_emision=hora_emi,

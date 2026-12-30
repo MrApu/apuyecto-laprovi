@@ -17,8 +17,9 @@ class ValeImpreso:
     codigo: str = ""
     correlativo: int = 0
     lote_id: str = ""
-    policia_id: int = 0
+    policia_id: Optional[int] = None
     apellidos_impresos: str = ""
+    sin_nombre: bool = False
     atiende: str = "CAJA 1"
     fecha_emision: str = ""
     hora_emision: str = ""
@@ -37,22 +38,37 @@ class ValeImpreso:
     policia_nombres: str = ""
     policia_area: str = ""
 
+    @property
+    def etiqueta_historial(self) -> str:
+        if self.sin_nombre or not self.policia_id:
+            return "🪪 SIN NOMBRE (En Blanco)"
+        return self.apellidos_impresos or self.policia_apellidos_raw or "-"
+
 
 @dataclass
 class ItemBloqueImpresion:
-    policia_id: int
-    policia_codigo: str
-    apellidos: str
+    policia_id: Optional[int] = None
+    policia_codigo: str = "-"
+    apellidos: str = ""
     nombres: str = ""
     area: str = ""
     cantidad: int = 1
     tickets_por_vale: int = 1
     incluir_nombres: bool = False
+    sin_nombre: bool = False
 
     @property
     def nombre_impreso(self) -> str:
+        if self.sin_nombre:
+            return ""
         ap = (self.apellidos or "").strip()
         nom = (self.nombres or "").strip()
         if self.incluir_nombres and nom:
             return f"{ap} {nom}".strip().upper()
         return (ap or nom).strip().upper()
+
+    @property
+    def nombre_en_cola(self) -> str:
+        if self.sin_nombre:
+            return "🪪 SIN NOMBRE (Ticket en Blanco)"
+        return self.nombre_impreso

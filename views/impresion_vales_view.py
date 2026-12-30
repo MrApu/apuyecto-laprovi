@@ -133,6 +133,7 @@ class ImpresionValesView(QWidget):
         self._cola: List[ItemBloqueImpresion] = []
         self._historial_cache: List[ValeImpreso] = []
         self._next_correlativo_cache: int = 1
+        self._resolved_printer_cache: str = ""
         self._bloqueando_cfg_signals = False
 
         self._write_controls: List[QWidget] = []
@@ -345,6 +346,22 @@ class ImpresionValesView(QWidget):
         pol_lay.setContentsMargins(10, 8, 10, 8)
         pol_lay.setSpacing(6)
 
+        # Opción Sin Nombre + Búsqueda bajo demanda de apellidos PNP
+        sin_nom_row = QHBoxLayout()
+        sin_nom_row.setSpacing(8)
+        self.chk_sin_nombre = QCheckBox(
+            "🪪 Imprimir SIN NOMBRE (Vales en blanco — igualmente quedan registrados en Ticket Policial y Calendario)"
+        )
+        self.chk_sin_nombre.setCursor(Qt.PointingHandCursor)
+        self.chk_sin_nombre.setToolTip(
+            "Imprime el vale sin línea 'Policia:' (tal cual la comanda original), pero registra cada vale BLP- en Ticket Policial y Calendario."
+        )
+        self.chk_sin_nombre.setStyleSheet("color: #FDE047; font-weight: 800; font-size: 12px;")
+        self.chk_sin_nombre.toggled.connect(self._on_sin_nombre_toggled)
+        sin_nom_row.addWidget(self.chk_sin_nombre)
+        sin_nom_row.addStretch()
+        pol_lay.addLayout(sin_nom_row)
+
         search_row = QHBoxLayout()
         search_row.setSpacing(8)
         self.txt_buscar_pol = QLineEdit()
@@ -364,7 +381,7 @@ class ImpresionValesView(QWidget):
 
         search_row.addWidget(self._muted_lbl("Cant. vales:"))
         self.spn_cant_pol = QSpinBox()
-        self.spn_cant_pol.setRange(1, 200)
+        self.spn_cant_pol.setRange(1, 2000)
         self.spn_cant_pol.setValue(1)
         self.spn_cant_pol.setProperty("_smart_ghost_value", 1)
         self.spn_cant_pol.setFixedWidth(82)
@@ -756,6 +773,7 @@ class ImpresionValesView(QWidget):
     def _actualizar_estado_impresora(self):
         pref = self.cmb_printer.currentData() or "AUTO"
         nombre, es_term, desc = self.printer_service.resolver_impresora(str(pref))
+        self._resolved_printer_cache = nombre or ""
         self.lbl_printer_status.setText(desc)
         color = "#10B981" if es_term else ("#F59E0B" if nombre else "#EF4444")
         self.lbl_printer_status.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 700; border: none;")
@@ -810,9 +828,13 @@ class ImpresionValesView(QWidget):
             self._bloqueando_cfg_signals = False
         self._on_font_config_changed()
 
-    def _build_printer_config(self) -> ThermalPrinterConfig:
+    def _build_printer_config(self, resolve_spooled: bool = True) -> ThermalPrinterConfig:
         pref = str(self.cmb_printer.currentData() or "AUTO")
-        resolved, _, _ = self.printer_service.resolver_impresora(pref)
+        if resolve_spooled:
+            resolved, _, _ = self.printer_service.resolver_impresora(pref)
+            self._resolved_printer_cache = resolved or ""
+        else:
+            resolved = self._resolved_printer_cache
         # Usar GDI en Windows (excepto colas literales Generic/Text Only) para respetar fuente, tamaño, negrita y negro sólido 1:1
         drv_mode = DRIVER_RAW_ESCPOS if _es_impresora_solo_texto(resolved or pref) else DRIVER_WINDOWS_GDI
         return ThermalPrinterConfig(
@@ -863,7 +885,36 @@ class ImpresionValesView(QWidget):
         self.lbl_badge_hoy.setText(f"Hoy: {res['emitidos_hoy']} vale(s)")
         self.lbl_badge_total.setText(f"Total emitidos: {res['total_emitidos']}")
 
+    def _on_sin_nombre_toggled(self, checked: bool):
+        self.txt_buscar_pol.setEnabled(not checked)
+        self.btn_refrescar_pol.setEnabled(not checked)
+        if checked:
+            self.txt_buscar_pol.clear()
+            self._policias_filtrados = []
+            self.tbl_policias.setRowCount(0)
+            self.tbl_policias.setVisible(False)
+            self.lbl_pol_sugerencia.setText(
+                "🪪 MODO SIN NOMBRE ACTIVO: El vale se imprimirá SIN línea 'Policia:' (en blanco), "
+                "y quedará registrado en Ticket Policial y Calendario como 'SIN NOMBRE (VALES EN BLANCO)'."
+            )
+            self.lbl_pol_sugerencia.setStyleSheet("color: #FDE047; font-size: 11px; font-weight: 800; border: none;")
+        else:
+            self._filtrar_policias()
+        self._actualizar_preview()
+
     def _filtrar_policias(self):
+        if getattr(self, "chk_sin_nombre", None) is not None and self.chk_sin_nombre.isChecked():
+            self._policias_filtrados = []
+            self.tbl_policias.setRowCount(0)
+            self.tbl_policias.setVisible(False)
+            self.lbl_pol_sugerencia.setText(
+                "🪪 MODO SIN NOMBRE ACTIVO: El vale se imprimirá SIN línea 'Policia:' (en blanco), "
+                "y quedará registrado en Ticket Policial y Calendario como 'SIN NOMBRE (VALES EN BLANCO)'."
+            )
+            self.lbl_pol_sugerencia.setStyleSheet("color: #FDE047; font-size: 11px; font-weight: 800; border: none;")
+            self._actualizar_preview()
+            return
+
         q = (self.txt_buscar_pol.text() or "").strip().lower()
         if not q:
             self._policias_filtrados = []
@@ -962,7 +1013,8 @@ class ImpresionValesView(QWidget):
 
     def _on_solo_apellidos_toggled(self, checked: bool):
         for item in self._cola:
-            item.incluir_nombres = not checked
+            if not item.sin_nombre:
+                item.incluir_nombres = not checked
         self._refrescar_tabla_cola()
         self._actualizar_preview()
         if not self._readonly_mode:
@@ -974,15 +1026,40 @@ class ImpresionValesView(QWidget):
     def _agregar_seleccionado_a_cola(self):
         if not self._check_write("Agregar vales a la cola"):
             return
+        cant = max(1, int(self.spn_cant_pol.value()))
+
+        if self.chk_sin_nombre.isChecked():
+            existente = next((c for c in self._cola if c.sin_nombre or c.policia_id is None), None)
+            if existente:
+                existente.cantidad += cant
+            else:
+                self._cola.append(
+                    ItemBloqueImpresion(
+                        policia_id=None,
+                        policia_codigo="—",
+                        apellidos="",
+                        nombres="",
+                        area="",
+                        cantidad=cant,
+                        tickets_por_vale=1,
+                        incluir_nombres=False,
+                        sin_nombre=True,
+                    )
+                )
+            self._refrescar_tabla_cola()
+            self.spn_cant_pol.setValue(1)
+            self._actualizar_preview()
+            self.spn_cant_pol.setFocus()
+            return
+
         pol = self._policia_seleccionada()
         if not pol or not pol.id:
-            ToastManager.show_warning("Escribe al menos 3 letras del apellido y selecciona un policía.")
+            ToastManager.show_warning("Escribe al menos 3 letras del apellido y selecciona un policía, o marca 'Imprimir SIN NOMBRE'.")
             self.txt_buscar_pol.setFocus()
             return
-        cant = max(1, int(self.spn_cant_pol.value()))
         incluir_nom = not self.chk_solo_apellidos.isChecked()
 
-        existente = next((c for c in self._cola if c.policia_id == pol.id), None)
+        existente = next((c for c in self._cola if not c.sin_nombre and c.policia_id == pol.id), None)
         if existente:
             existente.cantidad += cant
             existente.incluir_nombres = incluir_nom
@@ -997,6 +1074,7 @@ class ImpresionValesView(QWidget):
                     cantidad=cant,
                     tickets_por_vale=1,
                     incluir_nombres=incluir_nom,
+                    sin_nombre=False,
                 )
             )
         self._refrescar_tabla_cola()
@@ -1028,9 +1106,11 @@ class ImpresionValesView(QWidget):
             corr += item.cantidad
             total_vales += item.cantidad
 
-            self.tbl_cola.setItem(row, 0, QTableWidgetItem(item.policia_codigo))
-            it_nom = QTableWidgetItem(item.nombre_impreso)
+            self.tbl_cola.setItem(row, 0, QTableWidgetItem(item.policia_codigo or "—"))
+            it_nom = QTableWidgetItem(item.nombre_en_cola)
             it_nom.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            if item.sin_nombre or item.policia_id is None:
+                it_nom.setForeground(QColor("#FDE047"))
             self.tbl_cola.setItem(row, 1, it_nom)
 
             it_cant = QTableWidgetItem(str(item.cantidad))
@@ -1061,10 +1141,16 @@ class ImpresionValesView(QWidget):
         self._actualizar_preview()
 
     def _actualizar_preview(self):
+        sin_nom_prev = False
         nombre_prev = "APELLIDO POLICIA"
         row_cola = self.tbl_cola.currentRow()
         if 0 <= row_cola < len(self._cola):
-            nombre_prev = self._cola[row_cola].nombre_impreso
+            sel_item = self._cola[row_cola]
+            sin_nom_prev = bool(sel_item.sin_nombre or sel_item.policia_id is None)
+            nombre_prev = "" if sin_nom_prev else sel_item.nombre_impreso
+        elif self.chk_sin_nombre.isChecked():
+            sin_nom_prev = True
+            nombre_prev = ""
         else:
             pol = self._policia_seleccionada()
             if pol:
@@ -1073,28 +1159,47 @@ class ImpresionValesView(QWidget):
                 else:
                     nombre_prev = pol.nombre_completo.strip().upper()
             elif self._cola:
-                nombre_prev = self._cola[0].nombre_impreso
+                first_item = self._cola[0]
+                sin_nom_prev = bool(first_item.sin_nombre or first_item.policia_id is None)
+                nombre_prev = "" if sin_nom_prev else first_item.nombre_impreso
 
         ahora = datetime.now()
         sample = ValeImpreso(
             codigo=formatear_codigo_blp(self._next_correlativo_cache),
             correlativo=self._next_correlativo_cache,
-            apellidos_impresos=nombre_prev or "APELLIDO POLICIA",
+            apellidos_impresos="" if sin_nom_prev else (nombre_prev or "APELLIDO POLICIA"),
             atiende=(self.txt_atiende.text() or "CAJA 1").strip().upper(),
             fecha_emision=ahora.strftime("%Y-%m-%d"),
             hora_emision=ahora.strftime("%H:%M"),
             fecha_valido_hasta=self.dt_valido.date().toString("yyyy-MM-dd"),
+            sin_nombre=sin_nom_prev,
         )
-        cfg = self._build_printer_config()
+        cfg = self._build_printer_config(resolve_spooled=False)
         txt_preview = self.printer_service.preview_texto(sample, width_chars=38, config=cfg)
         self.lbl_preview_paper.set_ticket(sample, cfg, txt_preview)
 
     def _imprimir_directo_seleccionado(self):
         if not self._check_write("Imprimir vale directo"):
             return
+        cant = max(1, int(self.spn_cant_pol.value()))
+        if self.chk_sin_nombre.isChecked():
+            item = ItemBloqueImpresion(
+                policia_id=None,
+                policia_codigo="—",
+                apellidos="",
+                nombres="",
+                area="",
+                cantidad=cant,
+                tickets_por_vale=1,
+                incluir_nombres=False,
+                sin_nombre=True,
+            )
+            self._ejecutar_emision(imprimir=True, items_override=[item])
+            return
+
         pol = self._policia_seleccionada()
         if not pol or not pol.id:
-            ToastManager.show_warning("Escribe al menos 3 letras del apellido y selecciona un policía.")
+            ToastManager.show_warning("Escribe al menos 3 letras del apellido y selecciona un policía, o marca 'Imprimir SIN NOMBRE'.")
             self.txt_buscar_pol.setFocus()
             return
         item = ItemBloqueImpresion(
@@ -1103,9 +1208,10 @@ class ImpresionValesView(QWidget):
             apellidos=pol.apellidos or "",
             nombres=pol.nombres or "",
             area=pol.area or "",
-            cantidad=max(1, int(self.spn_cant_pol.value())),
+            cantidad=cant,
             tickets_por_vale=1,
             incluir_nombres=not self.chk_solo_apellidos.isChecked(),
+            sin_nombre=False,
         )
         self._ejecutar_emision(imprimir=True, items_override=[item])
 
@@ -1115,27 +1221,50 @@ class ImpresionValesView(QWidget):
 
         items = items_override if items_override is not None else list(self._cola)
         if not items:
-            pol = self._policia_seleccionada()
-            if not pol or not pol.id:
-                ToastManager.show_warning("Agrega efectivos a la cola o busca/selecciona un policía.")
-                return
-            items = [
-                ItemBloqueImpresion(
-                    policia_id=pol.id,
-                    policia_codigo=pol.codigo or "-",
-                    apellidos=pol.apellidos or "",
-                    nombres=pol.nombres or "",
-                    area=pol.area or "",
-                    cantidad=max(1, int(self.spn_cant_pol.value())),
-                    tickets_por_vale=1,
-                    incluir_nombres=not self.chk_solo_apellidos.isChecked(),
-                )
-            ]
+            if self.chk_sin_nombre.isChecked():
+                items = [
+                    ItemBloqueImpresion(
+                        policia_id=None,
+                        policia_codigo="—",
+                        apellidos="",
+                        nombres="",
+                        area="",
+                        cantidad=max(1, int(self.spn_cant_pol.value())),
+                        tickets_por_vale=1,
+                        incluir_nombres=False,
+                        sin_nombre=True,
+                    )
+                ]
+            else:
+                pol = self._policia_seleccionada()
+                if not pol or not pol.id:
+                    ToastManager.show_warning("Agrega efectivos a la cola, busca un policía o marca 'Imprimir SIN NOMBRE'.")
+                    return
+                items = [
+                    ItemBloqueImpresion(
+                        policia_id=pol.id,
+                        policia_codigo=pol.codigo or "-",
+                        apellidos=pol.apellidos or "",
+                        nombres=pol.nombres or "",
+                        area=pol.area or "",
+                        cantidad=max(1, int(self.spn_cant_pol.value())),
+                        tickets_por_vale=1,
+                        incluir_nombres=not self.chk_solo_apellidos.isChecked(),
+                        sin_nombre=False,
+                    )
+                ]
 
         total_vales = sum(i.cantidad for i in items)
+        has_sin_nombre = any(i.sin_nombre or i.policia_id is None for i in items)
+        sin_nom_line = (
+            "• Vales SIN NOMBRE: se imprimen sin línea 'Policia:' y quedan registrados en Ticket Policial.\n"
+            if has_sin_nombre
+            else ""
+        )
         msg_confirm = (
             f"Se generarán {total_vales} vale(s) desde {formatear_codigo_blp(self._next_correlativo_cache)}.\n"
             f"• Fecha y hora de emisión: Actuales (automático)\n"
+            f"{sin_nom_line}"
             f"• Enlace con Vales Entregados (Calendario): {'SÍ' if self.chk_enlazar_cal.isChecked() else 'NO'}\n"
             f"• Acción de impresora: {'Enviar ' + str(total_vales) + ' ticket(s) con corte individual' if imprimir else 'Solo guardar en historial (sin imprimir ahora)'}\n\n"
             "¿Deseas continuar?"
@@ -1231,10 +1360,12 @@ class ImpresionValesView(QWidget):
 
             self.tbl_historial.setItem(row, 0, it_cod)
             self.tbl_historial.setItem(row, 1, QTableWidgetItem(v.lote_id))
-            it_pol = QTableWidgetItem(v.apellidos_impresos)
+            it_pol = QTableWidgetItem(v.etiqueta_historial)
             it_pol.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            if v.sin_nombre or v.policia_id is None:
+                it_pol.setForeground(QColor("#FDE047"))
             self.tbl_historial.setItem(row, 2, it_pol)
-            self.tbl_historial.setItem(row, 3, QTableWidgetItem(v.policia_codigo or "-"))
+            self.tbl_historial.setItem(row, 3, QTableWidgetItem(v.policia_codigo or "—"))
             self.tbl_historial.setItem(row, 4, QTableWidgetItem(f"{v.fecha_emision} {v.hora_emision}"))
             self.tbl_historial.setItem(row, 5, QTableWidgetItem(v.fecha_valido_hasta))
             self.tbl_historial.setItem(row, 6, QTableWidgetItem(v.atiende))

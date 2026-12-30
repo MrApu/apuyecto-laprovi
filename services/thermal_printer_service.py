@@ -173,6 +173,7 @@ def construir_lineas_ticket(
     fecha_hora = formatear_fecha_hora_comanda(vale.fecha_emision, vale.hora_emision)
     valido_hasta = formatear_fecha_validez_corta(vale.fecha_valido_hasta)
     policia_txt = normalizar_texto_impresion(vale.apellidos_impresos).upper()
+    sin_nombre = bool(getattr(vale, "sin_nombre", False)) or (not policia_txt)
     atiende_txt = normalizar_texto_impresion(vale.atiende or "CAJA 1").upper()
     codigo_txt = normalizar_texto_impresion(vale.codigo).upper()
 
@@ -195,6 +196,8 @@ def construir_lineas_ticket(
     }
     resultado: List[str] = []
     for raw_ln in str(plantilla).splitlines():
+        if sin_nombre and ("{POLICIA}" in raw_ln or "{policia}" in raw_ln):
+            continue
         ln = raw_ln
         for k, v in reemplazos.items():
             if k in ln:
@@ -393,40 +396,41 @@ def listar_impresoras() -> List[dict]:
     encontradas: List[dict] = []
     por_nombre = {}
 
-    # Primero consultar WinSpool para capturar nombre, puerto y controlador reales
+    # Primero consultar WinSpool para capturar nombre, puerto y controlador reales en <30ms
     for winfo in _listar_impresoras_winspool():
         name = winfo["name"]
         if name not in por_nombre:
             por_nombre[name] = winfo
             encontradas.append(winfo)
 
-    # Completar con QtPrintSupport (makeAndModel / description)
-    try:
-        from PySide6.QtPrintSupport import QPrinterInfo
-        default_qt = QPrinterInfo.defaultPrinterName()
-        for info in QPrinterInfo.availablePrinters():
-            name = (info.printerName() or "").strip()
-            if not name:
-                continue
-            extra = f"{info.makeAndModel() or ''} {info.description() or ''}"
-            is_def = (name == default_qt) or info.isDefault()
-            is_term = _es_impresora_termica_nombre(name, extra)
-            if name in por_nombre:
-                por_nombre[name]["is_default"] = por_nombre[name]["is_default"] or is_def
-                por_nombre[name]["is_thermal"] = por_nombre[name]["is_thermal"] or is_term
-            else:
-                item = {
-                    "name": name,
-                    "driver": info.makeAndModel() or "",
-                    "port": "",
-                    "is_default": is_def,
-                    "is_virtual": _es_impresora_virtual_nombre(name),
-                    "is_thermal": is_term,
-                }
-                por_nombre[name] = item
-                encontradas.append(item)
-    except Exception:
-        pass
+    # Completar con QtPrintSupport únicamente si WinSpool no devolvió impresoras
+    if not encontradas:
+        try:
+            from PySide6.QtPrintSupport import QPrinterInfo
+            default_qt = QPrinterInfo.defaultPrinterName()
+            for info in QPrinterInfo.availablePrinters():
+                name = (info.printerName() or "").strip()
+                if not name:
+                    continue
+                extra = f"{info.makeAndModel() or ''} {info.description() or ''}"
+                is_def = (name == default_qt) or info.isDefault()
+                is_term = _es_impresora_termica_nombre(name, extra)
+                if name in por_nombre:
+                    por_nombre[name]["is_default"] = por_nombre[name]["is_default"] or is_def
+                    por_nombre[name]["is_thermal"] = por_nombre[name]["is_thermal"] or is_term
+                else:
+                    item = {
+                        "name": name,
+                        "driver": info.makeAndModel() or "",
+                        "port": "",
+                        "is_default": is_def,
+                        "is_virtual": _es_impresora_virtual_nombre(name),
+                        "is_thermal": is_term,
+                    }
+                    por_nombre[name] = item
+                    encontradas.append(item)
+        except Exception:
+            pass
 
     # Priorizar: 1) Térmicas, 2) Físicas instaladas, 3) Predeterminada, 4) Alfabético
     encontradas.sort(

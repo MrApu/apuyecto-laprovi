@@ -22,6 +22,7 @@ class DiaTicketDialog(QDialog):
     """
     guardado = Signal(TicketDiario)
     siguiente_dia_solicitado = Signal(str)  # Emite la fecha siguiente
+    cobranza_registrada = Signal()
 
     def __init__(
         self,
@@ -512,6 +513,16 @@ class DiaTicketDialog(QDialog):
         self.btn_wa_dia.clicked.connect(self._enviar_whatsapp_dia)
         btn_layout.addWidget(self.btn_wa_dia)
 
+        self.btn_cobrar_deudas = QPushButton("🎫 Cobrar Deudores")
+        self.btn_cobrar_deudas.setCursor(Qt.PointingHandCursor)
+        self.btn_cobrar_deudas.setToolTip("Abrir lista de deudores activos y señalar quiénes compensan con Ticket o Taper")
+        self.btn_cobrar_deudas.setStyleSheet(
+            "background-color: #047857; color: #FFFFFF; border: 1px solid #34D399; "
+            "font-weight: 800; font-size: 12px; border-radius: 6px; padding: 8px 10px;"
+        )
+        self.btn_cobrar_deudas.clicked.connect(self._abrir_cobrar_deudas)
+        btn_layout.addWidget(self.btn_cobrar_deudas)
+
         btn_layout.addStretch()
 
         if self.tiene_siguiente:
@@ -544,6 +555,7 @@ class DiaTicketDialog(QDialog):
                 buttons=[
                     *self._quick_buttons,
                     self.btn_guardar,
+                    self.btn_cobrar_deudas,
                     getattr(self, "btn_siguiente", None),
                 ],
                 inputs=[
@@ -828,6 +840,23 @@ class DiaTicketDialog(QDialog):
             parent=self,
         )
         dlg.exec()
+
+    def _abrir_cobrar_deudas(self):
+        if getattr(self, "readonly", False):
+            return
+        from views.dialogs.cobrar_deudores_dialog import CobrarDeudoresDialog
+        from repositories.configuracion_repository import ConfiguracionRepository
+        cfg_repo = ConfiguracionRepository()
+        precio_menu = cfg_repo.get_float("precio_ticket_policial", 12.0)
+        precio_taper = cfg_repo.get_float("precio_taper_unitario", 1.0)
+        dlg = CobrarDeudoresDialog(
+            precio_menu=precio_menu,
+            precio_taper=precio_taper,
+            fecha_inicial=self.ticket_diario.fecha,
+            parent=self,
+        )
+        if dlg.exec() and dlg.pagos_registrados > 0:
+            self.cobranza_registrada.emit()
 
     def _on_guardar_y_cerrar(self):
         if not self._autorizar_modificacion_si_corresponde():

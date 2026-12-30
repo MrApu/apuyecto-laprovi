@@ -616,3 +616,321 @@ def test_tipografia_configurable_vista_previa_wysiwyg(isolated_db, qapp):
         v2.close()
     finally:
         AuthService.reset_session()
+
+
+def test_migracion_sin_nombre_permite_policia_null_preservando_existentes(tmp_path):
+    """Migra BD previa con policia_id NOT NULL en vales_policias/vales_impresos habilitando registros Sin Nombre."""
+    from pathlib import Path
+    schema_sql = Path("database/schema.sql").read_text(encoding="utf-8")
+    idx_vp = schema_sql.find("CREATE TABLE IF NOT EXISTS vales_policias")
+    idx_after_vi = schema_sql.find("CREATE TABLE IF NOT EXISTS policias_cuentas_tickets")
+    assert idx_vp > 0 and idx_after_vi > idx_vp
+    legacy_sql = schema_sql[:idx_vp] + """
+    CREATE TABLE IF NOT EXISTS vales_policias (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        policia_id INTEGER NOT NULL,
+        fecha TEXT NOT NULL,
+        cantidad_vales INTEGER NOT NULL CHECK (cantidad_vales > 0),
+        tickets_equivalentes INTEGER NOT NULL DEFAULT 1,
+        observacion TEXT,
+        fecha_registro TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        local_id TEXT NOT NULL DEFAULT 'restaurante',
+        FOREIGN KEY (policia_id) REFERENCES policias(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS vales_impresos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        codigo TEXT NOT NULL UNIQUE,
+        correlativo INTEGER NOT NULL UNIQUE,
+        lote_id TEXT NOT NULL,
+        policia_id INTEGER NOT NULL,
+        apellidos_impresos TEXT NOT NULL,
+        atiende TEXT NOT NULL DEFAULT 'CAJA 1',
+        fecha_emision TEXT NOT NULL,
+        hora_emision TEXT NOT NULL,
+        fecha_valido_hasta TEXT NOT NULL,
+        local_id TEXT NOT NULL DEFAULT 'restaurante',
+        vale_policia_id INTEGER,
+        estado TEXT NOT NULL DEFAULT 'EMITIDO' CHECK (estado IN ('EMITIDO', 'ANULADO')),
+        impresora TEXT,
+        observacion TEXT,
+        creado_por TEXT DEFAULT 'USUARIO',
+        motivo_anulacion TEXT,
+        fecha_registro TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    """ + schema_sql[idx_after_vi:]
+
+    db_file = tmp_path / "legacy_notnull_vales.db"
+    conn = sqlite3.connect(db_file)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(legacy_sql)
+    conn.execute("INSERT INTO policias (id, codigo, apellidos, nombres, area) VALUES (1, 'PNP10', 'QUISPE', 'MARCO', 'COMISARIA')")
+    conn.execute(
+        "INSERT INTO vales_policias (id, policia_id, fecha, cantidad_vales, tickets_equivalentes, observacion, local_id) "
+        "VALUES (1, 1, '2026-12-20', 2, 2, 'Entrega previa', 'restaurante')"
+    )
+    conn.execute(
+        "INSERT INTO vales_impresos (id, codigo, correlativo, lote_id, policia_id, apellidos_impresos, fecha_emision, hora_emision, fecha_valido_hasta, local_id, vale_policia_id) "
+        "VALUES (1, 'BLP-000001', 1, 'LOTE-001', 1, 'QUISPE', '2026-12-20', '12:00', '2027-01-19', 'restaurante', 1)"
+    )
+    conn.commit()
+
+    run_v2_migrations(conn)
+
+    vp_cols = {r[1]: r for r in conn.execute("PRAGMA table_info(vales_policias)").fetchall()}
+    vi_cols = {r[1]: r for r in conn.execute("PRAGMA table_info(vales_impresos)").fetchall()}
+    assert vp_cols["policia_id"]["notnull"] == 0
+    assert vi_cols["policia_id"]["notnull"] == 0
+    assert "sin_nombre" in vi_cols
+
+    # Registros previos intactos + nuevo registro sin nombre permitido con policia_id NULL
+    row_prev = conn.execute("SELECT codigo, apellidos_impresos, sin_nombre FROM vales_impresos WHERE id=1").fetchone()
+    assert row_prev["codigo"] == "BLP-000001"
+    assert row_prev["apellidos_impresos"] == "QUISPE"
+    assert row_prev["sin_nombre"] == 0
+
+    conn.execute(
+        "INSERT INTO vales_policias (policia_id, fecha, cantidad_vales, tickets_equivalentes, observacion, local_id) "
+        "VALUES (NULL, '2026-12-21', 478, 478, 'Sin nombre', 'restaurante')"
+    )
+    conn.execute(
+        "INSERT INTO vales_impresos (codigo, correlativo, lote_id, policia_id, sin_nombre, apellidos_impresos, fecha_emision, hora_emision, fecha_valido_hasta, local_id) "
+        "VALUES ('BLP-000002', 2, 'LOTE-002', NULL, 1, '', '2026-12-21', '13:00', '2027-01-20', 'restaurante')"
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_impresion_vales_sin_nombre_enlace_ticket_policial_y_calendario(isolated_db, qapp, monkeypatch):
+    """Imprimir SIN NOMBRE omite la línea Policia: en papel, guarda BLP- y enlaza 478 vales a Ticket Policial/Calendario."""
+    from datetime import datetime
+    from PySide6.QtWidgets import QMessageBox
+    from services.auth_service import AuthService
+    from services.vale_service import ValeService
+    from views.impresion_vales_view import ImpresionValesView
+    from views.vales_view import ValesView
+    from views.components.toast import ToastManager
+
+    _seed_policias(isolated_db)
+    ok_auth, _, user_caja = AuthService(db=isolated_db).authenticate_pin("caja1", "2526")
+    assert ok_auth and user_caja is not None
+    AuthService.set_active_user(user_caja, isolated_db)
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.Ok)
+    monkeypatch.setattr(ToastManager, "show_success", lambda *a, **k: None)
+
+    view = ImpresionValesView()
+    try:
+        assert view.spn_cant_pol.maximum() == 2000
+        view.chk_sin_nombre.setChecked(True)
+        qapp.processEvents()
+
+        assert view.txt_buscar_pol.isEnabled() is False
+        assert view.btn_refrescar_pol.isEnabled() is False
+
+        # La vista previa omite completamente la línea "Policia:" tal cual el vale original
+        preview_txt = view.lbl_preview_paper.text()
+        assert "COMANDA" in preview_txt
+        assert "BLP-000001" in preview_txt
+        assert "Policia:" not in preview_txt
+
+        # Emitir 478 vales SIN NOMBRE en cola (como en el calendario de la foto)
+        view.spn_cant_pol.setValue(478)
+        view.btn_agregar_cola.click()
+        qapp.processEvents()
+
+        assert view.tbl_cola.rowCount() == 1
+        assert "SIN NOMBRE" in view.tbl_cola.item(0, 1).text()
+        assert view.tbl_cola.item(0, 2).text() == "478"
+
+        view.btn_solo_guardar.click()
+        qapp.processEvents()
+
+        # Verificar 478 BLP- persistidos con policia_id=NULL y sin_nombre=True
+        emitidos = view.vale_impreso_service.get_all(limit=600)
+        assert len(emitidos) == 478
+        assert all(v.policia_id is None and v.sin_nombre for v in emitidos)
+        assert all("Policia:" not in view.printer_service.preview_texto(v) for v in (emitidos[0], emitidos[-1]))
+
+        # Verificar historial visual muestra SIN NOMBRE y código "—"
+        assert view.tbl_historial.rowCount() == 478
+        assert "SIN NOMBRE" in view.tbl_historial.item(0, 2).text()
+        assert view.tbl_historial.item(0, 3).text() == "—"
+
+        # Verificar registro persistente en vales_policias y vales (Calendario de Tickets)
+        hoy_str = datetime.now().strftime("%Y-%m-%d")
+        vales_dia = ValeRepository(isolated_db).get_by_fecha(hoy_str, "restaurante")
+        assert vales_dia is not None
+        assert vales_dia.vales_entregados == 478
+
+        vp_list = ValePoliciaRepository(isolated_db).get_all(mes_prefijo=hoy_str[:7])
+        assert len(vp_list) == 1
+        assert vp_list[0].policia_id is None
+        assert vp_list[0].cantidad_vales == 478
+        assert "SIN NOMBRE" in vp_list[0].policia_nombre_completo
+
+        # ValesView / ValeService también muestran los 478 vales Sin Nombre
+        vs = ValeService()
+        busq_vp = vs.get_vales_policias(busqueda="SIN NOMBRE")
+        assert len(busq_vp) == 1 and busq_vp[0].cantidad_vales == 478
+
+        vv = ValesView()
+        vv.cargar_datos()
+        tablas_vv = vv.findChildren(QTableWidget)
+        assert any(
+            "SIN NOMBRE" in (tbl.item(r, c).text() if tbl.item(r, c) else "")
+            for tbl in tablas_vv
+            for r in range(tbl.rowCount())
+            for c in range(tbl.columnCount())
+        )
+        vv.close()
+        vv.deleteLater()
+
+        # Bloqueo Guest deshabilita botones de emisión
+        view.set_readonly_mode(True)
+        assert not view.btn_agregar_cola.isEnabled()
+        assert not view.btn_imprimir_directo.isEnabled()
+        assert not view.btn_solo_guardar.isEnabled()
+        assert not view.btn_generar_imprimir.isEnabled()
+    finally:
+        view.close()
+        view.deleteLater()
+        AuthService.reset_session()
+
+
+def test_cobranza_solo_tickets_compensacion_fifo_sin_efectivo(isolated_db, qapp):
+    """RegistrarPagoCuentaDialog solo opera con TICKETS y compensa deuda anterior FIFO sin Efectivo/Yape."""
+    from views.dialogs.registrar_pago_cuenta_dialog import RegistrarPagoCuentaDialog
+
+    p1_id, _ = _seed_policias(isolated_db)
+    svc = CuentaTicketService(policia_repo=PoliciaRepository(isolated_db))
+
+    ok_d, msg_d, _ = svc.registrar_deuda(
+        policia_id=p1_id,
+        fecha="2026-12-10",
+        cantidad_tickets=3,
+        cantidad_tapers=2,
+        precio_unitario=12.0,
+        monto_total=38.0,
+        observacion="Debe 3 tk y 2 tapers",
+        usuario="caja1",
+    )
+    assert ok_d, msg_d
+
+    res = svc.get_resumen_policia_individual(p1_id)
+    dlg = RegistrarPagoCuentaDialog(res)
+    try:
+        assert dlg.cmb_medio.isHidden() is True
+        assert dlg.spn_total.isHidden() is True
+        medios = [dlg.cmb_medio.itemText(i).upper() for i in range(dlg.cmb_medio.count())]
+        for forbidden in ("EFECTIVO", "YAPE", "PLIN", "TRANSFERENCIA"):
+            assert forbidden not in " ".join(medios)
+        assert hasattr(dlg, "lbl_compensacion")
+
+        dlg.spn_tickets.setValue(2)
+        dlg.spn_tapers.setValue(1)
+        data = dlg.get_data()
+        assert data["medio_pago"] == "TICKETS"
+        assert data["cantidad_tickets"] == 2
+        assert data["cantidad_tapers"] == 1
+        assert "compensa" in dlg.lbl_compensacion.text().lower() or "saldo" in dlg.lbl_compensacion.text().lower()
+
+        ok_p, msg_p, _ = svc.registrar_pago(
+            policia_id=p1_id,
+            fecha="2026-12-20",
+            cantidad_tickets=data["cantidad_tickets"],
+            cantidad_tapers=data["cantidad_tapers"],
+            monto_total=data["monto_total"],
+            medio_pago=data["medio_pago"],
+            usuario="caja1",
+        )
+        assert ok_p, msg_p
+
+        res_after = svc.get_resumen_policia_individual(p1_id)
+        assert res_after.saldo_tickets_debe == 1
+        assert res_after.saldo_tapers_debe == 1
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+
+
+def test_cobrar_deudores_dialog_lista_y_bloqueo_calendario(isolated_db, qapp):
+    """CobrarDeudoresDialog lista deudores, señala Ticket y/o Taper por efectivo y compensa solo con TICKETS."""
+    from datetime import datetime
+    from models.ticket import TicketDiario
+    from models.local import LOCAL_RESTAURANTE
+    from services.auth_service import AuthService
+    from views.dialogs.cobrar_deudores_dialog import CobrarDeudoresDialog
+    from views.dialogs.dia_ticket_dialog import DiaTicketDialog
+    from views.calendario_view import CalendarioView
+
+    p1_id, p2_id = _seed_policias(isolated_db)
+    svc = CuentaTicketService(policia_repo=PoliciaRepository(isolated_db))
+
+    ok1, _, _ = svc.registrar_deuda(
+        policia_id=p1_id, fecha="2026-12-15", cantidad_tickets=2, cantidad_tapers=0,
+        precio_unitario=12.0, monto_total=24.0, usuario="caja1",
+    )
+    ok2, _, _ = svc.registrar_deuda(
+        policia_id=p2_id, fecha="2026-12-16", cantidad_tickets=1, cantidad_tapers=3,
+        precio_unitario=12.0, monto_total=15.0, usuario="caja1",
+    )
+    assert ok1 and ok2
+
+    ok_auth, _, user_caja = AuthService(db=isolated_db).authenticate_pin("caja1", "2526")
+    assert ok_auth and user_caja is not None
+    AuthService.set_active_user(user_caja, isolated_db)
+
+    dlg = CobrarDeudoresDialog(cuenta_service=svc)
+    try:
+        assert dlg.tbl_deudores.editTriggers() == QTableWidget.NoEditTriggers
+        assert dlg.tbl_deudores.rowCount() == 2
+
+        # Marcar ambos deudores con sus Tickets y Tapers respectivos y confirmar
+        for ctx in dlg._row_widgets:
+            ctx["chk_cob"].setChecked(True)
+        qapp.processEvents()
+
+        dlg.btn_confirmar.click()
+        assert dlg.pagos_registrados == 2
+
+        # Todos los pagos deben quedar registrados exclusivamente con medio_pago = 'TICKETS'
+        pagos_rows = isolated_db.execute_query(
+            "SELECT policia_id, cantidad_tickets, cantidad_tapers, medio_pago "
+            "FROM policias_cuentas_tickets WHERE tipo_movimiento='PAGO' AND estado='ACTIVO'"
+        )
+        assert len(pagos_rows) == 2
+        assert all(r["medio_pago"] == "TICKETS" for r in pagos_rows)
+        assert svc.get_deudores_activos() == []
+    finally:
+        dlg.close()
+        dlg.deleteLater()
+
+    # Verificar botones "Cobrar Deudas" en CalendarioView y DiaTicketDialog respetando modo Guest/Activo
+    hoy = datetime.now()
+    f_str = f"{hoy.year:04d}-{hoy.month:02d}-15"
+    td = TicketDiario(
+        fecha=f_str, local_id=LOCAL_RESTAURANTE, anio=hoy.year, mes=hoy.month,
+        dia=15, dia_semana="Martes", para_unidad=1, local=1, total_policias=2, vales_policiales=0,
+    )
+
+    cal = CalendarioView()
+    cal.set_readonly_mode(True)
+    assert not cal.btn_cobrar_deudas.isEnabled()
+    cal.set_readonly_mode(False)
+    assert cal.btn_cobrar_deudas.isEnabled()
+    cal.close()
+    cal.deleteLater()
+
+    dlg_td_user = DiaTicketDialog(td, readonly=False)
+    assert dlg_td_user.btn_cobrar_deudas.isEnabled() is True
+    assert hasattr(dlg_td_user, "cobranza_registrada")
+    dlg_td_user.close()
+    dlg_td_user.deleteLater()
+
+    AuthService.reset_session()
+    dlg_td_guest = DiaTicketDialog(td, readonly=True)
+    assert dlg_td_guest.btn_cobrar_deudas.isEnabled() is False
+    dlg_td_guest.close()
+    dlg_td_guest.deleteLater()
+

@@ -54,7 +54,7 @@ class ValePoliciaRepository:
             SELECT vp.*, p.codigo as policia_codigo, p.apellidos as policia_apellidos,
                    p.nombres as policia_nombres, p.area as policia_area
             FROM vales_policias vp
-            JOIN policias p ON vp.policia_id = p.id
+            LEFT JOIN policias p ON vp.policia_id = p.id
             WHERE vp.id = ?
         """
         rows = self.db.execute_query(query, (vale_id,))
@@ -65,7 +65,7 @@ class ValePoliciaRepository:
             SELECT vp.*, p.codigo as policia_codigo, p.apellidos as policia_apellidos,
                    p.nombres as policia_nombres, p.area as policia_area
             FROM vales_policias vp
-            JOIN policias p ON vp.policia_id = p.id
+            LEFT JOIN policias p ON vp.policia_id = p.id
             WHERE 1=1
         """
         params: List[Any] = []
@@ -76,8 +76,12 @@ class ValePoliciaRepository:
 
         if busqueda:
             term = f"%{busqueda.strip()}%"
-            query += " AND (p.codigo LIKE ? OR p.apellidos LIKE ? OR p.nombres LIKE ? OR p.area LIKE ? OR vp.observacion LIKE ?)"
-            params.extend([term, term, term, term, term])
+            query += (
+                " AND (COALESCE(p.codigo, '') LIKE ? OR COALESCE(p.apellidos, '') LIKE ? OR "
+                "COALESCE(p.nombres, '') LIKE ? OR COALESCE(p.area, '') LIKE ? OR COALESCE(vp.observacion, '') LIKE ? OR "
+                "(vp.policia_id IS NULL AND (LOWER('SIN NOMBRE (VALES EN BLANCO)') LIKE LOWER(?))))"
+            )
+            params.extend([term, term, term, term, term, term])
 
         query += " ORDER BY vp.fecha DESC, vp.id DESC"
         rows = self.db.execute_query(query, tuple(params))
@@ -88,7 +92,7 @@ class ValePoliciaRepository:
             SELECT vp.*, p.codigo as policia_codigo, p.apellidos as policia_apellidos,
                    p.nombres as policia_nombres, p.area as policia_area
             FROM vales_policias vp
-            JOIN policias p ON vp.policia_id = p.id
+            LEFT JOIN policias p ON vp.policia_id = p.id
             WHERE vp.policia_id = ?
             ORDER BY vp.fecha DESC, vp.id DESC
         """

@@ -474,7 +474,7 @@ class ValesView(QWidget):
 
         for vp in self.vales_policias_data:
             if busqueda:
-                full_text = f"{vp.policia_codigo or ''} {vp.policia_apellidos or ''} {vp.policia_nombres or ''} {vp.policia_area or ''} {vp.tipo_operacion or ''} {vp.observacion or ''}".upper()
+                full_text = f"{vp.policia_codigo or ''} {vp.policia_nombre_completo} {vp.policia_apellidos or ''} {vp.policia_nombres or ''} {vp.policia_area or ''} {vp.tipo_operacion or ''} {vp.observacion or ''}".upper()
                 if busqueda not in full_text:
                     continue
             filtrados.append(vp)

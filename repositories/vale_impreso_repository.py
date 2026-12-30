@@ -12,13 +12,17 @@ class ValeImpresoRepository:
     @staticmethod
     def _row_to_model(r: Any) -> ValeImpreso:
         keys = r.keys() if hasattr(r, "keys") else []
+        pol_id_raw = r["policia_id"]
+        pol_id = int(pol_id_raw) if pol_id_raw is not None else None
+        sin_nom = bool(r["sin_nombre"]) if "sin_nombre" in keys and r["sin_nombre"] is not None else (pol_id is None)
         return ValeImpreso(
             id=r["id"],
             codigo=r["codigo"],
             correlativo=int(r["correlativo"] or 0),
             lote_id=r["lote_id"],
-            policia_id=int(r["policia_id"] or 0),
+            policia_id=pol_id,
             apellidos_impresos=r["apellidos_impresos"] or "",
+            sin_nombre=sin_nom,
             atiende=r["atiende"] or "CAJA 1",
             fecha_emision=r["fecha_emision"] or "",
             hora_emision=r["hora_emision"] or "",
@@ -51,23 +55,26 @@ class ValeImpresoRepository:
             return []
         query = """
             INSERT INTO vales_impresos (
-                codigo, correlativo, lote_id, policia_id, apellidos_impresos,
+                codigo, correlativo, lote_id, policia_id, apellidos_impresos, sin_nombre,
                 atiende, fecha_emision, hora_emision, fecha_valido_hasta,
                 local_id, vale_policia_id, impresora, estado, creado_por
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         with self.db.get_connection() as conn:
             cursor = conn.cursor()
             for v in vales:
+                pol_val = int(v.policia_id) if (v.policia_id is not None and not v.sin_nombre and int(v.policia_id) > 0) else None
+                sin_nom_val = 1 if (v.sin_nombre or pol_val is None) else 0
                 cursor.execute(
                     query,
                     (
                         v.codigo,
                         int(v.correlativo),
                         v.lote_id,
-                        int(v.policia_id),
-                        v.apellidos_impresos,
+                        pol_val,
+                        "" if sin_nom_val else (v.apellidos_impresos or ""),
+                        sin_nom_val,
                         v.atiende,
                         v.fecha_emision,
                         v.hora_emision,
@@ -123,10 +130,11 @@ class ValeImpresoRepository:
                 "LOWER(vi.atiende) LIKE ? OR "
                 "LOWER(COALESCE(p.codigo, '')) LIKE ? OR "
                 "LOWER(COALESCE(p.apellidos, '')) LIKE ? OR "
-                "LOWER(COALESCE(p.nombres, '')) LIKE ?"
+                "LOWER(COALESCE(p.nombres, '')) LIKE ? OR "
+                "((vi.sin_nombre = 1 OR vi.policia_id IS NULL) AND (LOWER('sin nombre en blanco') LIKE ?))"
                 ")"
             )
-            params.extend([like] * 7)
+            params.extend([like] * 8)
 
         params.append(max(1, int(limit)))
         sql = f"""

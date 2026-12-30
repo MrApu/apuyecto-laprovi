@@ -288,7 +288,7 @@ CREATE TABLE IF NOT EXISTS policias_pagos_tickets (
 
 CREATE TABLE IF NOT EXISTS vales_policias (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    policia_id INTEGER NOT NULL,
+    policia_id INTEGER,
     fecha TEXT NOT NULL,
     local_id TEXT NOT NULL DEFAULT 'restaurante',
     tipo_operacion TEXT NOT NULL DEFAULT 'ENTREGA',
@@ -305,8 +305,9 @@ CREATE TABLE IF NOT EXISTS vales_impresos (
     codigo TEXT NOT NULL UNIQUE,
     correlativo INTEGER NOT NULL UNIQUE,
     lote_id TEXT NOT NULL,
-    policia_id INTEGER NOT NULL,
-    apellidos_impresos TEXT NOT NULL,
+    policia_id INTEGER,
+    apellidos_impresos TEXT NOT NULL DEFAULT '',
+    sin_nombre INTEGER NOT NULL DEFAULT 0 CHECK (sin_nombre IN (0, 1)),
     atiende TEXT NOT NULL DEFAULT 'CAJA 1',
     fecha_emision TEXT NOT NULL,
     hora_emision TEXT NOT NULL,

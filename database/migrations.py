@@ -187,7 +187,7 @@ _LOCAL_FK_TABLE_DDL: Dict[str, str] = {
     "vales_policias": """
         CREATE TABLE vales_policias (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            policia_id INTEGER NOT NULL,
+            policia_id INTEGER,
             fecha TEXT NOT NULL,
             local_id TEXT NOT NULL DEFAULT 'restaurante',
             tipo_operacion TEXT NOT NULL DEFAULT 'ENTREGA',
@@ -205,8 +205,9 @@ _LOCAL_FK_TABLE_DDL: Dict[str, str] = {
             codigo TEXT NOT NULL UNIQUE,
             correlativo INTEGER NOT NULL UNIQUE,
             lote_id TEXT NOT NULL,
-            policia_id INTEGER NOT NULL,
-            apellidos_impresos TEXT NOT NULL,
+            policia_id INTEGER,
+            apellidos_impresos TEXT NOT NULL DEFAULT '',
+            sin_nombre INTEGER NOT NULL DEFAULT 0 CHECK (sin_nombre IN (0, 1)),
             atiende TEXT NOT NULL DEFAULT 'CAJA 1',
             fecha_emision TEXT NOT NULL,
             hora_emision TEXT NOT NULL,
@@ -309,8 +310,9 @@ def _ensure_vales_impresos_table(conn: sqlite3.Connection):
             codigo TEXT NOT NULL UNIQUE,
             correlativo INTEGER NOT NULL UNIQUE,
             lote_id TEXT NOT NULL,
-            policia_id INTEGER NOT NULL,
-            apellidos_impresos TEXT NOT NULL,
+            policia_id INTEGER,
+            apellidos_impresos TEXT NOT NULL DEFAULT '',
+            sin_nombre INTEGER NOT NULL DEFAULT 0 CHECK (sin_nombre IN (0, 1)),
             atiende TEXT NOT NULL DEFAULT 'CAJA 1',
             fecha_emision TEXT NOT NULL,
             hora_emision TEXT NOT NULL,
@@ -330,6 +332,86 @@ def _ensure_vales_impresos_table(conn: sqlite3.Connection):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_impresos_policia ON vales_impresos(policia_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_impresos_lote ON vales_impresos(lote_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_impresos_fecha ON vales_impresos(fecha_emision)")
+
+
+def _ensure_vales_sin_nombre_support(conn: sqlite3.Connection):
+    """Permite registrar vales e impresiones SIN NOMBRE (policia_id NULL) conservando datos previos."""
+    # 1. vales_policias: asegurar policia_id anulable
+    info_vp = conn.execute("PRAGMA table_info(vales_policias)").fetchall()
+    if info_vp and any(r[1] == "policia_id" and int(r[3] or 0) == 1 for r in info_vp):
+        cols_vp = {r[1] for r in info_vp}
+        sel_local_vp = "COALESCE(local_id, 'restaurante')" if "local_id" in cols_vp else "'restaurante'"
+        sel_tipo_op = "COALESCE(tipo_operacion, 'ENTREGA')" if "tipo_operacion" in cols_vp else "'ENTREGA'"
+        sel_cant_v = "COALESCE(cantidad_vales, 1)" if "cantidad_vales" in cols_vp else "1"
+        sel_tk_eq = "COALESCE(tickets_equivalentes, 1)" if "tickets_equivalentes" in cols_vp else "1"
+        sel_obs_vp = "observacion" if "observacion" in cols_vp else "NULL"
+        sel_freg_vp = "COALESCE(fecha_registro, CURRENT_TIMESTAMP)" if "fecha_registro" in cols_vp else "CURRENT_TIMESTAMP"
+
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute("DROP TABLE IF EXISTS __old_vales_policias")
+            conn.execute("ALTER TABLE vales_policias RENAME TO __old_vales_policias")
+            conn.execute(_LOCAL_FK_TABLE_DDL["vales_policias"])
+            conn.execute(f"""
+                INSERT INTO vales_policias (
+                    id, policia_id, fecha, local_id, tipo_operacion, cantidad_vales,
+                    tickets_equivalentes, observacion, fecha_registro
+                )
+                SELECT
+                    id, policia_id, fecha, {sel_local_vp},
+                    {sel_tipo_op}, {sel_cant_v},
+                    {sel_tk_eq}, {sel_obs_vp},
+                    {sel_freg_vp}
+                FROM __old_vales_policias
+            """)
+            conn.execute("DROP TABLE __old_vales_policias")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_policias_policia ON vales_policias(policia_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_policias_fecha ON vales_policias(fecha)")
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+
+    # 2. vales_impresos: asegurar policia_id anulable + columna sin_nombre
+    info_vi = conn.execute("PRAGMA table_info(vales_impresos)").fetchall()
+    if info_vi:
+        cols_vi = {r[1] for r in info_vi}
+        has_nn_pol = any(r[1] == "policia_id" and int(r[3] or 0) == 1 for r in info_vi)
+        if has_nn_pol or ("sin_nombre" not in cols_vi):
+            sel_ap_vi = "COALESCE(apellidos_impresos, '')" if "apellidos_impresos" in cols_vi else "''"
+            sel_sn = "COALESCE(sin_nombre, 0)" if "sin_nombre" in cols_vi else "CASE WHEN policia_id IS NULL THEN 1 ELSE 0 END"
+            sel_at = "COALESCE(atiende, 'CAJA 1')" if "atiende" in cols_vi else "'CAJA 1'"
+            sel_loc_vi = "COALESCE(local_id, 'restaurante')" if "local_id" in cols_vi else "'restaurante'"
+            sel_vp_id = "vale_policia_id" if "vale_policia_id" in cols_vi else "NULL"
+            sel_imp = "impresora" if "impresora" in cols_vi else "NULL"
+            sel_est = "COALESCE(estado, 'EMITIDO')" if "estado" in cols_vi else "'EMITIDO'"
+            sel_mot = "motivo_anulacion" if "motivo_anulacion" in cols_vi else "NULL"
+            sel_crea = "COALESCE(creado_por, 'USUARIO')" if "creado_por" in cols_vi else "'USUARIO'"
+            sel_freg_vi = "COALESCE(fecha_registro, CURRENT_TIMESTAMP)" if "fecha_registro" in cols_vi else "CURRENT_TIMESTAMP"
+
+            conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                conn.execute("DROP TABLE IF EXISTS __old_vales_impresos")
+                conn.execute("ALTER TABLE vales_impresos RENAME TO __old_vales_impresos")
+                conn.execute(_LOCAL_FK_TABLE_DDL["vales_impresos"])
+                conn.execute(f"""
+                    INSERT INTO vales_impresos (
+                        id, codigo, correlativo, lote_id, policia_id, apellidos_impresos, sin_nombre,
+                        atiende, fecha_emision, hora_emision, fecha_valido_hasta, local_id,
+                        vale_policia_id, impresora, estado, motivo_anulacion, creado_por, fecha_registro
+                    )
+                    SELECT
+                        id, codigo, correlativo, lote_id, policia_id, {sel_ap_vi}, {sel_sn},
+                        {sel_at}, fecha_emision, hora_emision, fecha_valido_hasta,
+                        {sel_loc_vi}, {sel_vp_id}, {sel_imp},
+                        {sel_est}, {sel_mot}, {sel_crea},
+                        {sel_freg_vi}
+                    FROM __old_vales_impresos
+                """)
+                conn.execute("DROP TABLE __old_vales_impresos")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_impresos_policia ON vales_impresos(policia_id)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_impresos_lote ON vales_impresos(lote_id)")
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_vales_impresos_fecha ON vales_impresos(fecha_emision)")
+            finally:
+                conn.execute("PRAGMA foreign_keys = ON")
 
 
 def hash_pin(pin: str) -> str:
@@ -369,6 +451,7 @@ def run_v2_migrations(conn: sqlite3.Connection):
         ('restaurante', 'LA PROVINCIAL RESTAURANTE', 1)
     """)
     _ensure_vales_impresos_table(conn)
+    _ensure_vales_sin_nombre_support(conn)
     _ensure_cuentas_tickets_tapers_support(conn)
 
     # 1. Columnas nuevas en tablas existentes antes de chequear FKs

@@ -140,10 +140,10 @@ class ValeService:
 
         return True, msg, v
 
-    # --- Vales por Policía (Entregas y Canjes efectuados por policía) ---
+    # --- Vales por Policía (Entregas y Canjes efectuados por policía o sin nombre) ---
     def registrar_vale_policia(
         self,
-        policia_id: int,
+        policia_id: Optional[int],
         fecha: str,
         cantidad_vales: int,
         tickets_equivalentes: int,
@@ -155,15 +155,20 @@ class ValeService:
         if cantidad_vales <= 0:
             return False, "La cantidad de vales debe ser mayor a 0.", None
 
-        policia = self.policia_repo.get_by_id(policia_id)
-        if not policia:
-            return False, "Policía no encontrado.", None
+        pid_clean = int(policia_id) if (policia_id is not None and int(policia_id) > 0) else None
+        if pid_clean is not None:
+            policia = self.policia_repo.get_by_id(pid_clean)
+            if not policia:
+                return False, "Policía no encontrado.", None
+            det_pol = f"Policía: {policia.apellidos}, {policia.nombres} ({policia.codigo})"
+        else:
+            det_pol = "Policía: SIN NOMBRE (VALES EN BLANCO)"
 
         eff_local = self._eff_local(local_id)
         op = (tipo_operacion or "ENTREGA").upper()
 
         vale = ValePolicia(
-            policia_id=policia_id,
+            policia_id=pid_clean,
             fecha=fecha,
             local_id=eff_local,
             tipo_operacion=op,
@@ -181,7 +186,7 @@ class ValeService:
             entidad="vales_policias",
             entidad_id=str(vale_id),
             local_id=eff_local,
-            detalles=f"Policía: {policia.apellidos}, {policia.nombres} ({policia.codigo}) | {cantidad_vales} vales ({tickets_equivalentes} tickets) | Op: {op}",
+            detalles=f"{det_pol} | {cantidad_vales} vales ({tickets_equivalentes} tickets) | Op: {op}",
             usuario=usuario
         )
         accion_txt = "Canje efectuado" if op == "CANJE" else "Entrega registrada"
@@ -190,7 +195,7 @@ class ValeService:
     def actualizar_vale_policia(
         self,
         vale_id: int,
-        policia_id: int,
+        policia_id: Optional[int],
         fecha: str,
         cantidad_vales: int,
         tickets_equivalentes: int,
@@ -208,6 +213,7 @@ class ValeService:
 
         eff_local = self._eff_local(local_id)
         op = (tipo_operacion or "ENTREGA").upper()
+        pid_clean = int(policia_id) if (policia_id is not None and int(policia_id) > 0) else None
 
         # Revertir efecto anterior y aplicar el nuevo
         self._aplicar_delta_vale_diario(
@@ -219,7 +225,7 @@ class ValeService:
 
         vale = ValePolicia(
             id=vale_id,
-            policia_id=policia_id,
+            policia_id=pid_clean,
             fecha=fecha,
             local_id=eff_local,
             tipo_operacion=op,
@@ -275,11 +281,11 @@ class ValeService:
         movs = self.vale_policia_repo.get_all(mes_prefijo=mes_prefijo)
         resumen: Dict[int, Dict[str, Any]] = {}
         for m in movs:
-            pid = m.policia_id
+            pid = m.policia_id if m.policia_id is not None else 0
             if pid not in resumen:
                 resumen[pid] = {
                     "policia_id": pid,
-                    "codigo": m.policia_codigo or "-",
+                    "codigo": m.policia_codigo or ("SIN NOMBRE" if m.policia_id is None else "-"),
                     "nombre": m.policia_nombre_completo,
                     "area": m.policia_area or "-",
                     "entregados": 0,

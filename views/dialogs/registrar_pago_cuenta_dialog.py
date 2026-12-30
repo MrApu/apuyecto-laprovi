@@ -22,7 +22,7 @@ class RegistrarPagoCuentaDialog(QDialog):
         self.precio_taper_defecto = max(0.0, float(precio_taper_defecto or 0.0))
         self.movimiento = movimiento
         is_edit = self.movimiento is not None
-        titulo_prefix = "✏️ Editar Pago (Tickets / Tapers)" if is_edit else "🟢 Registrar Pago (Tickets / Tapers)"
+        titulo_prefix = "✏️ Editar Compensación (Tickets / Tapers)" if is_edit else "🎫 Compensar Deuda con Tickets / Tapers"
         self.setWindowTitle(f"{titulo_prefix} — {policia.apellidos}, {policia.nombres}")
         self.setMinimumWidth(430)
         self.setStyleSheet("""
@@ -117,31 +117,43 @@ class RegistrarPagoCuentaDialog(QDialog):
         row_tk.addWidget(btn_todo, 2)
         layout.addLayout(row_tk)
 
-        # Monto pagado
-        lbl_tot = QLabel("Monto Cobrado (S/):")
-        layout.addWidget(lbl_tot)
+        # Preview de compensación automática de deuda anterior (sin otros medios de pago)
+        self.lbl_compensacion = QLabel()
+        self.lbl_compensacion.setWordWrap(True)
+        self.lbl_compensacion.setStyleSheet(
+            "background-color: #064E3B; color: #D1FAE5; border: 1px solid #10B981; "
+            "border-radius: 6px; padding: 6px 10px; font-size: 12px; font-weight: 700;"
+        )
+        layout.addWidget(self.lbl_compensacion)
+
+        # Valor referencial interno oculto (el usuario paga únicamente con tickets / devolución de tapers)
         self.spn_total = QDoubleSpinBox()
         self.spn_total.setRange(0.0, 999999.0)
-        self.spn_total.setPrefix("S/ ")
         self.spn_total.setValue(round(
             self.spn_tickets.value() * self.precio_defecto
             + self.spn_tapers.value() * self.precio_taper_defecto,
             2,
         ))
-        layout.addWidget(self.spn_total)
+        self.spn_total.setVisible(False)
 
-        # Medio de pago
-        lbl_medio = QLabel("Medio de Pago:")
-        layout.addWidget(lbl_medio)
+        # Modalidad única fija: TICKETS (sin efectivo/yape/plin/transferencia)
+        lbl_medio_unico = QLabel("🎫 Modalidad única: Pago con Tickets / Compensación de deuda anterior")
+        lbl_medio_unico.setWordWrap(True)
+        lbl_medio_unico.setStyleSheet(
+            "background-color: #18181B; color: #34D399; border: 1px solid #27272A; "
+            "border-radius: 6px; padding: 6px 10px; font-size: 12px; font-weight: 800;"
+        )
+        layout.addWidget(lbl_medio_unico)
+
         self.cmb_medio = QComboBox()
-        self.cmb_medio.addItems(["EFECTIVO", "YAPE", "PLIN", "TRANSFERENCIA"])
-        layout.addWidget(self.cmb_medio)
+        self.cmb_medio.addItems(["TICKETS"])
+        self.cmb_medio.setVisible(False)
 
         # Observación
         lbl_obs = QLabel("Observación (opcional):")
         layout.addWidget(lbl_obs)
         self.txt_obs = QLineEdit()
-        self.txt_obs.setPlaceholderText("Ej: Canceló tickets adeudados en efectivo")
+        self.txt_obs.setPlaceholderText("Ej: Compensó deuda anterior con tickets")
         layout.addWidget(self.txt_obs)
 
         self.txt_motivo = QLineEdit()
@@ -192,11 +204,30 @@ class RegistrarPagoCuentaDialog(QDialog):
         else:
             self.spn_tickets.setFocus()
             self.spn_tickets.selectAll()
+        self._actualizar_preview_compensacion()
 
     def _commit_inputs(self):
         self.spn_tickets.interpretText()
         self.spn_tapers.interpretText()
         self.spn_total.interpretText()
+
+    def _actualizar_preview_compensacion(self):
+        deb_tk = max(0, int(self.policia.saldo_tickets_debe or 0))
+        deb_tap = max(0, int(getattr(self.policia, "saldo_tapers_debe", 0) or 0))
+        pag_tk = self.spn_tickets.value()
+        pag_tap = self.spn_tapers.value()
+        rem_tk = deb_tk - pag_tk
+        rem_tap = deb_tap - pag_tap
+        if rem_tk <= 0 and rem_tap <= 0:
+            if rem_tk < 0:
+                estado_res = f"✅ Deuda anterior compensada (+{abs(rem_tk)} tk a favor)"
+            else:
+                estado_res = "✅ Deuda anterior totalmente compensada"
+        else:
+            estado_res = f"Quedará pendiente: {max(0, rem_tk)} tk · {max(0, rem_tap)} tap"
+        self.lbl_compensacion.setText(
+            f"Compensación: {deb_tk} tk · {deb_tap} tap  −  ({pag_tk} tk · {pag_tap} tap)  →  {estado_res}"
+        )
 
     def _recalc_monto(self, _val: int = 0):
         self.spn_tickets.interpretText()
@@ -206,6 +237,7 @@ class RegistrarPagoCuentaDialog(QDialog):
             + self.spn_tapers.value() * self.precio_taper_defecto,
             2,
         ))
+        self._actualizar_preview_compensacion()
 
     def _pagar_todo(self):
         deb = self.policia.saldo_tickets_debe
@@ -221,11 +253,12 @@ class RegistrarPagoCuentaDialog(QDialog):
         else:
             self.spn_tickets.setValue(1)
             self.spn_tapers.setValue(0)
+        self._actualizar_preview_compensacion()
 
     def _guardar(self):
         self._commit_inputs()
-        if self.spn_tickets.value() <= 0 and self.spn_tapers.value() <= 0 and self.spn_total.value() <= 0:
-            QMessageBox.warning(self, "Validación", "Debe ingresar tickets, tapers o monto pagado.")
+        if self.spn_tickets.value() <= 0 and self.spn_tapers.value() <= 0:
+            QMessageBox.warning(self, "Validación", "Debe ingresar al menos tickets o tapers para compensar la deuda.")
             return
         if self.movimiento and len(self.txt_motivo.text().strip()) < 3:
             QMessageBox.warning(self, "Motivo Obligatorio", "Ingrese un motivo descriptivo (mínimo 3 caracteres) para modificar este pago.")
@@ -240,7 +273,7 @@ class RegistrarPagoCuentaDialog(QDialog):
             "cantidad_tickets": self.spn_tickets.value(),
             "cantidad_tapers": self.spn_tapers.value(),
             "monto_total": self.spn_total.value(),
-            "medio_pago": self.cmb_medio.currentText(),
+            "medio_pago": "TICKETS",
             "observacion": self.txt_obs.text().strip() or None,
             "motivo": self.txt_motivo.text().strip() or None
         }

@@ -59,17 +59,22 @@ class ValePoliciaDialog(QDialog):
         self.cmb_policia = QComboBox()
         self.cmb_policia.setEditable(True)
         self.cmb_policia.setInsertPolicy(QComboBox.NoInsert)
+        self.cmb_policia.addItem("🪪 SIN NOMBRE (VALES EN BLANCO)", None)
         for p in self.policias:
             texto = f"{p.apellidos}, {p.nombres} ({p.codigo} - {p.area})"
             self.cmb_policia.addItem(texto, p.id)
 
         # Pre-seleccionar
         target_id = self.vale.policia_id if self.vale else self.preselected_id
-        if target_id:
+        if self.vale and self.vale.policia_id is None:
+            self.cmb_policia.setCurrentIndex(0)
+        elif target_id:
             for idx in range(self.cmb_policia.count()):
                 if self.cmb_policia.itemData(idx) == target_id:
                     self.cmb_policia.setCurrentIndex(idx)
                     break
+        elif len(self.policias) > 0:
+            self.cmb_policia.setCurrentIndex(1)
         layout.addWidget(self.cmb_policia)
 
         # Tipo de Operación (ENTREGA vs CANJE/EFECTUAR)
@@ -101,7 +106,7 @@ class ValePoliciaDialog(QDialog):
         col_vales = QVBoxLayout()
         col_vales.addWidget(QLabel("Vales Dados / Canjeados:"))
         self.spn_vales = QSpinBox()
-        self.spn_vales.setRange(1, 999)
+        self.spn_vales.setRange(1, 9999)
         self.spn_vales.setValue(self.vale.cantidad_vales if self.vale else 1)
         self.spn_vales.valueChanged.connect(self._sync_tickets)
         col_vales.addWidget(self.spn_vales)
@@ -110,7 +115,7 @@ class ValePoliciaDialog(QDialog):
         col_tickets = QVBoxLayout()
         col_tickets.addWidget(QLabel("Tickets Equivalentes:"))
         self.spn_tickets = QSpinBox()
-        self.spn_tickets.setRange(1, 999)
+        self.spn_tickets.setRange(1, 9999)
         self.spn_tickets.setValue(self.vale.tickets_equivalentes if self.vale else 1)
         col_tickets.addWidget(self.spn_tickets)
         row_nums.addLayout(col_tickets)

@@ -14,6 +14,7 @@ from services.mes_service import MesService
 from views.components.toast import ToastManager
 from views.dialogs.registrar_deuda_ticket_dialog import RegistrarDeudaTicketDialog
 from views.dialogs.registrar_pago_cuenta_dialog import RegistrarPagoCuentaDialog
+from views.dialogs.cobrar_deudores_dialog import CobrarDeudoresDialog
 from controllers.access_controller import AccessController
 
 
@@ -211,11 +212,18 @@ class CobranzasPanel(QWidget):
         self.btn_debe_taper.clicked.connect(lambda: self._on_registrar_debe(solo_taper=True))
         btn_box.addWidget(self.btn_debe_taper)
 
-        self.btn_pago_tickets = QPushButton("💵 Pagó Deuda")
+        self.btn_pago_tickets = QPushButton("🎫 Pagó con Tickets")
         self.btn_pago_tickets.setCursor(Qt.PointingHandCursor)
         self.btn_pago_tickets.setStyleSheet("background-color: #10B981; color: #FFFFFF; font-weight: 800; padding: 8px 10px; border-radius: 6px; font-size: 12px;")
         self.btn_pago_tickets.clicked.connect(self._on_registrar_pago)
         btn_box.addWidget(self.btn_pago_tickets)
+
+        self.btn_cobrar_lista = QPushButton("📋 Cobrar Lista Deudores")
+        self.btn_cobrar_lista.setToolTip("Ver toda la lista de quienes deben y señalar quiénes pagan Ticket o Taper")
+        self.btn_cobrar_lista.setCursor(Qt.PointingHandCursor)
+        self.btn_cobrar_lista.setStyleSheet("background-color: #047857; color: #FFFFFF; border: 1px solid #34D399; font-weight: 800; padding: 8px 10px; border-radius: 6px; font-size: 12px;")
+        self.btn_cobrar_lista.clicked.connect(self._on_cobrar_de_lista)
+        btn_box.addWidget(self.btn_cobrar_lista)
         l.addLayout(btn_box)
 
         lbl_hist = QLabel("📝 Movimientos del Policía (✏️ Editar o ⛔ Anular requiere PIN + Motivo; el Historial nunca se borra):")
@@ -509,6 +517,7 @@ class CobranzasPanel(QWidget):
                 getattr(self, "btn_debe_tickets", None),
                 getattr(self, "btn_debe_taper", None),
                 getattr(self, "btn_pago_tickets", None),
+                getattr(self, "btn_cobrar_lista", None),
                 *getattr(self, "_historial_action_btns", []),
             ],
         )
@@ -556,6 +565,25 @@ class CobranzasPanel(QWidget):
             else:
                 ToastManager.show_warning(msg, self)
 
+    def _on_cobrar_de_lista(self):
+        if not AccessController(db=self.cuenta_service.repo.db).ensure_write_access(
+            self, "Cobrar deuda desde lista de deudores", permiso="operar_diario"
+        ):
+            return
+        dlg = CobrarDeudoresDialog(
+            cuenta_service=self.cuenta_service,
+            precio_menu=self.precio_menu,
+            precio_taper=self.precio_taper,
+            parent=self,
+        )
+        if dlg.exec() and dlg.pagos_registrados > 0:
+            ToastManager.show_success(
+                f"Se compensaron {dlg.pagos_registrados} deuda(s) con tickets/tapers.",
+                self,
+            )
+            self.cargar_datos()
+            self.cobranza_actualizada.emit()
+
     def _on_registrar_pago(self):
         if not AccessController(db=self.cuenta_service.repo.db).ensure_write_access(
             self, "Registrar pago de tickets/tapers en cobranzas", permiso="operar_diario"
@@ -592,6 +620,25 @@ class CobranzasPanel(QWidget):
                 self.cobranza_actualizada.emit()
             else:
                 ToastManager.show_warning(msg, self)
+
+    def _on_cobrar_de_lista(self):
+        if not AccessController(db=self.cuenta_service.repo.db).ensure_write_access(
+            self, "Cobrar deuda desde lista de deudores", permiso="operar_diario"
+        ):
+            return
+        dlg = CobrarDeudoresDialog(
+            cuenta_service=self.cuenta_service,
+            precio_menu=self.precio_menu,
+            precio_taper=self.precio_taper,
+            parent=self,
+        )
+        if dlg.exec() and dlg.pagos_registrados > 0:
+            ToastManager.show_success(
+                f"Se compensaron {dlg.pagos_registrados} deuda(s) con tickets/tapers.",
+                self,
+            )
+            self.cargar_datos()
+            self.cobranza_actualizada.emit()
 
     def _on_editar_movimiento(self, mov):
         if not self.selected_policia or not mov or not mov.id:
@@ -699,3 +746,22 @@ class CobranzasPanel(QWidget):
                 self.cobranza_actualizada.emit()
             else:
                 ToastManager.show_warning(msg, self)
+
+    def _on_cobrar_de_lista(self):
+        if not AccessController(db=self.cuenta_service.repo.db).ensure_write_access(
+            self, "Cobrar deuda desde lista de deudores", permiso="operar_diario"
+        ):
+            return
+        dlg = CobrarDeudoresDialog(
+            cuenta_service=self.cuenta_service,
+            precio_menu=self.precio_menu,
+            precio_taper=self.precio_taper,
+            parent=self,
+        )
+        if dlg.exec() and dlg.pagos_registrados > 0:
+            ToastManager.show_success(
+                f"Se compensaron {dlg.pagos_registrados} deuda(s) con tickets/tapers.",
+                self,
+            )
+            self.cargar_datos()
+            self.cobranza_actualizada.emit()

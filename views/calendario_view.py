@@ -196,12 +196,12 @@ class FloatingTicketHoverPopup(QFrame):
         if pagaron_dia:
             tot_tk_pag = sum(int(p.get("tickets", 0) or 0) for p in pagaron_dia)
             pol_pag_cnt = len({p.get("policia_id") for p in pagaron_dia if p.get("policia_id") is not None}) or len(pagaron_dia)
-            txt_pag = ", ".join([f"{p['nombre']} ({p['tickets']} tk - S/{p['monto']:.0f})" for p in pagaron_dia[:5]])
+            txt_pag = ", ".join([f"{p['nombre']} ({p['tickets']} tk)" for p in pagaron_dia[:5]])
             if len(pagaron_dia) > 5:
                 txt_pag += f" y {len(pagaron_dia) - 5} más..."
-            self.lbl_pagaron_dia.setText(f"  💵 Pagaron este día ({tot_tk_pag} tk / {pol_pag_cnt} pol.): {txt_pag}")
+            self.lbl_pagaron_dia.setText(f"  🎫 Compensaron con tickets este día ({tot_tk_pag} tk / {pol_pag_cnt} pol.): {txt_pag}")
         else:
-            self.lbl_pagaron_dia.setText("  💵 Pagaron este día: Ninguno")
+            self.lbl_pagaron_dia.setText("  🎫 Compensaron con tickets este día: Ninguno")
 
         if deudores_globales:
             parts_g = []
@@ -414,7 +414,7 @@ class DiaTicketGridCell(QFrame):
             layout.addLayout(h_tot)
         elif self.pagaron_dia:
             tot_tk_pag = sum(int(p.get("tickets", 0) or 0) for p in self.pagaron_dia)
-            lbl_pg = QLabel(f"💵 {tot_tk_pag} tk pag.")
+            lbl_pg = QLabel(f"🎫 {tot_tk_pag} tk compens.")
             lbl_pg.setStyleSheet("color: #34D399; font-size: 10px; font-weight: 700;")
             layout.addWidget(lbl_pg)
         elif not has_tapers:
@@ -577,6 +577,23 @@ class CalendarioView(QWidget):
         btn_hoy.setStyleSheet("background: #7F1D1D; color: #FFFFFF; padding: 6px 10px; border-radius: 6px; font-weight: 800; border: 1px solid #DC2626;")
         btn_hoy.clicked.connect(self._ir_a_hoy)
         header.addWidget(btn_hoy)
+
+        self.btn_cobrar_deudas = QPushButton("🎫 Cobrar Deudas")
+        self.btn_cobrar_deudas.setToolTip("Abrir lista de deudores activos y señalar quiénes compensan con Ticket o Taper")
+        self.btn_cobrar_deudas.setCursor(Qt.PointingHandCursor)
+        self.btn_cobrar_deudas.setStyleSheet("""
+            QPushButton {
+                background-color: #065F46;
+                color: #FFFFFF;
+                padding: 6px 12px;
+                border-radius: 6px;
+                font-weight: 800;
+                border: 1px solid #10B981;
+            }
+            QPushButton:hover { background-color: #047857; border-color: #34D399; }
+        """)
+        self.btn_cobrar_deudas.clicked.connect(self._abrir_cobrar_deudas)
+        header.addWidget(self.btn_cobrar_deudas)
 
         self.btn_historial_cobranzas = QPushButton("📜 Historial Debe / Pagó")
         self.btn_historial_cobranzas.setToolTip("Ver historial permanente e inmutable de quién debe y quién pagó tickets (no se puede borrar)")
@@ -1503,6 +1520,7 @@ class CalendarioView(QWidget):
             readonly=self._readonly_mode,
         )
 
+        dlg.cobranza_registrada.connect(self._on_cobranza_actualizada)
         dlg.siguiente_dia_solicitado.connect(self._abrir_siguiente_dia)
         dlg.exec()
 
@@ -1672,6 +1690,27 @@ class CalendarioView(QWidget):
         QApplication.clipboard().setText(texto)
         ToastManager.show_success("¡Balance de vales y tickets copiado para WhatsApp!", self)
 
+    def _abrir_cobrar_deudas(self):
+        if not AccessController(db=self.ticket_service.repo.db).ensure_write_access(
+            self, "Cobrar deuda de lista de deudores", permiso="operar_diario"
+        ):
+            return
+        from views.dialogs.cobrar_deudores_dialog import CobrarDeudoresDialog
+        precio_taper = self.config_repo.get_float("precio_taper_unitario", 1.0)
+        dlg = CobrarDeudoresDialog(
+            cuenta_service=self.cuenta_service,
+            precio_menu=getattr(self, "_loaded_tarifa", 12.0),
+            precio_taper=precio_taper,
+            parent=self,
+        )
+        if dlg.exec() and dlg.pagos_registrados > 0:
+            ToastManager.show_success(
+                f"Se compensaron {dlg.pagos_registrados} deuda(s) con tickets/tapers.",
+                self,
+            )
+            self.cargar_datos()
+            self.datos_actualizados.emit()
+
     def _abrir_historial_cobranzas(self):
         dlg = HistorialCobranzasDialog(cuenta_service=self.cuenta_service, parent=self)
         dlg.exec()
@@ -1697,6 +1736,7 @@ class CalendarioView(QWidget):
                 getattr(self, "btn_config", None),
                 getattr(self, "btn_tapers_hoy", None),
                 getattr(self, "btn_save_all", None),
+                getattr(self, "btn_cobrar_deudas", None),
             ],
             inputs=inputs,
         )
