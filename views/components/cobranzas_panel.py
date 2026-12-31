@@ -15,6 +15,7 @@ from views.components.toast import ToastManager
 from views.dialogs.registrar_deuda_ticket_dialog import RegistrarDeudaTicketDialog
 from views.dialogs.registrar_pago_cuenta_dialog import RegistrarPagoCuentaDialog
 from views.dialogs.cobrar_deudores_dialog import CobrarDeudoresDialog
+from views.dialogs.historial_cobranzas_dialog import HistorialCobranzasDialog
 from controllers.access_controller import AccessController
 
 
@@ -22,12 +23,11 @@ class CobranzasPanel(QWidget):
     """
     Panel integrado de Cobranzas y Deudas dentro del Calendario de Tickets:
     - Buscador reactivo con descarte de policías en tiempo real.
-    - Control conjunto de tickets y tapers pendientes por policía / del día.
-    - Filtro de Deudores Activos: cuando un deudor paga otro día, desaparece de los deudores.
-    - Registro directo de ➕ Debe Tickets, 📦 Debe Taper Día y 💵 Pagó Deuda.
-    - Historial inmutable por policía (sin botón borrar).
+    - Deuda y pago exclusivamente en Tickets y Tapers (no afecta dinero entregado).
+    - Botón de refresco, historial permanente de personas que deben e impresión 80mm.
     """
     cobranza_actualizada = Signal()
+    imprimir_cobranzas_solicitado = Signal()
 
     def __init__(self, cuenta_service: Optional[CuentaTicketService] = None, parent=None):
         super().__init__(parent)
@@ -122,19 +122,55 @@ class CobranzasPanel(QWidget):
 
         l.addLayout(top_bar)
 
+        # Barra de utilidades rápidas (Refrescar, Ver Personas que Deben/Historial, Imprimir Deudores)
+        util_bar = QHBoxLayout()
+        util_bar.setSpacing(8)
+
+        self.btn_refrescar = QPushButton("🔄 Refrescar Lista")
+        self.btn_refrescar.setToolTip("Actualizar inmediatamente la lista de deudores por si algún policía ya pagó")
+        self.btn_refrescar.setCursor(Qt.PointingHandCursor)
+        self.btn_refrescar.setStyleSheet(
+            "background-color: #1F2937; color: #FFFFFF; border: 1px solid #374151; border-radius: 6px; padding: 6px 12px; font-weight: 700; font-size: 11px;"
+        )
+        self.btn_refrescar.clicked.connect(self.cargar_datos)
+        util_bar.addWidget(self.btn_refrescar)
+
+        self.btn_ver_deudores_hist = QPushButton("📜 Personas que Deben / Historial")
+        self.btn_ver_deudores_hist.setToolTip("Ver quiénes deben actualmente y el historial completo de pagos (se actualiza al pagar)")
+        self.btn_ver_deudores_hist.setCursor(Qt.PointingHandCursor)
+        self.btn_ver_deudores_hist.setStyleSheet(
+            "background-color: #7F1D1D; color: #FFFFFF; border: 1px solid #DC2626; border-radius: 6px; padding: 6px 12px; font-weight: 800; font-size: 11px;"
+        )
+        self.btn_ver_deudores_hist.clicked.connect(self._on_abrir_historial_deudores)
+        util_bar.addWidget(self.btn_ver_deudores_hist)
+
+        self.btn_imprimir_deudores = QPushButton("🖨️ Imprimir Deudores (80mm)")
+        self.btn_imprimir_deudores.setToolTip("Ir al diseñador e impresión térmica de la lista de deudores por fecha (solo tickets y tapers)")
+        self.btn_imprimir_deudores.setCursor(Qt.PointingHandCursor)
+        self.btn_imprimir_deudores.setStyleSheet(
+            "background-color: #2563EB; color: #FFFFFF; border-radius: 6px; padding: 6px 12px; font-weight: 800; font-size: 11px;"
+        )
+        self.btn_imprimir_deudores.clicked.connect(self.imprimir_cobranzas_solicitado.emit)
+        util_bar.addWidget(self.btn_imprimir_deudores)
+
+        lbl_no_cash = QLabel("ℹ️ Deuda y pago exclusivos en Tickets / Tapers (no afecta dinero entregado)")
+        lbl_no_cash.setStyleSheet("color: #94A3B8; font-size: 11px; font-weight: 600; padding-left: 6px;")
+        util_bar.addWidget(lbl_no_cash, 1)
+        l.addLayout(util_bar)
+
         # KPIs
         kpi_row = QHBoxLayout()
         self.lbl_kpi_deudores = QLabel("0")
         self.lbl_kpi_tickets_debe = QLabel("0")
         self.lbl_kpi_tapers_debe = QLabel("0")
-        self.lbl_kpi_monto_deuda = QLabel("S/ 0.00")
+        self.lbl_kpi_monto_deuda = QLabel("0 tk + 0 tap")
         self.lbl_kpi_tickets_pago = QLabel("0")
 
         kpi_row.addWidget(self._create_kpi("DEUDORES ACTIVOS", self.lbl_kpi_deudores, "#EF4444"))
         kpi_row.addWidget(self._create_kpi("TICKETS PENDIENTES", self.lbl_kpi_tickets_debe, "#F87171"))
         kpi_row.addWidget(self._create_kpi("📦 TAPERS PENDIENTES", self.lbl_kpi_tapers_debe, "#F59E0B"))
-        kpi_row.addWidget(self._create_kpi("MONTO POR COBRAR", self.lbl_kpi_monto_deuda, "#DC2626"))
-        kpi_row.addWidget(self._create_kpi("TICKETS PAGADOS", self.lbl_kpi_tickets_pago, "#10B981"))
+        kpi_row.addWidget(self._create_kpi("SOLO TICKETS / TAPERS", self.lbl_kpi_monto_deuda, "#DC2626"))
+        kpi_row.addWidget(self._create_kpi("TICKETS COMPENSADOS", self.lbl_kpi_tickets_pago, "#10B981"))
         l.addLayout(kpi_row)
 
         # Splitter: Lista Izquierda | Ficha Derecha
@@ -144,7 +180,7 @@ class CobranzasPanel(QWidget):
         self.tbl_policias.setColumnCount(9)
         self.tbl_policias.setHorizontalHeaderLabels([
             "Código", "Policía / Apellidos y Nombres", "Área", "Debe Hist.",
-            "Pagados", "Saldo (Tk)", "Tapers (Debe)", "Monto Deuda (S/)", "Estado"
+            "Pagados", "Saldo (Tk)", "Tapers (Debe)", "Modalidad", "Estado"
         ])
         self.tbl_policias.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.tbl_policias.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -189,9 +225,9 @@ class CobranzasPanel(QWidget):
 
         row_cards = QHBoxLayout()
         row_cards.setSpacing(6)
-        self.card_debe = self._create_mini_box("DEBE HIST.", "0 tk", "S/ 0.00", "#EF4444")
-        self.card_pago = self._create_mini_box("PAGÓ HIST.", "0 tk", "S/ 0.00", "#10B981")
-        self.card_saldo = self._create_mini_box("SALDO ACTUAL", "0 tk", "S/ 0.00", "#F59E0B")
+        self.card_debe = self._create_mini_box("DEBE HIST.", "0 tk · 0 tap", "Sin efecto caja", "#EF4444")
+        self.card_pago = self._create_mini_box("PAGÓ HIST.", "0 tk · 0 tap", "Solo Tickets", "#10B981")
+        self.card_saldo = self._create_mini_box("SALDO ACTUAL", "0 tk · 0 tap", "Sin dinero", "#F59E0B")
         row_cards.addWidget(self.card_debe)
         row_cards.addWidget(self.card_pago)
         row_cards.addWidget(self.card_saldo)
@@ -233,7 +269,7 @@ class CobranzasPanel(QWidget):
 
         self.tbl_historial = QTableWidget()
         self.tbl_historial.setColumnCount(7)
-        self.tbl_historial.setHorizontalHeaderLabels(["Fecha", "Tipo", "Tickets", "Tapers", "Monto", "Detalle", "Acciones"])
+        self.tbl_historial.setHorizontalHeaderLabels(["Fecha", "Tipo", "Tickets", "Tapers", "Modalidad", "Detalle", "Acciones"])
         self.tbl_historial.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tbl_historial.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
@@ -319,7 +355,7 @@ class CobranzasPanel(QWidget):
         self.lbl_kpi_deudores.setText(f"{len(deudores)} policías")
         self.lbl_kpi_tickets_debe.setText(f"{tot_tk_debe} tickets")
         self.lbl_kpi_tapers_debe.setText(f"{tot_tap_debe} tapers ({len(deudores_tapers)} pol.)")
-        self.lbl_kpi_monto_deuda.setText(f"S/ {tot_monto_deuda:,.2f}")
+        self.lbl_kpi_monto_deuda.setText(f"{tot_tk_debe} tk · {tot_tap_debe} tap")
         self.lbl_kpi_tickets_pago.setText(f"{tot_pago} tickets")
         if "DEUDA" in self.chip_buttons:
             self.chip_buttons["DEUDA"].setText(f"🔴 Deudores Pendientes ({len(deudores)})")
@@ -369,10 +405,10 @@ class CobranzasPanel(QWidget):
                 it_tap.setForeground(QColor("#64748B"))
             self.tbl_policias.setItem(r, 6, it_tap)
 
-            it_m = QTableWidgetItem(f"S/ {p.saldo_monto_debe:.2f}")
-            it_m.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            if p.saldo_monto_debe > 0:
-                it_m.setForeground(QColor("#EF4444"))
+            has_mod_debt = (p.saldo_tickets_debe > 0 or saldo_tap > 0)
+            it_m = QTableWidgetItem("Solo Tk/Tap" if has_mod_debt else "Al día")
+            it_m.setTextAlignment(Qt.AlignCenter)
+            it_m.setForeground(QColor("#FBBF24" if has_mod_debt else "#64748B"))
             self.tbl_policias.setItem(r, 7, it_m)
 
             it_est = QTableWidgetItem(p.estado)
@@ -404,9 +440,9 @@ class CobranzasPanel(QWidget):
         debe_tap = getattr(p, "tapers_debe_total", 0)
         pago_tap = getattr(p, "tapers_pago_total", 0)
         saldo_tap = getattr(p, "saldo_tapers_debe", 0)
-        self._set_mini(self.card_debe, f"{p.tickets_debe_total} tk · {debe_tap} tap", f"S/ {p.monto_debe_total:.2f}")
-        self._set_mini(self.card_pago, f"{p.tickets_pago_total} tk · {pago_tap} tap", f"S/ {p.monto_pago_total:.2f}")
-        self._set_mini(self.card_saldo, f"{p.saldo_tickets_debe} tk · {saldo_tap} tap", f"S/ {p.saldo_monto_debe:.2f}")
+        self._set_mini(self.card_debe, f"{p.tickets_debe_total} tk · {debe_tap} tap", "Sin efecto caja")
+        self._set_mini(self.card_pago, f"{p.tickets_pago_total} tk · {pago_tap} tap", "Solo Tickets")
+        self._set_mini(self.card_saldo, f"{p.saldo_tickets_debe} tk · {saldo_tap} tap", "Solo Tickets/Tapers")
 
         movs = self.cuenta_service.get_movimientos_by_policia(p.policia_id)
         self.tbl_historial.setUpdatesEnabled(False)
@@ -435,11 +471,12 @@ class CobranzasPanel(QWidget):
                 it_tap.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.tbl_historial.setItem(r, 3, it_tap)
 
-            it_mo = QTableWidgetItem(f"S/ {m.monto_total:.2f}")
-            it_mo.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            it_mo = QTableWidgetItem("Solo Tk/Tap" if m.tipo_movimiento == "DEBE" else "TICKETS")
+            it_mo.setTextAlignment(Qt.AlignCenter)
+            it_mo.setForeground(QColor("#A1A1AA"))
             self.tbl_historial.setItem(r, 4, it_mo)
 
-            det = m.observacion or (f"Vía {m.medio_pago}" if m.tipo_movimiento == "PAGO" else "-")
+            det = m.observacion or ("Compensación con Tickets" if m.tipo_movimiento == "PAGO" else "-")
             if es_anulado and m.motivo_anulacion:
                 det = f"[ANULADO: {m.motivo_anulacion}] {det}"
             elif m.motivo_modificacion:
@@ -503,11 +540,25 @@ class CobranzasPanel(QWidget):
         self.selected_policia = None
         self.lbl_ficha_nombre.setText("Sin policía seleccionado (o sin deudas pendientes 🎉)")
         self.lbl_ficha_meta.setText("Código: - | Área: -")
-        self._set_mini(self.card_debe, "0 tk", "S/ 0.00")
-        self._set_mini(self.card_pago, "0 tk", "S/ 0.00")
-        self._set_mini(self.card_saldo, "0 tk", "S/ 0.00")
+        self._set_mini(self.card_debe, "0 tk · 0 tap", "Sin efecto caja")
+        self._set_mini(self.card_pago, "0 tk · 0 tap", "Solo Tickets")
+        self._set_mini(self.card_saldo, "0 tk · 0 tap", "Sin dinero")
         self.tbl_historial.setRowCount(0)
         self._historial_action_btns = []
+
+    def _on_abrir_historial_deudores(self):
+        dlg = HistorialCobranzasDialog(
+            cuenta_service=self.cuenta_service,
+            parent=self,
+            filtro_inicial="DEUDORES_ACTIVOS",
+        )
+        dlg.cobranza_actualizada.connect(self._on_historial_actualizado)
+        dlg.exec()
+        self.cargar_datos()
+
+    def _on_historial_actualizado(self):
+        self.cargar_datos()
+        self.cobranza_actualizada.emit()
 
     def set_readonly_mode(self, readonly: bool):
         self._readonly_mode = bool(readonly)
@@ -564,25 +615,6 @@ class CobranzasPanel(QWidget):
                 self.cobranza_actualizada.emit()
             else:
                 ToastManager.show_warning(msg, self)
-
-    def _on_cobrar_de_lista(self):
-        if not AccessController(db=self.cuenta_service.repo.db).ensure_write_access(
-            self, "Cobrar deuda desde lista de deudores", permiso="operar_diario"
-        ):
-            return
-        dlg = CobrarDeudoresDialog(
-            cuenta_service=self.cuenta_service,
-            precio_menu=self.precio_menu,
-            precio_taper=self.precio_taper,
-            parent=self,
-        )
-        if dlg.exec() and dlg.pagos_registrados > 0:
-            ToastManager.show_success(
-                f"Se compensaron {dlg.pagos_registrados} deuda(s) con tickets/tapers.",
-                self,
-            )
-            self.cargar_datos()
-            self.cobranza_actualizada.emit()
 
     def _on_registrar_pago(self):
         if not AccessController(db=self.cuenta_service.repo.db).ensure_write_access(
@@ -725,7 +757,7 @@ class CobranzasPanel(QWidget):
         dlg = MotivoDialog(
             titulo=f"⛔ Anular {mov.tipo_movimiento} #{mov.id}",
             descripcion=(
-                f"¿Anular {mov.tipo_movimiento} de {mov.cantidad_tickets} ticket(s) (S/ {mov.monto_total:.2f}) "
+                f"¿Anular {mov.tipo_movimiento} de {mov.cantidad_tickets} ticket(s) / {getattr(mov, 'cantidad_tapers', 0)} taper(s) "
                 f"para {self.selected_policia.apellidos}, {self.selected_policia.nombres}?\n\n"
                 "El movimiento dejará de sumar al saldo, pero permanecerá visible en el Historial y en Auditoría."
             ),

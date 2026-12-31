@@ -83,7 +83,7 @@ class CuentaTicketService:
         policia_id: int,
         fecha: str,
         cantidad_tickets: int,
-        monto_total: float,
+        monto_total: float = 0.0,
         medio_pago: str = "TICKETS",
         observacion: Optional[str] = None,
         usuario: str = "USUARIO",
@@ -99,7 +99,7 @@ class CuentaTicketService:
         if not policia:
             return False, "El policía seleccionado no existe.", None
 
-        medio_norm = (medio_pago or "TICKETS").strip().upper() or "TICKETS"
+        medio_norm = "TICKETS"
         precio_unitario = round(monto_total / cant_tk, 2) if cant_tk > 0 else 12.0
 
         mov = MovimientoTicket(
@@ -131,12 +131,12 @@ class CuentaTicketService:
             datos_nuevos={
                 "policia_id": policia_id, "fecha": fecha, "tipo": "PAGO",
                 "cantidad_tickets": cant_tk, "cantidad_tapers": cant_tap,
-                "monto_total": monto_total, "medio_pago": medio_pago, "observacion": observacion
+                "monto_total": monto_total, "medio_pago": medio_norm, "observacion": observacion
             },
-            detalles=f"Policía: {policia.apellidos}, {policia.nombres} ({policia.codigo}) PAGÓ {resumen_items} (S/ {monto_total:.2f}) vía {medio_pago}.",
+            detalles=f"Policía: {policia.apellidos}, {policia.nombres} ({policia.codigo}) PAGÓ/COMPENSÓ {resumen_items} vía {medio_norm}.",
             usuario=usuario
         )
-        return True, f"Pago de {resumen_items} (S/ {monto_total:.2f}) registrado con éxito.", mov_id
+        return True, f"Pago de {resumen_items} compensado con éxito.", mov_id
 
     def eliminar_movimiento(self, mov_id: int, usuario: str = "USUARIO", rol: str = "ADMINISTRADOR", motivo: Optional[str] = None) -> Tuple[bool, str]:
         mov = self.repo.get_by_id(mov_id)
@@ -203,7 +203,7 @@ class CuentaTicketService:
             else:
                 monto_calc = round(monto_total, 2)
             precio_eff = round(monto_calc / cant_tk, 2) if cant_tk > 0 else precio_unitario
-            medio_eff = medio_pago or mov_actual.medio_pago or "EFECTIVO"
+            medio_eff = "TICKETS"
 
         motivo_final = (motivo or "").strip() or "Corrección administrativa"
 
@@ -399,6 +399,8 @@ class CuentaTicketService:
                 rem_tap = max(0, cant_tap - used_tap)
                 pagado_tk_rem = max(0, pagado_tk_rem - used_tk)
                 pagado_tap_rem = max(0, pagado_tap_rem - used_tap)
+                if rem_tk <= 0 and rem_tap <= 0:
+                    continue
 
                 tot_items = cant + cant_tap
                 rem_items = rem_tk + rem_tap

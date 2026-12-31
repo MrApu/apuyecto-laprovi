@@ -94,8 +94,9 @@ class FinancieroService:
                 "codigo": m.policia_codigo or "",
                 "nombre": m.policia_nombre_completo,
                 "tickets": m.cantidad_tickets,
+                "tapers": getattr(m, "cantidad_tapers", 0) or 0,
                 "monto": m.monto_total,
-                "medio": m.medio_pago or "EFECTIVO",
+                "medio": "TICKETS",
                 "obs": m.observacion or ""
             })
 

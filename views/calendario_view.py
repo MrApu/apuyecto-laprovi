@@ -184,7 +184,7 @@ class FloatingTicketHoverPopup(QFrame):
                     sub_parts.append(f"{dtk} tk")
                 if dtap > 0:
                     sub_parts.append(f"{dtap} tap")
-                items_txt.append(f"{d['nombre']} ({' + '.join(sub_parts) or '0'} - S/{d['monto']:.0f})")
+                items_txt.append(f"{d['nombre']} ({' + '.join(sub_parts) or '0'})")
             txt_deb = ", ".join(items_txt)
             if len(deben_dia) > 5:
                 txt_deb += f" y {len(deben_dia) - 5} más..."
@@ -195,11 +195,23 @@ class FloatingTicketHoverPopup(QFrame):
 
         if pagaron_dia:
             tot_tk_pag = sum(int(p.get("tickets", 0) or 0) for p in pagaron_dia)
+            tot_tap_pag = sum(int(p.get("tapers", 0) or 0) for p in pagaron_dia)
             pol_pag_cnt = len({p.get("policia_id") for p in pagaron_dia if p.get("policia_id") is not None}) or len(pagaron_dia)
-            txt_pag = ", ".join([f"{p['nombre']} ({p['tickets']} tk)" for p in pagaron_dia[:5]])
+            pag_parts = []
+            for p in pagaron_dia[:5]:
+                ptk = int(p.get("tickets", 0) or 0)
+                ptap = int(p.get("tapers", 0) or 0)
+                sub_p = []
+                if ptk > 0:
+                    sub_p.append(f"{ptk} tk")
+                if ptap > 0:
+                    sub_p.append(f"{ptap} tap")
+                pag_parts.append(f"{p['nombre']} ({' + '.join(sub_p) or '0'})")
+            txt_pag = ", ".join(pag_parts)
             if len(pagaron_dia) > 5:
                 txt_pag += f" y {len(pagaron_dia) - 5} más..."
-            self.lbl_pagaron_dia.setText(f"  🎫 Compensaron con tickets este día ({tot_tk_pag} tk / {pol_pag_cnt} pol.): {txt_pag}")
+            tap_pag_sum = f" + {tot_tap_pag} tap" if tot_tap_pag > 0 else ""
+            self.lbl_pagaron_dia.setText(f"  🎫 Compensaron con tickets este día ({tot_tk_pag} tk{tap_pag_sum} / {pol_pag_cnt} pol.): {txt_pag}")
         else:
             self.lbl_pagaron_dia.setText("  🎫 Compensaron con tickets este día: Ninguno")
 
@@ -500,6 +512,7 @@ class CalendarioView(QWidget):
     - Botón permanente '📜 Historial Debe / Pagó' (inmutable, no se puede borrar).
     """
     datos_actualizados = Signal()
+    imprimir_cobranzas_solicitado = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -804,6 +817,7 @@ class CalendarioView(QWidget):
 
         self.cobranzas_panel = CobranzasPanel(cuenta_service=self.cuenta_service, parent=self)
         self.cobranzas_panel.cobranza_actualizada.connect(self._on_cobranza_actualizada)
+        self.cobranzas_panel.imprimir_cobranzas_solicitado.connect(self.imprimir_cobranzas_solicitado.emit)
         self.stack.addWidget(self.cobranzas_panel)
 
         self.control_tapers_panel = ControlTapersView(service=self.taper_service, parent=self, embedded=True)
@@ -1145,8 +1159,9 @@ class CalendarioView(QWidget):
                 "policia_id": p.policia_id,
                 "nombre": p.policia_nombre_completo,
                 "tickets": p.cantidad_tickets,
+                "tapers": getattr(p, "cantidad_tapers", 0) or 0,
                 "monto": p.monto_total,
-                "medio": p.medio_pago or "EFECTIVO"
+                "medio": "TICKETS"
             })
 
         # 1. Update KPI Summary
@@ -1383,17 +1398,23 @@ class CalendarioView(QWidget):
 
         txt_pagaron = "Ninguno registrado"
         if pagaron:
-            txt_pagaron = "\n".join(
-                f"    • {p.get('nombre', 'Policía')}: {p.get('tickets', 0)} tk (S/ {p.get('monto', 0):.2f}) [{p.get('medio', 'EFECTIVO')}]"
-                for p in pagaron
-            )
+            pag_lineas = []
+            for p in pagaron:
+                ptk = int(p.get("tickets", 0) or 0)
+                ptap = int(p.get("tapers", 0) or 0)
+                q_p = " + ".join(([f"{ptk} tk"] if ptk > 0 else []) + ([f"{ptap} tap"] if ptap > 0 else [])) or "0"
+                pag_lineas.append(f"    • {p.get('nombre', 'Policía')}: {q_p} [TICKETS]")
+            txt_pagaron = "\n".join(pag_lineas)
 
         txt_deben = "Ninguno pendiente"
         if deben:
-            txt_deben = "\n".join(
-                f"    • {d.get('nombre', 'Policía')}: {d.get('tickets', 0)} tk (S/ {d.get('monto', 0):.2f})"
-                for d in deben
-            )
+            deb_lineas = []
+            for d in deben:
+                dtk = int(d.get("tickets", 0) or 0)
+                dtap = int(d.get("tapers", 0) or 0)
+                q_d = " + ".join(([f"{dtk} tk"] if dtk > 0 else []) + ([f"{dtap} tap"] if dtap > 0 else [])) or "0"
+                deb_lineas.append(f"    • {d.get('nombre', 'Policía')}: {q_d}")
+            txt_deben = "\n".join(deb_lineas)
 
         lineas = [
             f"🎫 *REPORTE DIARIO TICKETS, VALES Y TAPERS — {sede.upper()}*",
@@ -1713,6 +1734,7 @@ class CalendarioView(QWidget):
 
     def _abrir_historial_cobranzas(self):
         dlg = HistorialCobranzasDialog(cuenta_service=self.cuenta_service, parent=self)
+        dlg.cobranza_actualizada.connect(self._on_cobranza_actualizada)
         dlg.exec()
 
     def _abrir_siguiente_dia(self, fecha_actual_str: str):

@@ -70,7 +70,8 @@ class RegistrarDeudaTicketDialog(QDialog):
         saldo_tap = getattr(self.policia, "saldo_tapers_debe", 0)
         lbl_saldo = QLabel(
             f"Deuda actual acumulada: <b style='color:#EF4444;'>{self.policia.saldo_tickets_debe} tickets"
-            f" · <span style='color:#FBBF24;'>{saldo_tap} tapers</span> (S/ {self.policia.saldo_monto_debe:.2f})</b>"
+            f" · <span style='color:#FBBF24;'>{saldo_tap} tapers</span></b> "
+            "<span style='color:#A1A1AA; font-size:11px;'>(Solo Tickets/Tapers — sin dinero)</span>"
         )
         lbl_saldo.setWordWrap(True)
         
@@ -125,28 +126,28 @@ class RegistrarDeudaTicketDialog(QDialog):
         quick_row.addStretch()
         layout.addLayout(quick_row)
 
-        # Precio unitario y Monto
-        row_m = QHBoxLayout()
-        col_p = QVBoxLayout()
-        col_p.addWidget(QLabel("Precio Unitario (S/):"))
+        # Campos internos ocultos (la deuda es exclusivamente en Tickets y Tapers, sin dinero en caja)
+        lbl_precio = QLabel("Precio Unitario (S/):")
+        lbl_precio.hide()
         self.spn_precio = QDoubleSpinBox()
         self.spn_precio.setRange(0.0, 999.0)
         self.spn_precio.setValue(self.precio_defecto)
         self.spn_precio.setPrefix("S/ ")
         self.spn_precio.valueChanged.connect(self._recalc_monto)
-        col_p.addWidget(self.spn_precio)
-        row_m.addLayout(col_p)
+        self.spn_precio.hide()
 
-        col_tot = QVBoxLayout()
-        col_tot.addWidget(QLabel("Total Deuda (S/):"))
+        lbl_tot_p = QLabel("Total Deuda (S/):")
+        lbl_tot_p.hide()
         self.spn_total = QDoubleSpinBox()
         self.spn_total.setRange(0.0, 999999.0)
         self.spn_total.setValue(round(self.tickets_inicial * self.precio_defecto + self.tapers_inicial * self.precio_taper_defecto, 2))
         self.spn_total.setPrefix("S/ ")
-        col_tot.addWidget(self.spn_total)
-        row_m.addLayout(col_tot)
+        self.spn_total.hide()
 
-        layout.addLayout(row_m)
+        lbl_info_solo = QLabel("ℹ️ La deuda y su cancelación son exclusivamente en Tickets y/o Tapers (no afecta dinero entregado).")
+        lbl_info_solo.setWordWrap(True)
+        lbl_info_solo.setStyleSheet("color: #A1A1AA; font-size: 11px; background-color: #18181B; padding: 6px 10px; border-radius: 5px;")
+        layout.addWidget(lbl_info_solo)
 
         # Observación
         lbl_obs = QLabel("Concepto / Observación (opcional):")

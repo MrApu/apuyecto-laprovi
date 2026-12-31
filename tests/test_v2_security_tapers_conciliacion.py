@@ -395,10 +395,14 @@ def test_tapers_delivery_y_conciliacion_operativa():
     assert rm["egresos_efectivo_total"] == 175.0
     assert rm["caja_efectivo_esperada"] == 505.0
 
-    # Yape: Ventas (300) + Cobro tickets Yape (12) + Tapers Yape (120) = 432 ingresados; Egresos YP: 0 => Esperado 432
-    assert rm["ingresos_yape_total"] == 432.0
+    # Cobros de tickets/tapers policiales NO afectan el dinero entregado (siempre 0 en efectivo/yape)
+    assert rm["cobros_tickets_efectivo"] == 0.0
+    assert rm["cobros_tickets_yape"] == 0.0
+
+    # Yape: Ventas (300) + Tapers Yape (120) = 420 ingresados; Egresos YP: 0 => Esperado 420
+    assert rm["ingresos_yape_total"] == 420.0
     assert rm["egresos_yape_total"] == 0.0
-    assert rm["caja_yape_esperada"] == 432.0
+    assert rm["caja_yape_esperada"] == 420.0
 
     # Tickets y deudas pendientes activas (4 debe - 1 pago = 3 pendientes)
     assert rt["tickets_calendario"] == 6

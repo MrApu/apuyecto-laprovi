@@ -1,8 +1,8 @@
 import ctypes
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Callable, List, Optional, Tuple, Any
+from typing import Callable, Dict, List, Optional, Tuple, Any
 
 from models.vale_impreso import ValeImpreso
 
@@ -51,6 +51,27 @@ DEFAULT_TICKET_TEMPLATE = (
     "{SEPARADOR}"
 )
 
+DEFAULT_COBRANZA_FONT_FAMILY = "Arial"
+DEFAULT_COBRANZA_FONT_SIZE = 10
+DEFAULT_COBRANZA_FONT_BOLD = True
+DEFAULT_COBRANZA_TITLE_ALIGN = "LEFT"
+DEFAULT_COBRANZA_MARGIN_TOP_MM = 2.0
+DEFAULT_COBRANZA_TEMPLATE = (
+    "COBRANZAS PENDIENTES\n"
+    "Sede: {SEDE}\n"
+    "{FILTRO_FECHA}\n"
+    "Emision: {FECHA_EMISION}\n"
+    "{SEPARADOR}\n"
+    "DEUDORES (TICKETS / TAPERS):\n"
+    "{LISTA_DEUDORES}\n"
+    "{SEPARADOR}\n"
+    "Deudores: {TOTAL_DEUDORES}\n"
+    "Tickets Debe: {TOTAL_TICKETS}\n"
+    "Tapers Debe: {TOTAL_TAPERS}\n"
+    "(No afecta dinero entregado)\n"
+    "{SEPARADOR}"
+)
+
 DRIVER_RAW_ESCPOS = "RAW_ESCPOS"
 DRIVER_WINDOWS_GDI = "DRIVER_GDI"
 
@@ -94,6 +115,19 @@ class ThermalPrinterConfig:
     title_align: str = DEFAULT_TITLE_ALIGN
     margin_top_mm: float = DEFAULT_MARGIN_TOP_MM
     template_text: str = DEFAULT_TICKET_TEMPLATE
+
+
+@dataclass
+class CobranzaPrintData:
+    """Datos para imprimir lista de deudores activos de cobranzas (Tickets y Tapers) en 80mm."""
+    sede: str = "LA PROVINCIAL RESTAURANTE"
+    filtro_fecha_label: str = "Todas las fechas pendientes"
+    fecha_emision: str = ""
+    hora_emision: str = ""
+    items: List[Dict[str, Any]] = field(default_factory=list)
+    mostrar_fecha_fila: bool = True
+    mostrar_tapers: bool = True
+    mostrar_codigo: bool = False
 
 
 def normalizar_texto_impresion(texto: str) -> str:
@@ -206,17 +240,107 @@ def construir_lineas_ticket(
     return resultado
 
 
-def formatear_ticket_texto(
-    vale: ValeImpreso,
+def _formatear_fecha_corta_corto(fecha_iso: str) -> str:
+    txt = (fecha_iso or "").strip()
+    if len(txt) == 10 and txt[4] == "-" and txt[7] == "-":
+        return f"{txt[8:10]}/{txt[5:7]}"
+    return txt
+
+
+def construir_lineas_cobranza(
+    data: CobranzaPrintData,
+    sep_eq: str,
+    sep_dash: str,
+    template_text: Optional[str] = None,
+) -> List[str]:
+    """Construye línea a línea el ticket de deudores pendientes (solo quienes deben tickets y/o tapers)."""
+    plantilla = template_text if (template_text is not None and str(template_text).strip()) else DEFAULT_COBRANZA_TEMPLATE
+    ahora = datetime.now()
+    f_emi = data.fecha_emision or ahora.strftime("%Y-%m-%d")
+    h_emi = data.hora_emision or ahora.strftime("%H:%M")
+    fecha_impresion = formatear_fecha_hora_comanda(f_emi, h_emi)
+
+    activos = [
+        it for it in (data.items or [])
+        if int(it.get("tickets", 0) or 0) > 0 or int(it.get("tapers", 0) or 0) > 0
+    ]
+
+    filas_deudores: List[str] = []
+    tot_tk = 0
+    tot_tap = 0
+    deudor_keys = set()
+
+    for it in activos:
+        tk = max(0, int(it.get("tickets", 0) or 0))
+        tap = max(0, int(it.get("tapers", 0) or 0))
+        tot_tk += tk
+        tot_tap += tap
+        deudor_keys.add(it.get("policia_id") if it.get("policia_id") is not None else it.get("nombre", ""))
+
+        nombre = normalizar_texto_impresion(str(it.get("nombre") or "POLICIA")).upper() or "POLICIA"
+        cod = normalizar_texto_impresion(str(it.get("codigo") or "")).upper()
+        f_txt = _formatear_fecha_corta_corto(str(it.get("fecha") or ""))
+
+        partes_qty = []
+        if tk > 0:
+            partes_qty.append(f"{tk} tk")
+        if tap > 0 and (data.mostrar_tapers or tk == 0):
+            partes_qty.append(f"{tap} tap")
+        qty_str = " + ".join(partes_qty) if partes_qty else "0"
+
+        prefijos = []
+        if data.mostrar_fecha_fila and f_txt:
+            prefijos.append(f"[{f_txt}]")
+        if data.mostrar_codigo and cod and cod != "-":
+            prefijos.append(cod)
+        pref_str = f"{' '.join(prefijos)} " if prefijos else ""
+        filas_deudores.append(f"- {pref_str}{nombre}: {qty_str}")
+
+    if not filas_deudores:
+        filas_deudores = ["  (Sin deudores pendientes)"]
+
+    reemplazos = {
+        "{SEDE}": normalizar_texto_impresion(data.sede or "LA PROVINCIAL RESTAURANTE").upper(),
+        "{sede}": normalizar_texto_impresion(data.sede or "LA PROVINCIAL RESTAURANTE").upper(),
+        "{FILTRO_FECHA}": normalizar_texto_impresion(data.filtro_fecha_label or "Todas las fechas pendientes"),
+        "{filtro_fecha}": normalizar_texto_impresion(data.filtro_fecha_label or "Todas las fechas pendientes"),
+        "{FECHA_EMISION}": fecha_impresion,
+        "{fecha_emision}": fecha_impresion,
+        "{TOTAL_DEUDORES}": str(len(deudor_keys)),
+        "{total_deudores}": str(len(deudor_keys)),
+        "{TOTAL_TICKETS}": str(tot_tk),
+        "{total_tickets}": str(tot_tk),
+        "{TOTAL_TAPERS}": str(tot_tap),
+        "{total_tapers}": str(tot_tap),
+        "{SEPARADOR}": sep_eq,
+        "{separador}": sep_eq,
+        "{SEPARADOR_GUION}": sep_dash,
+        "{separador_guion}": sep_dash,
+    }
+
+    resultado: List[str] = []
+    for raw_ln in str(plantilla).splitlines():
+        if "{LISTA_DEUDORES}" in raw_ln or "{lista_deudores}" in raw_ln:
+            resultado.extend(filas_deudores)
+            continue
+        ln = raw_ln
+        for k, v in reemplazos.items():
+            if k in ln:
+                ln = ln.replace(k, v)
+        resultado.append(ln.rstrip())
+    return resultado
+
+
+def _formatear_desde_lineas(
+    line_factory: Callable[[str, str], List[str]],
     width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS,
     config: Optional[ThermalPrinterConfig] = None,
 ) -> List[str]:
-    """Genera las líneas del ticket respetando plantilla editable y alineación del encabezado."""
     cfg = config or ThermalPrinterConfig(width_chars=width_chars)
     w = max(32, min(64, int(cfg.width_chars or width_chars or DEFAULT_PRINTER_WIDTH_CHARS)))
     sep_eq = "=" * w
     sep_dash = "-" * w
-    raw_lines = construir_lineas_ticket(vale, sep_eq=sep_eq, sep_dash=sep_dash, template_text=cfg.template_text)
+    raw_lines = line_factory(sep_eq, sep_dash)
     align = (cfg.title_align or DEFAULT_TITLE_ALIGN).upper()
 
     out: List[str] = []
@@ -236,16 +360,43 @@ def formatear_ticket_texto(
     return out
 
 
-def generar_escpos_ticket(
+def formatear_ticket_texto(
     vale: ValeImpreso,
+    width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS,
+    config: Optional[ThermalPrinterConfig] = None,
+) -> List[str]:
+    """Genera las líneas del ticket respetando plantilla editable y alineación del encabezado."""
+    cfg = config or ThermalPrinterConfig(width_chars=width_chars)
+    return _formatear_desde_lineas(
+        lambda se, sd: construir_lineas_ticket(vale, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        width_chars=width_chars,
+        config=cfg,
+    )
+
+
+def formatear_cobranza_texto(
+    data: CobranzaPrintData,
+    width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS,
+    config: Optional[ThermalPrinterConfig] = None,
+) -> List[str]:
+    """Genera las líneas del ticket de cobranzas respetando plantilla editable y alineación."""
+    cfg = config or ThermalPrinterConfig(width_chars=width_chars, template_text=DEFAULT_COBRANZA_TEMPLATE)
+    return _formatear_desde_lineas(
+        lambda se, sd: construir_lineas_cobranza(data, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        width_chars=width_chars,
+        config=cfg,
+    )
+
+
+def _generar_escpos_desde_lineas(
+    line_factory: Callable[[str, str], List[str]],
     config: Optional[ThermalPrinterConfig] = None,
 ) -> bytes:
-    """Construye el payload ESC/POS completo (init + plantilla editable + auto-corte) para 1 vale individual."""
     cfg = config or ThermalPrinterConfig()
     w = max(32, min(64, int(cfg.width_chars or DEFAULT_PRINTER_WIDTH_CHARS)))
     sep_eq = "=" * w
     sep_dash = "-" * w
-    lineas = construir_lineas_ticket(vale, sep_eq=sep_eq, sep_dash=sep_dash, template_text=cfg.template_text)
+    lineas = line_factory(sep_eq, sep_dash)
     align = (cfg.title_align or DEFAULT_TITLE_ALIGN).upper()
 
     align_cmd = ESC_ALIGN_LEFT
@@ -276,6 +427,30 @@ def generar_escpos_ticket(
         chunks.append(GS_CUT_PARTIAL_FEED)
 
     return b"".join(chunks)
+
+
+def generar_escpos_ticket(
+    vale: ValeImpreso,
+    config: Optional[ThermalPrinterConfig] = None,
+) -> bytes:
+    """Construye el payload ESC/POS completo (init + plantilla editable + auto-corte) para 1 vale individual."""
+    cfg = config or ThermalPrinterConfig()
+    return _generar_escpos_desde_lineas(
+        lambda se, sd: construir_lineas_ticket(vale, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        config=cfg,
+    )
+
+
+def generar_escpos_cobranza(
+    data: CobranzaPrintData,
+    config: Optional[ThermalPrinterConfig] = None,
+) -> bytes:
+    """Construye el payload ESC/POS completo para el reporte de deudores de cobranzas."""
+    cfg = config or ThermalPrinterConfig(template_text=DEFAULT_COBRANZA_TEMPLATE)
+    return _generar_escpos_desde_lineas(
+        lambda se, sd: construir_lineas_cobranza(data, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        config=cfg,
+    )
 
 
 def _es_impresora_virtual_nombre(nombre: str) -> bool:
@@ -571,18 +746,17 @@ def _wrap_text_lines(text: str, fm, max_width: float) -> List[str]:
     return lines or [text]
 
 
-def renderizar_ticket_en_painter(
+def _renderizar_lineas_en_painter(
     painter,
     printable_width_px: float,
-    vale: ValeImpreso,
+    line_factory: Callable[[str, str], List[str]],
     config: Optional[ThermalPrinterConfig] = None,
     origin_x: float = 0.0,
     origin_y: float = 0.0,
     for_printer: bool = False,
 ) -> float:
     """
-    Renderiza un vale policial editable en negro sólido y fiel 1:1 entre Vista Previa e Impresora 80mm.
-    Respeta plantilla libre, alineación de título (izquierda por defecto para sello), fuente, tamaño y negrita.
+    Motor común de dibujo en negro sólido 1:1 entre Vista Previa e Impresora 80mm.
     """
     import re
     from PySide6.QtCore import Qt, QRectF
@@ -607,12 +781,7 @@ def renderizar_ticket_en_painter(
         sep_eq = "=" * max(12, int(w / eq_w))
         sep_dash = "-" * max(12, int(w / dash_w))
 
-        lineas = construir_lineas_ticket(
-            vale,
-            sep_eq=sep_eq,
-            sep_dash=sep_dash,
-            template_text=cfg.template_text,
-        )
+        lineas = line_factory(sep_eq, sep_dash)
 
         align_mode = (cfg.title_align or DEFAULT_TITLE_ALIGN).upper()
         title_flag = Qt.AlignmentFlag.AlignLeft
@@ -689,13 +858,56 @@ def renderizar_ticket_en_painter(
         painter.restore()
 
 
-def medir_altura_ticket_px(
+def renderizar_ticket_en_painter(
+    painter,
     printable_width_px: float,
     vale: ValeImpreso,
     config: Optional[ThermalPrinterConfig] = None,
+    origin_x: float = 0.0,
+    origin_y: float = 0.0,
+    for_printer: bool = False,
+) -> float:
+    """Renderiza un vale policial editable en negro sólido y fiel 1:1 entre Vista Previa e Impresora 80mm."""
+    cfg = config or ThermalPrinterConfig()
+    return _renderizar_lineas_en_painter(
+        painter,
+        printable_width_px=printable_width_px,
+        line_factory=lambda se, sd: construir_lineas_ticket(vale, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        config=cfg,
+        origin_x=origin_x,
+        origin_y=origin_y,
+        for_printer=for_printer,
+    )
+
+
+def renderizar_cobranza_en_painter(
+    painter,
+    printable_width_px: float,
+    data: CobranzaPrintData,
+    config: Optional[ThermalPrinterConfig] = None,
+    origin_x: float = 0.0,
+    origin_y: float = 0.0,
+    for_printer: bool = False,
+) -> float:
+    """Renderiza la lista de deudores de cobranzas en negro sólido y fiel 1:1 entre Vista Previa e Impresora 80mm."""
+    cfg = config or ThermalPrinterConfig(template_text=DEFAULT_COBRANZA_TEMPLATE)
+    return _renderizar_lineas_en_painter(
+        painter,
+        printable_width_px=printable_width_px,
+        line_factory=lambda se, sd: construir_lineas_cobranza(data, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        config=cfg,
+        origin_x=origin_x,
+        origin_y=origin_y,
+        for_printer=for_printer,
+    )
+
+
+def _medir_altura_lineas_px(
+    printable_width_px: float,
+    line_factory: Callable[[str, str], List[str]],
+    config: Optional[ThermalPrinterConfig] = None,
     dpi_ref: int = 96,
 ) -> float:
-    """Calcula el alto requerido del ticket sin dibujar sobre impresora."""
     from PySide6.QtGui import QImage, QPainter
 
     img = QImage(16, 16, QImage.Format.Format_ARGB32)
@@ -703,10 +915,10 @@ def medir_altura_ticket_px(
     img.setDotsPerMeterY(int(dpi_ref / 0.0254))
     painter = QPainter(img)
     try:
-        return renderizar_ticket_en_painter(
+        return _renderizar_lineas_en_painter(
             painter,
             printable_width_px=printable_width_px,
-            vale=vale,
+            line_factory=line_factory,
             config=config,
             origin_x=0.0,
             origin_y=0.0,
@@ -716,17 +928,46 @@ def medir_altura_ticket_px(
         painter.end()
 
 
-def imprimir_ticket_gdi_windows(
-    printer_name: str,
+def medir_altura_ticket_px(
+    printable_width_px: float,
     vale: ValeImpreso,
+    config: Optional[ThermalPrinterConfig] = None,
+    dpi_ref: int = 96,
+) -> float:
+    """Calcula el alto requerido del ticket sin dibujar sobre impresora."""
+    cfg = config or ThermalPrinterConfig()
+    return _medir_altura_lineas_px(
+        printable_width_px,
+        line_factory=lambda se, sd: construir_lineas_ticket(vale, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        config=cfg,
+        dpi_ref=dpi_ref,
+    )
+
+
+def medir_altura_cobranza_px(
+    printable_width_px: float,
+    data: CobranzaPrintData,
+    config: Optional[ThermalPrinterConfig] = None,
+    dpi_ref: int = 96,
+) -> float:
+    """Calcula el alto requerido del reporte de cobranzas sin dibujar sobre impresora."""
+    cfg = config or ThermalPrinterConfig(template_text=DEFAULT_COBRANZA_TEMPLATE)
+    return _medir_altura_lineas_px(
+        printable_width_px,
+        line_factory=lambda se, sd: construir_lineas_cobranza(data, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        config=cfg,
+        dpi_ref=dpi_ref,
+    )
+
+
+def _imprimir_lineas_gdi_windows(
+    printer_name: str,
+    doc_title: str,
+    line_factory: Callable[[str, str], List[str]],
     width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS,
     paper_width_mm: float = DEFAULT_PAPER_WIDTH_MM,
     config: Optional[ThermalPrinterConfig] = None,
 ) -> Tuple[bool, str]:
-    """
-    Envía 1 vale como trabajo individual en negro sólido mediante Driver Windows (QPrinter 80mm).
-    Usa exactamente la fuente, tamaño y negrita configurados y separa cada vale para autocorte.
-    """
     try:
         from PySide6.QtCore import QSizeF, QMarginsF
         from PySide6.QtGui import QPainter, QPageLayout, QPageSize
@@ -740,7 +981,7 @@ def imprimir_ticket_gdi_windows(
     if not printer.isValid():
         return False, f"La impresora '{printer_name}' no es válida o no está disponible."
 
-    printer.setDocName(f"La Provincial - {vale.codigo}")
+    printer.setDocName(doc_title)
 
     w_mm = float(cfg.paper_width_mm or paper_width_mm or 80.0)
     margin_lr_mm = 4.0
@@ -748,11 +989,10 @@ def imprimir_ticket_gdi_windows(
     margin_bot_mm = DEFAULT_MARGIN_BOTTOM_MM
     printable_mm = max(50.0, w_mm - (margin_lr_mm * 2.0))
 
-    # Estimar altura precisa para papel continuo 80mm según la plantilla y tamaño de letra
     dpi_y = max(96, int(printer.logicalDpiY() or 203))
     dpi_x = max(96, int(printer.logicalDpiX() or 203))
     printable_px_est = (printable_mm / 25.4) * dpi_x
-    content_h_px = medir_altura_ticket_px(printable_px_est, vale, config=cfg, dpi_ref=dpi_y)
+    content_h_px = _medir_altura_lineas_px(printable_px_est, line_factory=line_factory, config=cfg, dpi_ref=dpi_y)
     page_h_mm = max(42.0, (content_h_px / dpi_y) * 25.4 + margin_top_mm + margin_bot_mm + 2.0)
 
     page_size = QPageSize(QSizeF(w_mm, page_h_mm), QPageSize.Unit.Millimeter, "Ticket80mm")
@@ -769,10 +1009,10 @@ def imprimir_ticket_gdi_windows(
     try:
         paint_rect = printer.pageLayout().paintRectPixels(dpi_x)
         printable_w = float(paint_rect.width() or printable_px_est)
-        renderizar_ticket_en_painter(
+        _renderizar_lineas_en_painter(
             painter,
             printable_width_px=printable_w,
-            vale=vale,
+            line_factory=line_factory,
             config=cfg,
             origin_x=0.0,
             origin_y=0.0,
@@ -782,6 +1022,47 @@ def imprimir_ticket_gdi_windows(
         painter.end()
 
     return True, f"Impreso en negro sólido vía Windows ({printer_name})"
+
+
+def imprimir_ticket_gdi_windows(
+    printer_name: str,
+    vale: ValeImpreso,
+    width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS,
+    paper_width_mm: float = DEFAULT_PAPER_WIDTH_MM,
+    config: Optional[ThermalPrinterConfig] = None,
+) -> Tuple[bool, str]:
+    """
+    Envía 1 vale como trabajo individual en negro sólido mediante Driver Windows (QPrinter 80mm).
+    Usa exactamente la fuente, tamaño y negrita configurados y separa cada vale para autocorte.
+    """
+    cfg = config or ThermalPrinterConfig(width_chars=width_chars, paper_width_mm=paper_width_mm)
+    return _imprimir_lineas_gdi_windows(
+        printer_name=printer_name,
+        doc_title=f"La Provincial - {vale.codigo}",
+        line_factory=lambda se, sd: construir_lineas_ticket(vale, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        width_chars=width_chars,
+        paper_width_mm=paper_width_mm,
+        config=cfg,
+    )
+
+
+def imprimir_cobranza_gdi_windows(
+    printer_name: str,
+    data: CobranzaPrintData,
+    width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS,
+    paper_width_mm: float = DEFAULT_PAPER_WIDTH_MM,
+    config: Optional[ThermalPrinterConfig] = None,
+) -> Tuple[bool, str]:
+    """Envía el reporte de deudores de cobranzas 80mm en negro sólido vía Driver Windows."""
+    cfg = config or ThermalPrinterConfig(width_chars=width_chars, paper_width_mm=paper_width_mm, template_text=DEFAULT_COBRANZA_TEMPLATE)
+    return _imprimir_lineas_gdi_windows(
+        printer_name=printer_name,
+        doc_title="La Provincial - Cobranzas Pendientes",
+        line_factory=lambda se, sd: construir_lineas_cobranza(data, sep_eq=se, sep_dash=sd, template_text=cfg.template_text),
+        width_chars=width_chars,
+        paper_width_mm=paper_width_mm,
+        config=cfg,
+    )
 
 
 class ThermalPrinterService:
@@ -813,8 +1094,77 @@ class ThermalPrinterService:
         return "\n".join(formatear_ticket_texto(vale, width_chars=width_chars, config=config))
 
     @staticmethod
+    def preview_cobranza_texto(data: CobranzaPrintData, width_chars: int = DEFAULT_PRINTER_WIDTH_CHARS, config: Optional[ThermalPrinterConfig] = None) -> str:
+        return "\n".join(formatear_cobranza_texto(data, width_chars=width_chars, config=config))
+
+    @staticmethod
     def build_escpos_payload(vale: ValeImpreso, config: Optional[ThermalPrinterConfig] = None) -> bytes:
         return generar_escpos_ticket(vale, config=config)
+
+    @staticmethod
+    def build_escpos_cobranza_payload(data: CobranzaPrintData, config: Optional[ThermalPrinterConfig] = None) -> bytes:
+        return generar_escpos_cobranza(data, config=config)
+
+    def imprimir_cobranza(
+        self,
+        data: CobranzaPrintData,
+        config: Optional[ThermalPrinterConfig] = None,
+    ) -> Tuple[bool, str]:
+        """Imprime el ticket de cobranzas pendientes (solo deudores actuales) con auto-corte."""
+        activos = [
+            it for it in (data.items or [])
+            if int(it.get("tickets", 0) or 0) > 0 or int(it.get("tapers", 0) or 0) > 0
+        ]
+        if not activos:
+            return False, "No hay deudores pendientes para imprimir con el filtro actual."
+
+        cfg = config or ThermalPrinterConfig(template_text=DEFAULT_COBRANZA_TEMPLATE)
+        printer_name, _, _ = resolver_impresora_objetivo(cfg.printer_name)
+        if not printer_name:
+            return (
+                False,
+                "No se detectó ninguna impresora conectada en Windows. Conecta la Xprinter 80mm por USB o selecciona una impresora.",
+            )
+
+        data_clean = CobranzaPrintData(
+            sede=data.sede,
+            filtro_fecha_label=data.filtro_fecha_label,
+            fecha_emision=data.fecha_emision,
+            hora_emision=data.hora_emision,
+            items=activos,
+            mostrar_fecha_fila=data.mostrar_fecha_fila,
+            mostrar_tapers=data.mostrar_tapers,
+            mostrar_codigo=data.mostrar_codigo,
+        )
+        doc_title = "La Provincial - Cobranzas Pendientes"
+        usar_gdi_auto = (
+            (cfg.driver_mode == DRIVER_WINDOWS_GDI and not self._has_custom_raw_sender)
+            or _es_impresora_virtual_nombre(printer_name)
+        )
+
+        if usar_gdi_auto:
+            ok, msg = imprimir_cobranza_gdi_windows(
+                printer_name,
+                data_clean,
+                width_chars=int(cfg.width_chars or DEFAULT_PRINTER_WIDTH_CHARS),
+                paper_width_mm=float(cfg.paper_width_mm or DEFAULT_PAPER_WIDTH_MM),
+                config=cfg,
+            )
+        else:
+            payload = self.build_escpos_cobranza_payload(data_clean, cfg)
+            ok, msg = self._raw_sender(printer_name, payload, doc_title)
+            if not ok and any(k in msg.lower() for k in ("1804", "3003", "datatype")):
+                ok, msg = imprimir_cobranza_gdi_windows(
+                    printer_name,
+                    data_clean,
+                    width_chars=int(cfg.width_chars or DEFAULT_PRINTER_WIDTH_CHARS),
+                    paper_width_mm=float(cfg.paper_width_mm or DEFAULT_PAPER_WIDTH_MM),
+                    config=cfg,
+                )
+
+        if not ok:
+            return False, f"Error al imprimir reporte de cobranzas: {msg}"
+        return True, f"Reporte de cobranzas ({len(activos)} registro(s) pendientes) enviado a '{printer_name}'."
 
     def _enviar_gdi(self, printer_name: str, vale: ValeImpreso, cfg: ThermalPrinterConfig) -> Tuple[bool, str]:
         if self._has_custom_gdi_sender:

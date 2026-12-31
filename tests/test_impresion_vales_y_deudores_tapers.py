@@ -934,3 +934,191 @@ def test_cobrar_deudores_dialog_lista_y_bloqueo_calendario(isolated_db, qapp):
     dlg_td_guest.close()
     dlg_td_guest.deleteLater()
 
+
+def test_cobranza_impresion_por_fecha_refrescar_y_solo_deudores(isolated_db, qapp):
+    """
+    La pestaña Cobranzas de ImpresionValesView:
+    - Filtra por fecha específica o todas las fechas pendientes, mostrando nombres, tickets y tapers.
+    - Permite editar fuente, tamaño, negrita, toggles y plantilla con preview 80mm persistente.
+    - Con Refrescar elimina de inmediato a quien pagó e imprime únicamente a los deudores activos.
+    """
+    from PySide6.QtCore import QDate
+    from repositories.configuracion_repository import ConfiguracionRepository
+    from services.auth_service import AuthService
+    from services.thermal_printer_service import CobranzaPrintData, DRIVER_RAW_ESCPOS, formatear_cobranza_texto
+    from views.impresion_vales_view import ImpresionValesView, CFG_COBRANZA_FONT_FAMILY
+
+    p1_id, p2_id = _seed_policias(isolated_db)
+    svc = CuentaTicketService(policia_repo=PoliciaRepository(isolated_db))
+
+    ok1, _, _ = svc.registrar_deuda(
+        policia_id=p1_id, fecha="2026-12-10", cantidad_tickets=2, cantidad_tapers=1, usuario="caja1",
+    )
+    ok2, _, _ = svc.registrar_deuda(
+        policia_id=p2_id, fecha="2026-12-11", cantidad_tickets=3, cantidad_tapers=0, usuario="caja1",
+    )
+    assert ok1 and ok2
+
+    ok_auth, _, user_caja = AuthService(db=isolated_db).authenticate_pin("caja1", "2526")
+    assert ok_auth and user_caja is not None
+    AuthService.set_active_user(user_caja, isolated_db)
+
+    view = ImpresionValesView()
+    try:
+        view.tabs.setCurrentWidget(view.tab_cobranzas)
+        assert view.tbl_cob_deudores.editTriggers() == QTableWidget.NoEditTriggers
+
+        # 1) Modo fecha específica -> 2026-12-10 solo PEREZ LOPEZ (2 tk, 1 tap)
+        idx_f = view.cmb_cob_modo.findData("FECHA")
+        assert idx_f >= 0
+        view.cmb_cob_modo.setCurrentIndex(idx_f)
+        view.dt_cob_fecha.setDate(QDate(2026, 12, 10))
+        qapp.processEvents()
+
+        assert view.tbl_cob_deudores.rowCount() == 1
+        assert "PEREZ LOPEZ" in view.tbl_cob_deudores.item(0, 2).text()
+        assert view.tbl_cob_deudores.item(0, 3).text() == "2"
+        assert view.tbl_cob_deudores.item(0, 4).text() == "1"
+        assert "PEREZ LOPEZ" in view.lbl_cob_preview_paper.text()
+        assert "GOMEZ RUIZ" not in view.lbl_cob_preview_paper.text()
+
+        # 2) Todas las fechas pendientes -> ambos deudores en tabla y preview
+        idx_t = view.cmb_cob_modo.findData("TODAS")
+        assert idx_t >= 0
+        view.cmb_cob_modo.setCurrentIndex(idx_t)
+        qapp.processEvents()
+
+        assert view.tbl_cob_deudores.rowCount() == 2
+        prev_txt = view.lbl_cob_preview_paper.text()
+        assert "PEREZ LOPEZ" in prev_txt
+        assert "GOMEZ RUIZ" in prev_txt
+        assert "1 tap" in prev_txt
+
+        # 3) Configurar fuente, tamaño, plantilla y verificar preview + persistencia
+        idx_times = view.cmb_cob_font_family.findData("Times New Roman")
+        assert idx_times >= 0
+        view.cmb_cob_font_family.setCurrentIndex(idx_times)
+        view.spn_cob_font_size.setValue(12)
+        view.txt_cob_plantilla.setPlainText(
+            "COBRANZA PERSONALIZADA\n{FILTRO_FECHA}\n{LISTA_DEUDORES}\nTK:{TOTAL_TICKETS} TAP:{TOTAL_TAPERS}"
+        )
+        qapp.processEvents()
+
+        assert "COBRANZA PERSONALIZADA" in view.lbl_cob_preview_paper.text()
+        assert ConfiguracionRepository(isolated_db).get_valor(CFG_COBRANZA_FONT_FAMILY) == "Times New Roman"
+
+        # 4) Pagar p1 y presionar Refrescar -> solo queda p2 (GOMEZ RUIZ)
+        ok_p, _, _ = svc.registrar_pago(p1_id, "2026-12-11", cantidad_tickets=2, cantidad_tapers=1, monto_total=0.0, usuario="caja1")
+        assert ok_p
+        view.btn_cob_refrescar.click()
+        qapp.processEvents()
+
+        assert view.tbl_cob_deudores.rowCount() == 1
+        assert "GOMEZ RUIZ" in view.tbl_cob_deudores.item(0, 2).text()
+        assert "PEREZ LOPEZ" not in view.lbl_cob_preview_paper.text()
+
+        # 5) Imprimir lista -> envía solo deudores activos (GOMEZ RUIZ) y omite a quien pagó
+        printed_payloads = []
+        fake_sender = lambda pname, payload, doc_title: printed_payloads.append((pname, payload, doc_title)) or (True, "OK")
+        test_srv = ThermalPrinterService(raw_sender=fake_sender)
+        data_print = view._build_cobranza_print_data()
+        cfg_raw = ThermalPrinterConfig(printer_name="Generic / Text Only", driver_mode=DRIVER_RAW_ESCPOS, template_text=view.txt_cob_plantilla.toPlainText())
+        ok_imp, msg_imp = test_srv.imprimir_cobranza(data_print, config=cfg_raw)
+        assert ok_imp, msg_imp
+        assert len(printed_payloads) == 1
+        decoded = printed_payloads[0][1].decode("cp850", errors="replace")
+        assert "GOMEZ RUIZ" in decoded
+        assert "PEREZ LOPEZ" not in decoded
+
+        # 6) Si todos pagan, Refrescar deja 0 y no imprime nada
+        ok_p2, _, _ = svc.registrar_pago(p2_id, "2026-12-11", cantidad_tickets=3, cantidad_tapers=0, usuario="caja1")
+        assert ok_p2
+        view.btn_cob_refrescar.click()
+        assert view.tbl_cob_deudores.rowCount() == 0
+        ok_empty, _ = test_srv.imprimir_cobranza(view._build_cobranza_print_data(), config=cfg_raw)
+        assert ok_empty is False
+
+        # 7) Verificar bloqueo en modo Invitado (readonly)
+        view.set_readonly_mode(True)
+        assert not view.btn_cob_imprimir.isEnabled()
+        assert not view.btn_cob_cobrar.isEnabled()
+    finally:
+        view.close()
+        view.deleteLater()
+
+    # Verificar también generación directa de líneas cobranza
+    lineas_c = formatear_cobranza_texto(
+        CobranzaPrintData(
+            sede="LA PROVINCIAL RESTAURANTE",
+            filtro_fecha_label="Fecha: 10/12/2026",
+            items=[{"fecha": "2026-12-10", "policia_id": 1, "nombre": "PEREZ LOPEZ", "tickets": 2, "tapers": 1}],
+        )
+    )
+    txt_c = "\n".join(lineas_c)
+    assert "PEREZ LOPEZ" in txt_c and "2 tk" in txt_c and "1 tap" in txt_c
+
+
+def test_historial_deudores_activos_y_deuda_sin_afectar_caja(isolated_db, qapp):
+    """
+    - RegistrarDeudaTicketDialog oculta montos S/ y solo trabaja con Tickets y Tapers.
+    - CuentaTicketService fuerza medio_pago='TICKETS' incluso si recibe otro parámetro heredado.
+    - ConciliacionService mantiene cobros_tickets_efectivo == 0.0 y cobros_tickets_yape == 0.0.
+    - HistorialCobranzasDialog muestra 'Quiénes Deben Ahora' y actualiza al instante tras pagar.
+    """
+    from services.auth_service import AuthService
+    from services.conciliacion_service import ConciliacionService
+    from views.dialogs.registrar_deuda_ticket_dialog import RegistrarDeudaTicketDialog
+    from views.dialogs.historial_cobranzas_dialog import HistorialCobranzasDialog
+
+    p1_id, p2_id = _seed_policias(isolated_db)
+    svc = CuentaTicketService(policia_repo=PoliciaRepository(isolated_db))
+
+    ok1, _, _ = svc.registrar_deuda(p1_id, "2026-12-14", cantidad_tickets=2, cantidad_tapers=1, usuario="caja1")
+    ok2, _, _ = svc.registrar_deuda(p2_id, "2026-12-14", cantidad_tickets=1, cantidad_tapers=0, usuario="caja1")
+    assert ok1 and ok2
+
+    res_p1 = svc.get_resumen_policia_individual(p1_id)
+    dlg_debe = RegistrarDeudaTicketDialog(res_p1, precio_defecto=12.0, precio_taper_defecto=1.0)
+    try:
+        from PySide6.QtWidgets import QLabel
+        assert dlg_debe.spn_precio.isHidden()
+        assert dlg_debe.spn_total.isHidden()
+        vis_txts = [lb.text() for lb in dlg_debe.findChildren(QLabel) if not lb.isHidden()]
+        joined_txts = "\n".join(vis_txts)
+        assert "S/" not in joined_txts
+        assert "afecta" in joined_txts.lower()
+    finally:
+        dlg_debe.close()
+        dlg_debe.deleteLater()
+
+    # Incluso intentando pasar medio_pago='EFECTIVO' o 'YAPE', el sistema fuerza 'TICKETS' y caja queda intacta
+    ok_p, _, mov_id = svc.registrar_pago(
+        p1_id, "2026-12-15", cantidad_tickets=2, cantidad_tapers=1, monto_total=25.0, medio_pago="YAPE", usuario="caja1"
+    )
+    assert ok_p and mov_id is not None
+    mov = svc.repo.get_by_id(mov_id)
+    assert mov.medio_pago == "TICKETS"
+
+    conc = ConciliacionService(db=isolated_db).get_conciliacion_mensual(2026, 12, local_id="restaurante")
+    assert conc["resumen_medios"]["cobros_tickets_efectivo"] == 0.0
+    assert conc["resumen_medios"]["cobros_tickets_yape"] == 0.0
+    assert conc["resumen_medios"]["ingresos_efectivo_total"] == 0.0
+    assert conc["resumen_medios"]["ingresos_yape_total"] == 0.0
+
+    # Historial en modo 'DEUDORES_ACTIVOS' muestra solo a p2 y se actualiza al instante al pagar
+    AuthService.reset_session()
+    dlg_hist = HistorialCobranzasDialog(cuenta_service=svc, filtro_inicial="DEUDORES_ACTIVOS")
+    try:
+        assert dlg_hist.table.rowCount() == 1
+        assert "GOMEZ RUIZ" in dlg_hist.table.item(0, 3).text()
+        assert "No afecta caja" in dlg_hist.table.item(0, 7).text()
+
+        # Pagar a p2 y presionar Refrescar en el mismo diálogo
+        svc.registrar_pago(p2_id, "2026-12-15", cantidad_tickets=1, cantidad_tapers=0, usuario="caja1")
+        dlg_hist.btn_refrescar.click()
+        qapp.processEvents()
+        assert dlg_hist.table.rowCount() == 0
+    finally:
+        dlg_hist.close()
+        dlg_hist.deleteLater()
+

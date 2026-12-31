@@ -206,21 +206,33 @@ class FloatingMiniReportPopup(QFrame):
 
         if pagaron_list:
             tot_tk_pag = sum(int(p.get("tickets", 0) or 0) for p in pagaron_list)
+            tot_tap_pag = sum(int(p.get("tapers", 0) or 0) for p in pagaron_list)
             pol_pag_cnt = len({p.get("policia_id") for p in pagaron_list if p.get("policia_id") is not None}) or len(pagaron_list)
-            nombres_pag = ", ".join([f"{p.get('nombre') or p.get('policia', 'Policía')} ({p.get('tickets', 0)} tk - S/{p.get('monto', 0):.0f})" for p in pagaron_list[:4]])
+            nombres_pag = ", ".join([
+                f"{p.get('nombre') or p.get('policia', 'Policía')} ({p.get('tickets', 0)} tk"
+                f"{' + ' + str(p.get('tapers', 0)) + ' tap' if int(p.get('tapers', 0) or 0) > 0 else ''})"
+                for p in pagaron_list[:4]
+            ])
             if len(pagaron_list) > 4:
                 nombres_pag += f" y {len(pagaron_list) - 4} más..."
-            self.lbl_pagaron.setText(f"  🟢 Pagaron ({tot_tk_pag} tk / {pol_pag_cnt} pol.): {nombres_pag}")
+            tap_p_s = f" + {tot_tap_pag} tap" if tot_tap_pag > 0 else ""
+            self.lbl_pagaron.setText(f"  🟢 Compensaron con tickets ({tot_tk_pag} tk{tap_p_s} / {pol_pag_cnt} pol.): {nombres_pag}")
         else:
-            self.lbl_pagaron.setText("  🟢 Pagaron: Ninguno registrado hoy")
+            self.lbl_pagaron.setText("  🟢 Compensaron con tickets: Ninguno registrado hoy")
 
         if deben_list:
             tot_tk_deb = sum(int(p.get("tickets", 0) or 0) for p in deben_list)
+            tot_tap_deb = sum(int(p.get("tapers", 0) or 0) for p in deben_list)
             pol_deb_cnt = len({p.get("policia_id") for p in deben_list if p.get("policia_id") is not None}) or len(deben_list)
-            nombres_deb = ", ".join([f"{p.get('nombre') or p.get('policia', 'Policía')} ({p.get('tickets', 0)} tk - S/{p.get('monto', 0):.0f})" for p in deben_list[:4]])
+            nombres_deb = ", ".join([
+                f"{p.get('nombre') or p.get('policia', 'Policía')} ({p.get('tickets', 0)} tk"
+                f"{' + ' + str(p.get('tapers', 0)) + ' tap' if int(p.get('tapers', 0) or 0) > 0 else ''})"
+                for p in deben_list[:4]
+            ])
             if len(deben_list) > 4:
                 nombres_deb += f" y {len(deben_list) - 4} más..."
-            self.lbl_deben.setText(f"  🔴 Deben ({tot_tk_deb} tk / {pol_deb_cnt} pol.): {nombres_deb}")
+            tap_d_s = f" + {tot_tap_deb} tap" if tot_tap_deb > 0 else ""
+            self.lbl_deben.setText(f"  🔴 Deben ({tot_tk_deb} tk{tap_d_s} / {pol_deb_cnt} pol.): {nombres_deb}")
         else:
             self.lbl_deben.setText("  🔴 Deben: Ninguno registrado hoy")
 
@@ -846,11 +858,19 @@ class CalendarioFinancieroView(QWidget):
 
         texto_pagaron = "Ninguno registrado"
         if pagaron_list:
-            texto_pagaron = "\n".join([f"    • {p.get('nombre') or p.get('policia', 'Policía')}: {p.get('tickets', 0)} tk (S/ {p.get('monto', 0):.2f}) [{p.get('medio', 'EFECTIVO')}]" for p in pagaron_list])
+            texto_pagaron = "\n".join([
+                f"    • {p.get('nombre') or p.get('policia', 'Policía')}: {p.get('tickets', 0)} tk"
+                f"{' + ' + str(p.get('tapers', 0)) + ' tap' if int(p.get('tapers', 0) or 0) > 0 else ''} [TICKETS]"
+                for p in pagaron_list
+            ])
 
         texto_deben = "Ninguno registrado"
         if deben_list:
-            texto_deben = "\n".join([f"    • {p.get('nombre') or p.get('policia', 'Policía')}: {p.get('tickets', 0)} tk (S/ {p.get('monto', 0):.2f})" for p in deben_list])
+            texto_deben = "\n".join([
+                f"    • {p.get('nombre') or p.get('policia', 'Policía')}: {p.get('tickets', 0)} tk"
+                f"{' + ' + str(p.get('tapers', 0)) + ' tap' if int(p.get('tapers', 0) or 0) > 0 else ''}"
+                for p in deben_list
+            ])
 
         taper_bloque = ""
         ti = getattr(self, "tapers_map", {}).get(fecha_str)

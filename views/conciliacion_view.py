@@ -210,7 +210,7 @@ class ConciliacionView(QWidget):
         self.tbl_deudores.verticalHeader().setVisible(False)
         self.tbl_deudores.setColumnCount(7)
         self.tbl_deudores.setHorizontalHeaderLabels(
-            ["Código", "Apellidos y Nombres", "Área", "Tk Debe", "Tk Pagados", "Tk Pendientes", "Monto Pendiente (S/)"]
+            ["Código", "Apellidos y Nombres", "Área", "Tk Debe", "Tk Pagados", "Tk Pendientes", "Tapers Pend."]
         )
         hdr3b = self.tbl_deudores.horizontalHeader()
         hdr3b.setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -260,9 +260,9 @@ class ConciliacionView(QWidget):
             f"Dif Cal-Vta: {diff_tk:+d} | Cobrados mes: {rt['tickets_cobrados_mes']} tk"
         )
 
-        self.kpi_deuda["val"].setText(f"{rt['deudores_pendientes_tickets']} tk")
+        self.kpi_deuda["val"].setText(f"{rt['deudores_pendientes_tickets']} tk · {rt.get('deudores_pendientes_tapers', 0)} tap")
         self.kpi_deuda["sub"].setText(
-            f"S/ {rt['deudores_pendientes_monto']:,.2f} ({rt['deudores_activos_count']} policías)"
+            f"Solo Tickets/Tapers ({rt['deudores_activos_count']} policías · No caja)"
         )
 
         n_diff = len(diffs)
@@ -297,12 +297,12 @@ class ConciliacionView(QWidget):
             obs_txt = " | ".join(d["alertas"]) if d["alertas"] else "—"
             self.tbl_dias.setItem(idx, 13, self._num_item(obs_txt, "#FCD34D" if has_alert else "#71717A", Qt.AlignLeft | Qt.AlignVCenter))
 
-        # Tab 2: Cuadre Efectivo vs Yape
+        # Tab 2: Cuadre Efectivo vs Yape (cobranzas de tickets/tapers PNP no alteran caja)
         filas_medios = [
             ("Ventas Diarias del Local", "INGRESO (+)", rm["ventas_efectivo"], rm["ventas_yape"], 0.0, "#10B981"),
-            ("Cobranzas de Tickets Policiales", "INGRESO (+)", rm["cobros_tickets_efectivo"], rm["cobros_tickets_yape"], rm["cobros_tickets_otros"], "#34D399"),
+            ("Compensación Tickets/Tapers PNP (No caja)", "INFORMATIVO", 0.0, 0.0, 0.0, "#94A3B8"),
             ("Pagos Recibidos Tapers / Delivery", "INGRESO (+)", rm["tapers_efectivo"], rm["tapers_yape"], 0.0, "#6EE7B7"),
-            ("TOTAL INGRESOS POR CANAL", "SUBTOTAL", rm["ingresos_efectivo_total"], rm["ingresos_yape_total"], rm["cobros_tickets_otros"], "#FFFFFF"),
+            ("TOTAL INGRESOS POR CANAL", "SUBTOTAL", rm["ingresos_efectivo_total"], rm["ingresos_yape_total"], 0.0, "#FFFFFF"),
             ("Egresos Operativos (Compras/Gastos/Pers.)", "EGRESO (-)", rm["egresos_operativos_efectivo"], rm["egresos_operativos_yape"], rm["egresos_operativos_otros"], "#F87171"),
             ("Gastos de Delivery", "EGRESO (-)", rm["gasto_delivery_efectivo"], rm["gasto_delivery_yape"], rm["gasto_delivery_otros"], "#FCA5A5"),
             ("TOTAL EGRESOS POR CANAL", "SUBTOTAL", rm["egresos_efectivo_total"], rm["egresos_yape_total"], round(rm["egresos_operativos_otros"] + rm["gasto_delivery_otros"], 2), "#FCA5A5"),
@@ -338,8 +338,9 @@ class ConciliacionView(QWidget):
             self.tbl_deudores.setItem(idx, 2, self._num_item(d.area or "", "#A1A1AA", Qt.AlignCenter))
             self.tbl_deudores.setItem(idx, 3, self._num_item(str(d.tickets_debe_total), "#E4E4E7", Qt.AlignCenter))
             self.tbl_deudores.setItem(idx, 4, self._num_item(str(d.tickets_pago_total), "#10B981", Qt.AlignCenter))
+            tap_p = int(getattr(d, "saldo_tapers_debe", 0) or 0)
             self.tbl_deudores.setItem(idx, 5, self._num_item(str(d.saldo_tickets_debe), "#F59E0B", Qt.AlignCenter, True))
-            self.tbl_deudores.setItem(idx, 6, self._num_item(f"S/ {d.saldo_monto_debe:,.2f}", "#F87171", bold=True))
+            self.tbl_deudores.setItem(idx, 6, self._num_item(f"{tap_p} tap" if tap_p > 0 else "0", "#FBBF24", Qt.AlignCenter, bold=tap_p > 0))
 
     def _copiar_whatsapp(self):
         if not self.last_data:
@@ -355,7 +356,7 @@ class ConciliacionView(QWidget):
             f"📱 *YAPE ESPERADO:* S/ {rm['caja_yape_esperada']:,.2f}\n"
             f"   • Ingresos YP: S/ {rm['ingresos_yape_total']:,.2f} | Egresos YP: S/ {rm['egresos_yape_total']:,.2f}\n"
             f"🎫 *TICKETS:* Cal={rt['tickets_calendario']} | Vta={rt['tickets_ventas']} | Dif={rt['diferencia_cal_vs_ventas']:+d}\n"
-            f"🚨 *DEUDAS PENDIENTES:* {rt['deudores_pendientes_tickets']} tk (S/ {rt['deudores_pendientes_monto']:,.2f} en {rt['deudores_activos_count']} policías)\n"
+            f"🚨 *DEUDAS PENDIENTES (SOLO TK/TAP):* {rt['deudores_pendientes_tickets']} tk · {rt.get('deudores_pendientes_tapers', 0)} tap ({rt['deudores_activos_count']} policías)\n"
             f"📦 *TAPERS ENVIADOS:* {rt['tapers_enviados']} u.\n"
             f"⚠️ *DIFERENCIAS DETECTADAS:* {len(d['diferencias'])}"
         )

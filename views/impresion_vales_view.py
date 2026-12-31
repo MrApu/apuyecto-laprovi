@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from PySide6.QtCore import Qt, QDate, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
@@ -10,14 +10,19 @@ from PySide6.QtWidgets import (
     QInputDialog, QAbstractItemView, QScrollArea, QPlainTextEdit
 )
 
-from models.local import LOCAL_RESTAURANTE
+from models.local import LOCAL_RESTAURANTE, LOCAL_NAMES
 from models.policia import Policia
 from models.vale_impreso import ValeImpreso, ItemBloqueImpresion, formatear_codigo_blp
+from repositories.auditoria_repository import AuditoriaRepository
 from repositories.configuracion_repository import ConfiguracionRepository
+from repositories.cuenta_ticket_repository import CuentaTicketRepository
+from repositories.policia_repository import PoliciaRepository
+from services.cuenta_ticket_service import CuentaTicketService
 from services.policia_service import PoliciaService
 from services.vale_impreso_service import ValeImpresoService
 from services.thermal_printer_service import (
     ThermalPrinterConfig,
+    CobranzaPrintData,
     DRIVER_RAW_ESCPOS,
     DRIVER_WINDOWS_GDI,
     DEFAULT_PRINTER_WIDTH_CHARS,
@@ -28,13 +33,23 @@ from services.thermal_printer_service import (
     DEFAULT_TITLE_ALIGN,
     DEFAULT_MARGIN_TOP_MM,
     DEFAULT_TICKET_TEMPLATE,
+    DEFAULT_COBRANZA_FONT_FAMILY,
+    DEFAULT_COBRANZA_FONT_SIZE,
+    DEFAULT_COBRANZA_FONT_BOLD,
+    DEFAULT_COBRANZA_TITLE_ALIGN,
+    DEFAULT_COBRANZA_MARGIN_TOP_MM,
+    DEFAULT_COBRANZA_TEMPLATE,
     _es_impresora_solo_texto,
     renderizar_ticket_en_painter,
     medir_altura_ticket_px,
+    renderizar_cobranza_en_painter,
+    medir_altura_cobranza_px,
 )
 from services.auth_service import AuthService
 from controllers.access_controller import AccessController
 from views.components.toast import ToastManager
+from views.dialogs.cobrar_deudores_dialog import CobrarDeudoresDialog
+from views.dialogs.historial_cobranzas_dialog import HistorialCobranzasDialog
 
 
 CFG_PRINTER_NAME = "impresora_vales_nombre"
@@ -46,6 +61,15 @@ CFG_TICKET_FONT_BOLD = "impresora_vales_negrita"
 CFG_TICKET_TITLE_ALIGN = "impresora_vales_titulo_alineacion"
 CFG_TICKET_MARGIN_TOP_MM = "impresora_vales_margen_superior_mm"
 CFG_TICKET_TEMPLATE = "impresora_vales_plantilla"
+CFG_COBRANZA_FONT_FAMILY = "impresora_cobranza_fuente"
+CFG_COBRANZA_FONT_SIZE = "impresora_cobranza_tamano"
+CFG_COBRANZA_FONT_BOLD = "impresora_cobranza_negrita"
+CFG_COBRANZA_TITLE_ALIGN = "impresora_cobranza_titulo_alineacion"
+CFG_COBRANZA_MARGIN_TOP_MM = "impresora_cobranza_margen_superior_mm"
+CFG_COBRANZA_TEMPLATE = "impresora_cobranza_plantilla"
+CFG_COBRANZA_MOSTRAR_TAPERS = "impresora_cobranza_mostrar_tapers"
+CFG_COBRANZA_MOSTRAR_FECHA = "impresora_cobranza_mostrar_fecha_fila"
+CFG_COBRANZA_MOSTRAR_CODIGO = "impresora_cobranza_mostrar_codigo"
 MIN_CHARS_SUGERENCIA_PNP = 3
 
 
@@ -55,6 +79,7 @@ class TicketPreviewWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._vale: Optional[ValeImpreso] = None
+        self._cobranza: Optional[CobranzaPrintData] = None
         self._cfg = ThermalPrinterConfig()
         self._texto_cache: str = ""
         # 80mm físicos a 96 DPI ≈ 302 px
@@ -70,10 +95,22 @@ class TicketPreviewWidget(QWidget):
 
     def set_ticket(self, vale: ValeImpreso, config: ThermalPrinterConfig, texto_respaldo: str = ""):
         self._vale = vale
+        self._cobranza = None
         self._cfg = config
         self._texto_cache = texto_respaldo
         printable_w = max(120.0, float(self.width() - 28))
         content_h = medir_altura_ticket_px(printable_w, vale, config=config, dpi_ref=96)
+        top_px = self._top_margin_px()
+        self.setFixedHeight(max(170, int(content_h + top_px + 16)))
+        self.update()
+
+    def set_cobranza(self, data: CobranzaPrintData, config: ThermalPrinterConfig, texto_respaldo: str = ""):
+        self._vale = None
+        self._cobranza = data
+        self._cfg = config
+        self._texto_cache = texto_respaldo
+        printable_w = max(120.0, float(self.width() - 28))
+        content_h = medir_altura_cobranza_px(printable_w, data, config=config, dpi_ref=96)
         top_px = self._top_margin_px()
         self.setFixedHeight(max(170, int(content_h + top_px + 16)))
         self.update()
@@ -89,7 +126,17 @@ class TicketPreviewWidget(QWidget):
             painter.setPen(pen_border)
             painter.drawRect(0, 0, rect.width() - 1, rect.height() - 1)
 
-            if self._vale is not None:
+            if self._cobranza is not None:
+                renderizar_cobranza_en_painter(
+                    painter,
+                    printable_width_px=float(rect.width() - 28),
+                    data=self._cobranza,
+                    config=self._cfg,
+                    origin_x=14.0,
+                    origin_y=self._top_margin_px(),
+                    for_printer=False,
+                )
+            elif self._vale is not None:
                 renderizar_ticket_en_painter(
                     painter,
                     printable_width_px=float(rect.width() - 28),
@@ -113,6 +160,7 @@ class ImpresionValesView(QWidget):
     """
 
     vales_impresos_actualizados = Signal()
+    cobranzas_actualizadas = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -121,6 +169,11 @@ class ImpresionValesView(QWidget):
         self.printer_service = self.vale_impreso_service.printer_service
         self.db = self.vale_impreso_service.db
         self.config_repo = ConfiguracionRepository(self.db)
+        self.cuenta_service = CuentaTicketService(
+            repo=CuentaTicketRepository(self.db),
+            policia_repo=PoliciaRepository(self.db),
+            audit_repo=AuditoriaRepository(self.db),
+        )
 
         self.current_local = LOCAL_RESTAURANTE
         hoy = datetime.now()
@@ -132,6 +185,8 @@ class ImpresionValesView(QWidget):
         self._policias_filtrados: List[Policia] = []
         self._cola: List[ItemBloqueImpresion] = []
         self._historial_cache: List[ValeImpreso] = []
+        self._cob_items_actuales: List[Dict] = []
+        self._cob_filtro_label: str = "Todas las fechas pendientes"
         self._next_correlativo_cache: int = 1
         self._resolved_printer_cache: str = ""
         self._bloqueando_cfg_signals = False
@@ -251,6 +306,14 @@ class ImpresionValesView(QWidget):
         self._build_tab_historial()
         self.tabs.addTab(self.tab_historial, "📜 Historial BLP- y Reimpresión")
 
+        self.tab_cobranzas = QWidget()
+        self._build_tab_cobranzas()
+        self.tabs.addTab(self.tab_cobranzas, "💳 Imprimir Cobranzas (Deudores)")
+        self.tabs.currentChanged.connect(
+            lambda _: self._cargar_cobranzas_deudores()
+            if self.tabs.currentWidget() is self.tab_cobranzas else None
+        )
+
         main_layout.addWidget(self.tabs, 1)
 
         self._write_controls.extend([
@@ -262,6 +325,8 @@ class ImpresionValesView(QWidget):
             self.btn_generar_imprimir,
             self.btn_reimprimir,
             self.btn_anular,
+            self.btn_cob_cobrar,
+            self.btn_cob_imprimir,
         ])
         self.set_readonly_mode(self._readonly_mode)
 
@@ -693,6 +758,289 @@ class ImpresionValesView(QWidget):
         self.tbl_historial.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         lay.addWidget(self.tbl_historial, 1)
 
+    def _build_tab_cobranzas(self):
+        lay = QHBoxLayout(self.tab_cobranzas)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(12)
+
+        splitter = QSplitter(Qt.Horizontal)
+
+        # Panel izquierdo: Filtro por fecha, acciones rápidas y tabla de deudores activos (solo Tickets/Tapers)
+        left_widget = QWidget()
+        left_lay = QVBoxLayout(left_widget)
+        left_lay.setContentsMargins(0, 0, 4, 0)
+        left_lay.setSpacing(10)
+
+        filt_card = QFrame()
+        filt_card.setStyleSheet(
+            "QFrame { background-color: #141414; border: 1px solid #27272A; border-radius: 8px; }"
+        )
+        filt_lay = QVBoxLayout(filt_card)
+        filt_lay.setContentsMargins(10, 8, 10, 8)
+        filt_lay.setSpacing(8)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(8)
+        row1.addWidget(self._muted_lbl("Filtro:"))
+        self.cmb_cob_modo = QComboBox()
+        self.cmb_cob_modo.addItem("📅 Por Fecha Específica", "FECHA")
+        self.cmb_cob_modo.addItem("📆 Todas las Fechas Pendientes", "TODAS")
+        self.cmb_cob_modo.currentIndexChanged.connect(self._on_cob_modo_changed)
+        row1.addWidget(self.cmb_cob_modo)
+
+        row1.addWidget(self._muted_lbl("Fecha:"))
+        self.dt_cob_fecha = QDateEdit(QDate.currentDate())
+        self.dt_cob_fecha.setCalendarPopup(True)
+        self.dt_cob_fecha.setDisplayFormat("dd/MM/yyyy")
+        self.dt_cob_fecha.dateChanged.connect(self._cargar_cobranzas_deudores)
+        row1.addWidget(self.dt_cob_fecha)
+
+        self.txt_cob_buscar = QLineEdit()
+        self.txt_cob_buscar.setPlaceholderText("🔎 Filtrar por nombre, apellido o código...")
+        self.txt_cob_buscar.textChanged.connect(self._cargar_cobranzas_deudores)
+        row1.addWidget(self.txt_cob_buscar, 1)
+        filt_lay.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        self.btn_cob_refrescar = QPushButton("🔄 Refrescar")
+        self.btn_cob_refrescar.setToolTip("Actualiza la lista para quitar automáticamente a quienes acaban de pagar")
+        self.btn_cob_refrescar.setCursor(Qt.PointingHandCursor)
+        self.btn_cob_refrescar.setStyleSheet(
+            "background-color: #1F2937; color: #F9FAFB; border: 1px solid #374151; "
+            "border-radius: 6px; padding: 6px 12px; font-weight: 800;"
+        )
+        self.btn_cob_refrescar.clicked.connect(self._on_refrescar_cobranzas_clicked)
+        row2.addWidget(self.btn_cob_refrescar)
+
+        self.btn_cob_historial = QPushButton("📜 Personas que Deben / Historial")
+        self.btn_cob_historial.setToolTip("Ver quiénes deben actualmente y el historial permanente (se actualiza al pagar)")
+        self.btn_cob_historial.setCursor(Qt.PointingHandCursor)
+        self.btn_cob_historial.setStyleSheet(
+            "background-color: #27272A; color: #FDE68A; border: 1px solid #F59E0B; "
+            "border-radius: 6px; padding: 6px 12px; font-weight: 800;"
+        )
+        self.btn_cob_historial.clicked.connect(self._abrir_cobranzas_historial)
+        row2.addWidget(self.btn_cob_historial)
+
+        self.btn_cob_cobrar = QPushButton("🎫 Registrar Pago (Tickets/Tapers)")
+        self.btn_cob_cobrar.setToolTip("Cobrar deuda usando únicamente tickets y/o tapers (no afecta dinero entregado)")
+        self.btn_cob_cobrar.setCursor(Qt.PointingHandCursor)
+        self.btn_cob_cobrar.setStyleSheet(
+            "background-color: #065F46; color: #FFFFFF; border: 1px solid #10B981; "
+            "border-radius: 6px; padding: 6px 12px; font-weight: 800;"
+        )
+        self.btn_cob_cobrar.clicked.connect(self._cobrar_desde_impresion)
+        row2.addWidget(self.btn_cob_cobrar)
+        row2.addStretch()
+        filt_lay.addLayout(row2)
+        left_lay.addWidget(filt_card)
+
+        lbl_info_cob = QLabel(
+            "ℹ️ Imprime únicamente a los efectivos con deuda activa de Tickets y/o Tapers. "
+            "Al pagar se descuentan de inmediato y NO afectan el dinero entregado en caja."
+        )
+        lbl_info_cob.setWordWrap(True)
+        lbl_info_cob.setStyleSheet(
+            "background-color: #18181B; color: #A7F3D0; border: 1px solid #065F46; "
+            "border-radius: 6px; padding: 6px 10px; font-size: 11px; font-weight: 700;"
+        )
+        left_lay.addWidget(lbl_info_cob)
+
+        self.tbl_cob_deudores = QTableWidget(0, 5)
+        self.tbl_cob_deudores.setHorizontalHeaderLabels([
+            "Fecha", "Código", "Policía (Deudor)", "Tickets Debe", "Tapers Debe"
+        ])
+        self.tbl_cob_deudores.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.tbl_cob_deudores.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tbl_cob_deudores.setAlternatingRowColors(True)
+        self.tbl_cob_deudores.verticalHeader().setVisible(False)
+        self.tbl_cob_deudores.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.tbl_cob_deudores.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.tbl_cob_deudores.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.tbl_cob_deudores.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.tbl_cob_deudores.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        left_lay.addWidget(self.tbl_cob_deudores, 1)
+
+        bottom_row = QHBoxLayout()
+        bottom_row.setSpacing(10)
+        self.lbl_cob_resumen = QLabel("0 deudor(es) activo(s) — 0 tk · 0 tap pendiente(s)")
+        self.lbl_cob_resumen.setStyleSheet("color: #FDE047; font-size: 12px; font-weight: 800;")
+        bottom_row.addWidget(self.lbl_cob_resumen, 1)
+
+        self.btn_cob_imprimir = QPushButton("🖨️ Imprimir Lista de Deudores (80mm)")
+        self.btn_cob_imprimir.setCursor(Qt.PointingHandCursor)
+        self.btn_cob_imprimir.setStyleSheet(
+            "background-color: #DC2626; color: #FFFFFF; border-radius: 6px; padding: 8px 16px; font-weight: 900; font-size: 13px;"
+        )
+        self.btn_cob_imprimir.clicked.connect(self._imprimir_cobranzas_pendientes)
+        bottom_row.addWidget(self.btn_cob_imprimir)
+        left_lay.addLayout(bottom_row)
+
+        # Panel derecho: Configuración visual de Cobranzas 80mm + Vista Previa en tiempo real
+        preview_card = QFrame()
+        preview_card.setStyleSheet(
+            "QFrame { background-color: #141414; border: 1px solid #27272A; border-radius: 8px; }"
+        )
+        prev_lay = QVBoxLayout(preview_card)
+        prev_lay.setContentsMargins(12, 10, 12, 10)
+        prev_lay.setSpacing(8)
+
+        prev_hdr = QHBoxLayout()
+        lbl_p_title = QLabel("👁️ Vista Previa Cobranzas 80mm")
+        lbl_p_title.setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: 800; border: none;")
+        prev_hdr.addWidget(lbl_p_title, 1)
+
+        self.btn_cob_reset_estilo = QPushButton("↺ Restablecer")
+        self.btn_cob_reset_estilo.setToolTip("Restaurar fuente, margen y plantilla por defecto de Cobranzas")
+        self.btn_cob_reset_estilo.setCursor(Qt.PointingHandCursor)
+        self.btn_cob_reset_estilo.setStyleSheet(
+            "background-color: #27272A; color: #E4E4E7; border: 1px solid #3F3F46; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 700;"
+        )
+        self.btn_cob_reset_estilo.clicked.connect(self._restaurar_estilo_cobranza)
+        prev_hdr.addWidget(self.btn_cob_reset_estilo)
+        prev_lay.addLayout(prev_hdr)
+
+        cfg_box = QFrame()
+        cfg_box.setStyleSheet(
+            "QFrame { background-color: #18181B; border: 1px solid #27272A; border-radius: 7px; }"
+        )
+        cfg_box_lay = QVBoxLayout(cfg_box)
+        cfg_box_lay.setContentsMargins(8, 6, 8, 6)
+        cfg_box_lay.setSpacing(5)
+
+        r1 = QHBoxLayout()
+        r1.setSpacing(6)
+        r1.addWidget(self._muted_lbl("Fuente:"))
+        self.cmb_cob_font_family = QComboBox()
+        for f_name in FUENTES_TICKET_DISPONIBLES:
+            self.cmb_cob_font_family.addItem(f_name, f_name)
+        self.cmb_cob_font_family.currentIndexChanged.connect(self._on_cobranza_cfg_changed)
+        r1.addWidget(self.cmb_cob_font_family, 1)
+
+        r1.addWidget(self._muted_lbl("Tamaño:"))
+        self.spn_cob_font_size = QSpinBox()
+        self.spn_cob_font_size.setRange(7, 18)
+        self.spn_cob_font_size.setValue(DEFAULT_COBRANZA_FONT_SIZE)
+        self.spn_cob_font_size.setSuffix(" pt")
+        self.spn_cob_font_size.setFixedWidth(74)
+        self.spn_cob_font_size.valueChanged.connect(self._on_cobranza_cfg_changed)
+        r1.addWidget(self.spn_cob_font_size)
+
+        self.chk_cob_font_bold = QCheckBox("Negrita")
+        self.chk_cob_font_bold.setChecked(DEFAULT_COBRANZA_FONT_BOLD)
+        self.chk_cob_font_bold.setStyleSheet("color: #FFFFFF; font-weight: 800; font-size: 12px;")
+        self.chk_cob_font_bold.toggled.connect(self._on_cobranza_cfg_changed)
+        r1.addWidget(self.chk_cob_font_bold)
+        cfg_box_lay.addLayout(r1)
+
+        r2 = QHBoxLayout()
+        r2.setSpacing(6)
+        r2.addWidget(self._muted_lbl("Título:"))
+        self.cmb_cob_title_align = QComboBox()
+        self.cmb_cob_title_align.addItem("Izquierda", "LEFT")
+        self.cmb_cob_title_align.addItem("Centrado", "CENTER")
+        self.cmb_cob_title_align.addItem("Derecha", "RIGHT")
+        self.cmb_cob_title_align.currentIndexChanged.connect(self._on_cobranza_cfg_changed)
+        r2.addWidget(self.cmb_cob_title_align, 1)
+
+        r2.addWidget(self._muted_lbl("Arriba:"))
+        self.spn_cob_margin_top = QDoubleSpinBox()
+        self.spn_cob_margin_top.setRange(0.0, 15.0)
+        self.spn_cob_margin_top.setSingleStep(0.5)
+        self.spn_cob_margin_top.setDecimals(1)
+        self.spn_cob_margin_top.setValue(DEFAULT_COBRANZA_MARGIN_TOP_MM)
+        self.spn_cob_margin_top.setSuffix(" mm")
+        self.spn_cob_margin_top.setFixedWidth(82)
+        self.spn_cob_margin_top.valueChanged.connect(self._on_cobranza_cfg_changed)
+        r2.addWidget(self.spn_cob_margin_top)
+        cfg_box_lay.addLayout(r2)
+
+        r3 = QHBoxLayout()
+        r3.setSpacing(8)
+        self.chk_cob_mostrar_tapers = QCheckBox("Incluir tapers")
+        self.chk_cob_mostrar_tapers.setChecked(True)
+        self.chk_cob_mostrar_tapers.setStyleSheet("color: #E4E4E7; font-size: 11px; font-weight: 700;")
+        self.chk_cob_mostrar_tapers.toggled.connect(self._on_cobranza_cfg_changed)
+        r3.addWidget(self.chk_cob_mostrar_tapers)
+
+        self.chk_cob_mostrar_fecha_item = QCheckBox("Fecha por fila")
+        self.chk_cob_mostrar_fecha_item.setChecked(True)
+        self.chk_cob_mostrar_fecha_item.setStyleSheet("color: #E4E4E7; font-size: 11px; font-weight: 700;")
+        self.chk_cob_mostrar_fecha_item.toggled.connect(self._on_cobranza_cfg_changed)
+        r3.addWidget(self.chk_cob_mostrar_fecha_item)
+
+        self.chk_cob_mostrar_codigo = QCheckBox("Código PNP")
+        self.chk_cob_mostrar_codigo.setChecked(False)
+        self.chk_cob_mostrar_codigo.setStyleSheet("color: #E4E4E7; font-size: 11px; font-weight: 700;")
+        self.chk_cob_mostrar_codigo.toggled.connect(self._on_cobranza_cfg_changed)
+        r3.addWidget(self.chk_cob_mostrar_codigo)
+        r3.addStretch()
+        cfg_box_lay.addLayout(r3)
+        prev_lay.addWidget(cfg_box)
+
+        self.btn_cob_toggle_editor = QPushButton("✏️ Editar Plantilla de Cobranzas (Ocultar)")
+        self.btn_cob_toggle_editor.setCheckable(True)
+        self.btn_cob_toggle_editor.setChecked(True)
+        self.btn_cob_toggle_editor.setCursor(Qt.PointingHandCursor)
+        self.btn_cob_toggle_editor.setStyleSheet(
+            "QPushButton { background-color: #1F2937; color: #F9FAFB; border: 1px solid #374151; "
+            "border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 700; text-align: left; } "
+            "QPushButton:checked { border-color: #DC2626; }"
+        )
+        self.btn_cob_toggle_editor.toggled.connect(self._on_cob_toggle_editor_plantilla)
+        prev_lay.addWidget(self.btn_cob_toggle_editor)
+
+        self.cob_editor_frame = QFrame()
+        self.cob_editor_frame.setStyleSheet(
+            "QFrame { background-color: #18181B; border: 1px solid #27272A; border-radius: 7px; }"
+        )
+        ced_lay = QVBoxLayout(self.cob_editor_frame)
+        ced_lay.setContentsMargins(6, 6, 6, 6)
+        ced_lay.setSpacing(4)
+
+        lbl_cvars = QLabel(
+            "Variables: {SEDE}  {FILTRO_FECHA}  {FECHA_EMISION}  {LISTA_DEUDORES}  "
+            "{TOTAL_DEUDORES}  {TOTAL_TICKETS}  {TOTAL_TAPERS}  {SEPARADOR}"
+        )
+        lbl_cvars.setWordWrap(True)
+        lbl_cvars.setStyleSheet("color: #9CA3AF; font-size: 10px; border: none;")
+        ced_lay.addWidget(lbl_cvars)
+
+        self.txt_cob_plantilla = QPlainTextEdit(DEFAULT_COBRANZA_TEMPLATE)
+        self.txt_cob_plantilla.setMaximumHeight(112)
+        self.txt_cob_plantilla.setMinimumHeight(88)
+        self.txt_cob_plantilla.setFont(QFont("Consolas", 9))
+        self.txt_cob_plantilla.setStyleSheet(
+            "QPlainTextEdit { background-color: #09090B; color: #F8FAFC; border: 1px solid #3F3F46; border-radius: 5px; padding: 4px; }"
+        )
+        self.txt_cob_plantilla.textChanged.connect(self._on_cobranza_cfg_changed)
+        ced_lay.addWidget(self.txt_cob_plantilla)
+        prev_lay.addWidget(self.cob_editor_frame)
+
+        cob_scroll = QScrollArea()
+        cob_scroll.setWidgetResizable(True)
+        cob_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        cob_scroll.setStyleSheet(
+            "QScrollArea { background-color: #09090B; border: 1px solid #27272A; border-radius: 6px; }"
+        )
+        cob_container = QWidget()
+        cob_container.setStyleSheet("background-color: #09090B;")
+        cob_wrap = QHBoxLayout(cob_container)
+        cob_wrap.setContentsMargins(10, 10, 10, 10)
+        cob_wrap.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+
+        self.lbl_cob_preview_paper = TicketPreviewWidget()
+        cob_wrap.addWidget(self.lbl_cob_preview_paper)
+        cob_scroll.setWidget(cob_container)
+        prev_lay.addWidget(cob_scroll, 1)
+
+        splitter.addWidget(left_widget)
+        splitter.addWidget(preview_card)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        lay.addWidget(splitter)
+
     @staticmethod
     def _muted_lbl(txt: str) -> QLabel:
         l = QLabel(txt)
@@ -736,6 +1084,39 @@ class ImpresionValesView(QWidget):
 
             tpl_saved = self.config_repo.get_valor(CFG_TICKET_TEMPLATE, "")
             self.txt_plantilla.setPlainText(tpl_saved if tpl_saved.strip() else DEFAULT_TICKET_TEMPLATE)
+
+            cob_font = self.config_repo.get_valor(CFG_COBRANZA_FONT_FAMILY, DEFAULT_COBRANZA_FONT_FAMILY)
+            idx_cf = self.cmb_cob_font_family.findData(cob_font)
+            if idx_cf < 0 and cob_font:
+                self.cmb_cob_font_family.addItem(cob_font, cob_font)
+                idx_cf = self.cmb_cob_font_family.findData(cob_font)
+            self.cmb_cob_font_family.setCurrentIndex(max(0, idx_cf))
+
+            try:
+                csz_saved = int(float(self.config_repo.get_valor(CFG_COBRANZA_FONT_SIZE, str(DEFAULT_COBRANZA_FONT_SIZE)) or DEFAULT_COBRANZA_FONT_SIZE))
+            except (ValueError, TypeError):
+                csz_saved = DEFAULT_COBRANZA_FONT_SIZE
+            self.spn_cob_font_size.setValue(max(7, min(18, csz_saved)))
+
+            cbold_saved = self.config_repo.get_valor(CFG_COBRANZA_FONT_BOLD, "1" if DEFAULT_COBRANZA_FONT_BOLD else "0")
+            self.chk_cob_font_bold.setChecked(cbold_saved != "0")
+
+            calign_saved = self.config_repo.get_valor(CFG_COBRANZA_TITLE_ALIGN, DEFAULT_COBRANZA_TITLE_ALIGN)
+            idx_ca = self.cmb_cob_title_align.findData(calign_saved)
+            self.cmb_cob_title_align.setCurrentIndex(max(0, idx_ca))
+
+            try:
+                cmt_saved = float(self.config_repo.get_valor(CFG_COBRANZA_MARGIN_TOP_MM, str(DEFAULT_COBRANZA_MARGIN_TOP_MM)) or DEFAULT_COBRANZA_MARGIN_TOP_MM)
+            except (ValueError, TypeError):
+                cmt_saved = DEFAULT_COBRANZA_MARGIN_TOP_MM
+            self.spn_cob_margin_top.setValue(max(0.0, min(15.0, cmt_saved)))
+
+            self.chk_cob_mostrar_tapers.setChecked(self.config_repo.get_valor(CFG_COBRANZA_MOSTRAR_TAPERS, "1") != "0")
+            self.chk_cob_mostrar_fecha_item.setChecked(self.config_repo.get_valor(CFG_COBRANZA_MOSTRAR_FECHA, "1") != "0")
+            self.chk_cob_mostrar_codigo.setChecked(self.config_repo.get_valor(CFG_COBRANZA_MOSTRAR_CODIGO, "0") == "1")
+
+            ctpl_saved = self.config_repo.get_valor(CFG_COBRANZA_TEMPLATE, "")
+            self.txt_cob_plantilla.setPlainText(ctpl_saved if ctpl_saved.strip() else DEFAULT_COBRANZA_TEMPLATE)
         finally:
             self._bloqueando_cfg_signals = False
 
@@ -867,6 +1248,7 @@ class ImpresionValesView(QWidget):
         self._cargar_resumen_y_correlativo()
         self._refrescar_tabla_cola()
         self._cargar_historial()
+        self._cargar_cobranzas_deudores()
         self._actualizar_reloj_preview()
 
     def _on_refrescar_policias_clicked(self):
@@ -1139,6 +1521,218 @@ class ImpresionValesView(QWidget):
             f"🕒 Emisión automática: {ahora.strftime('%d/%m/%Y')} {hh_12:02d}:{ahora.minute:02d} {suf}"
         )
         self._actualizar_preview()
+        self._actualizar_cobranza_preview()
+
+    def abrir_tab_cobranzas(self):
+        if hasattr(self, "tabs") and hasattr(self, "tab_cobranzas"):
+            self.tabs.setCurrentWidget(self.tab_cobranzas)
+            self._cargar_cobranzas_deudores()
+
+    def _on_cob_modo_changed(self):
+        modo = str(self.cmb_cob_modo.currentData() or "FECHA")
+        self.dt_cob_fecha.setEnabled(modo == "FECHA")
+        self._cargar_cobranzas_deudores()
+
+    def _on_cob_toggle_editor_plantilla(self, checked: bool):
+        self.cob_editor_frame.setVisible(checked)
+        self.btn_cob_toggle_editor.setText(
+            "✏️ Editar Plantilla de Cobranzas (Ocultar)" if checked
+            else "✏️ Editar Plantilla de Cobranzas (Mostrar)"
+        )
+
+    def _on_cobranza_cfg_changed(self):
+        self._actualizar_cobranza_preview()
+        if not self._bloqueando_cfg_signals and not self._readonly_mode:
+            user_login = self._current_user_login()
+            try:
+                self.config_repo.set_valor(CFG_COBRANZA_FONT_FAMILY, str(self.cmb_cob_font_family.currentData() or DEFAULT_COBRANZA_FONT_FAMILY), usuario=user_login)
+                self.config_repo.set_valor(CFG_COBRANZA_FONT_SIZE, str(int(self.spn_cob_font_size.value())), usuario=user_login)
+                self.config_repo.set_valor(CFG_COBRANZA_FONT_BOLD, "1" if self.chk_cob_font_bold.isChecked() else "0", usuario=user_login)
+                self.config_repo.set_valor(CFG_COBRANZA_TITLE_ALIGN, str(self.cmb_cob_title_align.currentData() or DEFAULT_COBRANZA_TITLE_ALIGN), usuario=user_login)
+                self.config_repo.set_valor(CFG_COBRANZA_MARGIN_TOP_MM, f"{float(self.spn_cob_margin_top.value()):.1f}", usuario=user_login)
+                self.config_repo.set_valor(CFG_COBRANZA_MOSTRAR_TAPERS, "1" if self.chk_cob_mostrar_tapers.isChecked() else "0", usuario=user_login)
+                self.config_repo.set_valor(CFG_COBRANZA_MOSTRAR_FECHA, "1" if self.chk_cob_mostrar_fecha_item.isChecked() else "0", usuario=user_login)
+                self.config_repo.set_valor(CFG_COBRANZA_MOSTRAR_CODIGO, "1" if self.chk_cob_mostrar_codigo.isChecked() else "0", usuario=user_login)
+                self.config_repo.set_valor(CFG_COBRANZA_TEMPLATE, self.txt_cob_plantilla.toPlainText(), usuario=user_login)
+            except Exception:
+                pass
+
+    def _restaurar_estilo_cobranza(self):
+        self._bloqueando_cfg_signals = True
+        try:
+            idx = self.cmb_cob_font_family.findData(DEFAULT_COBRANZA_FONT_FAMILY)
+            if idx >= 0:
+                self.cmb_cob_font_family.setCurrentIndex(idx)
+            self.spn_cob_font_size.setValue(DEFAULT_COBRANZA_FONT_SIZE)
+            self.chk_cob_font_bold.setChecked(DEFAULT_COBRANZA_FONT_BOLD)
+            idx_a = self.cmb_cob_title_align.findData(DEFAULT_COBRANZA_TITLE_ALIGN)
+            if idx_a >= 0:
+                self.cmb_cob_title_align.setCurrentIndex(idx_a)
+            self.spn_cob_margin_top.setValue(DEFAULT_COBRANZA_MARGIN_TOP_MM)
+            self.chk_cob_mostrar_tapers.setChecked(True)
+            self.chk_cob_mostrar_fecha_item.setChecked(True)
+            self.chk_cob_mostrar_codigo.setChecked(False)
+            self.txt_cob_plantilla.setPlainText(DEFAULT_COBRANZA_TEMPLATE)
+        finally:
+            self._bloqueando_cfg_signals = False
+        self._on_cobranza_cfg_changed()
+
+    def _build_cobranza_printer_config(self, resolve_spooled: bool = True) -> ThermalPrinterConfig:
+        pref = str(self.cmb_printer.currentData() or "AUTO")
+        if resolve_spooled:
+            resolved, _, _ = self.printer_service.resolver_impresora(pref)
+            self._resolved_printer_cache = resolved or ""
+        else:
+            resolved = self._resolved_printer_cache
+        drv_mode = DRIVER_RAW_ESCPOS if _es_impresora_solo_texto(resolved or pref) else DRIVER_WINDOWS_GDI
+        return ThermalPrinterConfig(
+            printer_name=pref,
+            driver_mode=drv_mode,
+            width_chars=DEFAULT_PRINTER_WIDTH_CHARS,
+            corte_individual=True,
+            font_family=str(self.cmb_cob_font_family.currentData() or DEFAULT_COBRANZA_FONT_FAMILY),
+            font_size=int(self.spn_cob_font_size.value()),
+            font_bold=self.chk_cob_font_bold.isChecked(),
+            title_align=str(self.cmb_cob_title_align.currentData() or DEFAULT_COBRANZA_TITLE_ALIGN),
+            margin_top_mm=float(self.spn_cob_margin_top.value()),
+            template_text=self.txt_cob_plantilla.toPlainText(),
+        )
+
+    def _build_cobranza_print_data(self) -> CobranzaPrintData:
+        ahora = datetime.now()
+        return CobranzaPrintData(
+            sede=LOCAL_NAMES.get(self.current_local, "LA PROVINCIAL RESTAURANTE"),
+            filtro_fecha_label=self._cob_filtro_label,
+            fecha_emision=ahora.strftime("%Y-%m-%d"),
+            hora_emision=ahora.strftime("%H:%M"),
+            items=list(self._cob_items_actuales),
+            mostrar_fecha_fila=self.chk_cob_mostrar_fecha_item.isChecked(),
+            mostrar_tapers=self.chk_cob_mostrar_tapers.isChecked(),
+            mostrar_codigo=self.chk_cob_mostrar_codigo.isChecked(),
+        )
+
+    def _cargar_cobranzas_deudores(self):
+        if not hasattr(self, "tbl_cob_deudores"):
+            return
+        modo = str(self.cmb_cob_modo.currentData() or "FECHA")
+        if modo == "FECHA":
+            f_iso = self.dt_cob_fecha.date().toString("yyyy-MM-dd")
+            f_lbl = self.dt_cob_fecha.date().toString("dd/MM/yyyy")
+            self._cob_filtro_label = f"Fecha: {f_lbl}"
+            por_fecha = self.cuenta_service.get_deudas_pendientes_por_fecha(fecha_desde=f_iso, fecha_hasta=f_iso)
+        else:
+            self._cob_filtro_label = "Todas las fechas pendientes"
+            por_fecha = self.cuenta_service.get_deudas_pendientes_por_fecha(fecha_desde=None, fecha_hasta=None)
+
+        q = (self.txt_cob_buscar.text() or "").strip().lower()
+        filas: List[Dict] = []
+        for f_key in sorted(por_fecha.keys()):
+            for d in por_fecha[f_key]:
+                tk = max(0, int(d.get("tickets", 0) or 0))
+                tap = max(0, int(d.get("tapers", 0) or 0))
+                if tk <= 0 and tap <= 0:
+                    continue
+                nom = str(d.get("nombre") or "").strip()
+                cod = str(d.get("codigo") or "").strip()
+                if q and (q not in nom.lower() and q not in cod.lower() and q not in f_key.lower()):
+                    continue
+                filas.append({
+                    "fecha": f_key,
+                    "policia_id": d.get("policia_id"),
+                    "codigo": cod,
+                    "nombre": nom,
+                    "tickets": tk,
+                    "tapers": tap,
+                })
+
+        self._cob_items_actuales = filas
+        self.tbl_cob_deudores.setRowCount(len(filas))
+        tot_tk = 0
+        tot_tap = 0
+        pol_ids = set()
+        for row, it in enumerate(filas):
+            tot_tk += it["tickets"]
+            tot_tap += it["tapers"]
+            pol_ids.add(it["policia_id"] if it["policia_id"] is not None else it["nombre"])
+
+            self.tbl_cob_deudores.setItem(row, 0, QTableWidgetItem(it["fecha"]))
+            self.tbl_cob_deudores.setItem(row, 1, QTableWidgetItem(it["codigo"] or "—"))
+
+            it_nom = QTableWidgetItem(it["nombre"])
+            it_nom.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            self.tbl_cob_deudores.setItem(row, 2, it_nom)
+
+            it_tk = QTableWidgetItem(str(it["tickets"]))
+            it_tk.setTextAlignment(Qt.AlignCenter)
+            it_tk.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            it_tk.setForeground(QColor("#F87171" if it["tickets"] > 0 else "#71717A"))
+            self.tbl_cob_deudores.setItem(row, 3, it_tk)
+
+            it_tap = QTableWidgetItem(str(it["tapers"]))
+            it_tap.setTextAlignment(Qt.AlignCenter)
+            it_tap.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            it_tap.setForeground(QColor("#60A5FA" if it["tapers"] > 0 else "#71717A"))
+            self.tbl_cob_deudores.setItem(row, 4, it_tap)
+
+        self.lbl_cob_resumen.setText(
+            f"{len(pol_ids)} deudor(es) activo(s) — {tot_tk} tk · {tot_tap} tap pendiente(s)"
+        )
+        self._actualizar_cobranza_preview()
+
+    def _actualizar_cobranza_preview(self):
+        if not hasattr(self, "lbl_cob_preview_paper"):
+            return
+        data = self._build_cobranza_print_data()
+        cfg = self._build_cobranza_printer_config(resolve_spooled=False)
+        txt_preview = self.printer_service.preview_cobranza_texto(data, width_chars=38, config=cfg)
+        self.lbl_cob_preview_paper.set_cobranza(data, cfg, txt_preview)
+
+    def _on_refrescar_cobranzas_clicked(self):
+        self._cargar_cobranzas_deudores()
+        n_pol = len({it["policia_id"] if it["policia_id"] is not None else it["nombre"] for it in self._cob_items_actuales})
+        ToastManager.show_info(
+            f"Lista de cobranzas actualizada ({n_pol} deudor(es) activo(s)). Quienes pagaron ya fueron retirados.",
+            self,
+        )
+
+    def _abrir_cobranzas_historial(self):
+        dlg = HistorialCobranzasDialog(
+            cuenta_service=self.cuenta_service,
+            parent=self,
+            filtro_inicial="DEUDORES_ACTIVOS",
+        )
+        dlg.cobranza_actualizada.connect(self._on_cobranza_mutada_externa)
+        dlg.exec()
+        self._cargar_cobranzas_deudores()
+
+    def _on_cobranza_mutada_externa(self):
+        self._cargar_cobranzas_deudores()
+        self.cobranzas_actualizadas.emit()
+
+    def _cobrar_desde_impresion(self):
+        if not self._check_write("Registrar pago de cobranzas (tickets/tapers)"):
+            return
+        dlg = CobrarDeudoresDialog(cuenta_service=self.cuenta_service, parent=self)
+        if dlg.exec():
+            self._cargar_cobranzas_deudores()
+            self.cobranzas_actualizadas.emit()
+            ToastManager.show_success("Pago compensado en tickets/tapers y lista de impresión actualizada.", self)
+
+    def _imprimir_cobranzas_pendientes(self):
+        if not self._check_write("Imprimir lista de cobranzas pendientes"):
+            return
+        # Refrescar automáticamente antes de imprimir para garantizar que solo salgan deudores actuales
+        self._cargar_cobranzas_deudores()
+        if not self._cob_items_actuales:
+            ToastManager.show_warning("No hay deudores pendientes para imprimir con el filtro actual.", self)
+            return
+        data = self._build_cobranza_print_data()
+        cfg = self._build_cobranza_printer_config()
+        ok, msg = self.printer_service.imprimir_cobranza(data, config=cfg)
+        if ok:
+            ToastManager.show_success(msg, self)
+        else:
+            QMessageBox.warning(self, "Impresión de Cobranzas", msg)
 
     def _actualizar_preview(self):
         sin_nom_prev = False

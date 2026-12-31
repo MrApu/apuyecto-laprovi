@@ -573,7 +573,9 @@ class MainWindow(QMainWindow):
         self.view_vales.vales_actualizados.connect(self._sync_desde_vales)
         self.view_vales.abrir_impresion_solicitada.connect(lambda: self._cambiar_vista(18))
         self.view_impresion_vales.vales_impresos_actualizados.connect(self._sync_desde_impresion_vales)
+        self.view_impresion_vales.cobranzas_actualizadas.connect(self._sync_desde_calendario)
         self.view_calendario.datos_actualizados.connect(self._sync_desde_calendario)
+        self.view_calendario.imprimir_cobranzas_solicitado.connect(self._ir_a_impresion_cobranzas)
         self.view_dashboard.admin_modulo_solicitado.connect(self._cambiar_vista)
 
         self.lbl_guest_banner = QLabel(
@@ -614,6 +616,11 @@ class MainWindow(QMainWindow):
         cur_idx = self.stacked.currentIndex()
         if cur_idx in (0, 2, 4, 8, 13, 18):
             self._refresh_single_view(cur_idx)
+
+    def _ir_a_impresion_cobranzas(self):
+        self._cambiar_vista(18)
+        if hasattr(self.view_impresion_vales, "abrir_tab_cobranzas"):
+            self.view_impresion_vales.abrir_tab_cobranzas()
 
     def toggle_fullscreen(self):
         if self.isFullScreen():

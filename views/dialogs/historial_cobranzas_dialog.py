@@ -4,26 +4,32 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit,
     QButtonGroup, QFrame, QApplication
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont, QGuiApplication
 
 from models.cuenta_ticket import MovimientoTicket
 from services.cuenta_ticket_service import CuentaTicketService
+from controllers.access_controller import AccessController
 from views.components.toast import ToastManager
 from views.components.dialog_helper import ajustar_dialogo_a_pantalla
 
 
 class HistorialCobranzasDialog(QDialog):
     """
-    Modal de Historial Permanente e Inmutable de Quién Debe y Quién Pagó Tickets.
-    Regla estricta: Los registros de este historial NO SE PUEDEN BORRAR.
+    Modal de Historial Permanente e Inmutable de Quién Debe y Quién Pagó (Solo Tickets y Tapers).
+    - Permite consultar inmediatamente las personas que DEBEN ahora (se actualiza al momento que pagan)
+      y revisar el historial completo no borrable.
     """
-    def __init__(self, cuenta_service: Optional[CuentaTicketService] = None, parent=None):
+    cobranza_actualizada = Signal()
+
+    def __init__(self, cuenta_service: Optional[CuentaTicketService] = None, parent=None, filtro_inicial: str = "TODOS"):
         super().__init__(parent)
         self.cuenta_service = cuenta_service or CuentaTicketService()
-        self.active_tipo = "TODOS"
+        val_ini = str(filtro_inicial or "TODOS").upper()
+        self.active_tipo = val_ini if val_ini in ("TODOS", "DEUDORES_ACTIVOS", "DEBE", "PAGO") else "TODOS"
         self.movimientos: List[MovimientoTicket] = []
-        self.setWindowTitle("📜 Historial Permanente: Quién Debe y Quién Pagó Tickets (No Borrable)")
+        self.deudores_activos = []
+        self.setWindowTitle("📜 Historial Permanente: Quién Debe y Quién Pagó (Solo Tickets y Tapers)")
         self.setModal(True)
         self._init_ui()
         self._cargar_historial()
@@ -109,13 +115,14 @@ class HistorialCobranzasDialog(QDialog):
         self.tipo_group.setExclusive(True)
         for idx, (label, key) in enumerate([
             ("📋 Todos", "TODOS"),
+            ("🚨 Quiénes Deben Ahora", "DEUDORES_ACTIVOS"),
             ("🔴 Quién Debe / Debió", "DEBE"),
             ("🟢 Quién Pagó", "PAGO")
         ]):
             btn = QPushButton(label)
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
-            if key == "TODOS":
+            if key == self.active_tipo:
                 btn.setChecked(True)
             btn.setStyleSheet("""
                 QPushButton {
@@ -146,19 +153,19 @@ class HistorialCobranzasDialog(QDialog):
         # KPI summary row
         kpi_row = QHBoxLayout()
         self.lbl_tot_reg = QLabel("0 registros")
-        self.lbl_tot_debe = QLabel("0 tk (S/ 0.00)")
-        self.lbl_tot_pago = QLabel("0 tk (S/ 0.00)")
+        self.lbl_tot_debe = QLabel("0 tk · 0 tap")
+        self.lbl_tot_pago = QLabel("0 tk · 0 tap")
 
-        kpi_row.addWidget(self._create_kpi("TOTAL MOVIMIENTOS", self.lbl_tot_reg, "#F87171"))
+        kpi_row.addWidget(self._create_kpi("REGISTROS MOSTRADOS", self.lbl_tot_reg, "#F87171"))
         kpi_row.addWidget(self._create_kpi("HISTÓRICO REGISTRADO COMO DEBE", self.lbl_tot_debe, "#EF4444"))
-        kpi_row.addWidget(self._create_kpi("HISTÓRICO REGISTRADO COMO PAGÓ", self.lbl_tot_pago, "#10B981"))
+        kpi_row.addWidget(self._create_kpi("HISTÓRICO COMPENSADO (PAGÓ)", self.lbl_tot_pago, "#10B981"))
         layout.addLayout(kpi_row)
 
         # Read-only immutable table (NO delete buttons, NO edit triggers)
         self.table = QTableWidget()
         headers = [
             "Fecha Mov.", "Tipo", "Código", "Policía / Efectivo", "Área",
-            "Tickets", "Tapers", "Monto (S/)", "Medio Pago", "Estado", "Observación / Motivo", "Registrado el"
+            "Tickets", "Tapers", "Efecto Caja", "Modalidad", "Estado", "Observación / Motivo", "Registrado el"
         ]
         self.table.setColumnCount(len(headers))
         self.table.setHorizontalHeaderLabels(headers)
@@ -187,6 +194,22 @@ class HistorialCobranzasDialog(QDialog):
         btn_wa.clicked.connect(self._copiar_whatsapp)
         footer.addWidget(btn_wa)
 
+        self.btn_refrescar = QPushButton("🔄 Refrescar")
+        self.btn_refrescar.setToolTip("Actualizar inmediatamente la lista de deudores e historial")
+        self.btn_refrescar.setCursor(Qt.PointingHandCursor)
+        self.btn_refrescar.setStyleSheet("background-color: #1F2937; color: #FFFFFF; border: 1px solid #374151; font-weight: 700; padding: 8px 14px; border-radius: 6px;")
+        self.btn_refrescar.clicked.connect(self._cargar_historial)
+        footer.addWidget(self.btn_refrescar)
+
+        self.btn_cobrar_pendientes = QPushButton("🎫 Registrar Pago (Tickets/Tapers)")
+        self.btn_cobrar_pendientes.setToolTip("Señalar quiénes pagan Tickets o Tapers para actualizar la deuda en el acto")
+        self.btn_cobrar_pendientes.setCursor(Qt.PointingHandCursor)
+        self.btn_cobrar_pendientes.setStyleSheet("background-color: #065F46; color: #FFFFFF; border: 1px solid #10B981; font-weight: 800; padding: 8px 14px; border-radius: 6px;")
+        self.btn_cobrar_pendientes.clicked.connect(self._abrir_cobrar_deudores)
+        is_guest = AccessController(db=self.cuenta_service.repo.db).is_guest_readonly()
+        self.btn_cobrar_pendientes.setEnabled(not is_guest)
+        footer.addWidget(self.btn_cobrar_pendientes)
+
         footer.addStretch()
 
         btn_cerrar = QPushButton("Cerrar")
@@ -214,29 +237,105 @@ class HistorialCobranzasDialog(QDialog):
         self.active_tipo = key
         self._cargar_historial()
 
+    def _abrir_cobrar_deudores(self):
+        if not AccessController(db=self.cuenta_service.repo.db).ensure_write_access(
+            self, "Registrar pago de tickets/tapers", permiso="operar_diario"
+        ):
+            return
+        from views.dialogs.cobrar_deudores_dialog import CobrarDeudoresDialog
+        dlg = CobrarDeudoresDialog(cuenta_service=self.cuenta_service, parent=self)
+        if dlg.exec() and dlg.pagos_registrados > 0:
+            self._cargar_historial()
+            self.cobranza_actualizada.emit()
+            ToastManager.show_success(
+                f"Se actualizaron {dlg.pagos_registrados} pago(s) en tickets/tapers.", self
+            )
+
     def _cargar_historial(self):
         busqueda = self.txt_buscar.text().strip() or None
+        if self.active_tipo == "DEUDORES_ACTIVOS":
+            self.deudores_activos = self.cuenta_service.get_deudores_activos(busqueda=busqueda)
+            pend_map = self.cuenta_service.get_deudas_pendientes_por_fecha()
+            fechas_por_pol = {}
+            for f, items in sorted(pend_map.items()):
+                for it in items:
+                    fechas_por_pol.setdefault(it["policia_id"], []).append(f)
+
+            self.table.setRowCount(len(self.deudores_activos))
+            tot_tk_act = 0
+            tot_tap_act = 0
+            for r, d in enumerate(self.deudores_activos):
+                fechas_list = fechas_por_pol.get(d.policia_id, [])
+                fecha_lbl = fechas_list[0] if len(fechas_list) == 1 else (f"{fechas_list[0]}..{fechas_list[-1]}" if fechas_list else "-")
+                self.table.setItem(r, 0, QTableWidgetItem(fecha_lbl))
+
+                it_tipo = QTableWidgetItem("🚨 DEBE")
+                it_tipo.setFont(QFont("Segoe UI", 9, QFont.Bold))
+                it_tipo.setForeground(QColor("#EF4444"))
+                it_tipo.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(r, 1, it_tipo)
+
+                self.table.setItem(r, 2, QTableWidgetItem(d.codigo or "-"))
+                self.table.setItem(r, 3, QTableWidgetItem(f"{d.apellidos}, {d.nombres}"))
+                self.table.setItem(r, 4, QTableWidgetItem(d.area or "-"))
+
+                tk_pend = max(0, int(d.saldo_tickets_debe or 0))
+                tap_pend = max(0, int(getattr(d, "saldo_tapers_debe", 0) or 0))
+                tot_tk_act += tk_pend
+                tot_tap_act += tap_pend
+
+                it_tk = QTableWidgetItem(str(tk_pend))
+                it_tk.setTextAlignment(Qt.AlignCenter)
+                it_tk.setFont(QFont("Segoe UI", 9, QFont.Bold))
+                self.table.setItem(r, 5, it_tk)
+
+                it_tap = QTableWidgetItem(f"{tap_pend} tap" if tap_pend > 0 else "0")
+                it_tap.setTextAlignment(Qt.AlignCenter)
+                if tap_pend > 0:
+                    it_tap.setForeground(QColor("#FBBF24"))
+                    it_tap.setFont(QFont("Segoe UI", 9, QFont.Bold))
+                self.table.setItem(r, 6, it_tap)
+
+                self.table.setItem(r, 7, QTableWidgetItem("No afecta caja"))
+                self.table.setItem(r, 8, QTableWidgetItem("Solo Tk / Tap"))
+                it_est = QTableWidgetItem("⏳ PENDIENTE")
+                it_est.setTextAlignment(Qt.AlignCenter)
+                it_est.setForeground(QColor("#F59E0B"))
+                self.table.setItem(r, 9, it_est)
+                self.table.setItem(r, 10, QTableWidgetItem(f"{len(fechas_list)} fecha(s) con deuda"))
+                self.table.setItem(r, 11, QTableWidgetItem("-"))
+
+            self.lbl_tot_reg.setText(f"{len(self.deudores_activos)} deudores activos")
+            self.lbl_tot_debe.setText(f"{tot_tk_act} tk · {tot_tap_act} tap pendientes")
+            all_pagos = self.cuenta_service.get_historial_completo(tipo="PAGO", busqueda=busqueda)
+            pago_tk_all = sum(m.cantidad_tickets for m in all_pagos if getattr(m, "estado", "ACTIVO") != "ANULADO")
+            pago_tap_all = sum(int(getattr(m, "cantidad_tapers", 0) or 0) for m in all_pagos if getattr(m, "estado", "ACTIVO") != "ANULADO")
+            self.lbl_tot_pago.setText(f"{pago_tk_all} tk · {pago_tap_all} tap")
+            return
+
         tipo = None if self.active_tipo == "TODOS" else self.active_tipo
         self.movimientos = self.cuenta_service.get_historial_completo(tipo=tipo, busqueda=busqueda)
+        self.deudores_activos = self.cuenta_service.get_deudores_activos(busqueda=busqueda)
 
         self.table.setRowCount(len(self.movimientos))
         debe_tk = 0
-        debe_m = 0.0
+        debe_tap = 0
         pago_tk = 0
-        pago_m = 0.0
+        pago_tap = 0
 
         for r, m in enumerate(self.movimientos):
             self.table.setItem(r, 0, QTableWidgetItem(m.fecha))
 
             es_debe = (m.tipo_movimiento == "DEBE")
             es_anulado = (getattr(m, "estado", "ACTIVO") == "ANULADO")
+            cant_tap = int(getattr(m, "cantidad_tapers", 0) or 0)
             if not es_anulado:
                 if es_debe:
                     debe_tk += m.cantidad_tickets
-                    debe_m += m.monto_total
+                    debe_tap += cant_tap
                 else:
                     pago_tk += m.cantidad_tickets
-                    pago_m += m.monto_total
+                    pago_tap += cant_tap
 
             it_tipo = QTableWidgetItem("🔴 DEBE" if es_debe else "🟢 PAGÓ")
             it_tipo.setFont(QFont("Segoe UI", 9, QFont.Bold))
@@ -253,7 +352,6 @@ class HistorialCobranzasDialog(QDialog):
             it_tk.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.table.setItem(r, 5, it_tk)
 
-            cant_tap = int(getattr(m, "cantidad_tapers", 0) or 0)
             it_tap = QTableWidgetItem(f"{cant_tap} tap" if cant_tap > 0 else "0")
             it_tap.setTextAlignment(Qt.AlignCenter)
             if cant_tap > 0:
@@ -261,11 +359,12 @@ class HistorialCobranzasDialog(QDialog):
                 it_tap.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.table.setItem(r, 6, it_tap)
 
-            it_mo = QTableWidgetItem(f"S/ {m.monto_total:,.2f}")
-            it_mo.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            it_mo = QTableWidgetItem("No afecta caja")
+            it_mo.setTextAlignment(Qt.AlignCenter)
+            it_mo.setForeground(QColor("#94A3B8"))
             self.table.setItem(r, 7, it_mo)
 
-            medio = "-" if es_debe else (m.medio_pago or "EFECTIVO")
+            medio = "Solo Tk/Tap" if es_debe else "TICKETS"
             self.table.setItem(r, 8, QTableWidgetItem(medio))
 
             it_est = QTableWidgetItem("⛔ ANULADO" if es_anulado else "✅ ACTIVO")
@@ -281,18 +380,31 @@ class HistorialCobranzasDialog(QDialog):
             self.table.setItem(r, 10, QTableWidgetItem(" | ".join(obs_parts) or "-"))
             self.table.setItem(r, 11, QTableWidgetItem(m.fecha_registro or "-"))
 
-        self.lbl_tot_reg.setText(f"{len(self.movimientos)} movimientos")
-        self.lbl_tot_debe.setText(f"{debe_tk} tk (S/ {debe_m:,.2f})")
-        self.lbl_tot_pago.setText(f"{pago_tk} tk (S/ {pago_m:,.2f})")
+        self.lbl_tot_reg.setText(f"{len(self.movimientos)} movimientos ({len(self.deudores_activos)} deudores activos)")
+        self.lbl_tot_debe.setText(f"{debe_tk} tk · {debe_tap} tap")
+        self.lbl_tot_pago.setText(f"{pago_tk} tk · {pago_tap} tap")
 
     def _copiar_whatsapp(self):
-        lines = ["📜 *HISTORIAL PERMANENTE DE DEUDAS Y PAGOS PNP — LA PROVINCIAL*"]
-        for m in self.movimientos[:40]:
-            tag = "🔴 DEBE" if m.tipo_movimiento == "DEBE" else f"🟢 PAGÓ ({m.medio_pago or 'EFECTIVO'})"
-            cant_tap = int(getattr(m, "cantidad_tapers", 0) or 0)
-            tap_txt = f" + {cant_tap} tap" if cant_tap > 0 else ""
-            lines.append(f"• {m.fecha} | {tag} | {m.policia_nombre_completo}: {m.cantidad_tickets} tk{tap_txt} (S/ {m.monto_total:.2f})")
-        if len(self.movimientos) > 40:
-            lines.append(f"... y {len(self.movimientos) - 40} registros más.")
+        if self.active_tipo == "DEUDORES_ACTIVOS":
+            lines = ["🚨 *PERSONAS QUE DEBEN ACTUALMENTE (TICKETS Y TAPERS) — LA PROVINCIAL*"]
+            for d in self.deudores_activos[:60]:
+                tap_p = int(getattr(d, "saldo_tapers_debe", 0) or 0)
+                partes = []
+                if d.saldo_tickets_debe > 0:
+                    partes.append(f"{d.saldo_tickets_debe} tk")
+                if tap_p > 0:
+                    partes.append(f"{tap_p} tap")
+                lines.append(f"• {d.apellidos}, {d.nombres}: {' + '.join(partes)}")
+            if not self.deudores_activos:
+                lines.append("• Sin deudores pendientes.")
+        else:
+            lines = ["📜 *HISTORIAL PERMANENTE DE DEUDAS Y PAGOS PNP (SOLO TICKETS/TAPERS) — LA PROVINCIAL*"]
+            for m in self.movimientos[:40]:
+                tag = "🔴 DEBE" if m.tipo_movimiento == "DEBE" else "🟢 PAGÓ (TICKETS)"
+                cant_tap = int(getattr(m, "cantidad_tapers", 0) or 0)
+                tap_txt = f" + {cant_tap} tap" if cant_tap > 0 else ""
+                lines.append(f"• {m.fecha} | {tag} | {m.policia_nombre_completo}: {m.cantidad_tickets} tk{tap_txt}")
+            if len(self.movimientos) > 40:
+                lines.append(f"... y {len(self.movimientos) - 40} registros más.")
         QApplication.clipboard().setText("\n".join(lines))
         ToastManager.show_success("¡Historial copiado al portapapeles para WhatsApp!", self)

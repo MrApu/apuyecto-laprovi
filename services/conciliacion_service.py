@@ -137,13 +137,14 @@ class ConciliacionService:
 
         cobros_por_dia: Dict[str, Dict[str, float]] = {}
         for m in movs_pagos:
+            # La deuda y pago de tickets/tapers es exclusiva entre tickets/tapers y NO afecta el dinero entregado en caja.
             slot = cobros_por_dia.setdefault(
-                m.fecha, {"tickets": 0, "efectivo": 0.0, "yape": 0.0, "otros": 0.0, "monto": 0.0}
+                m.fecha, {"tickets": 0, "tapers": 0, "efectivo": 0.0, "yape": 0.0, "otros": 0.0, "monto": 0.0}
             )
             slot["tickets"] += int(m.cantidad_tickets or 0)
+            slot["tapers"] += int(getattr(m, "cantidad_tapers", 0) or 0)
             slot["monto"] = round(slot["monto"] + float(m.monto_total or 0.0), 2)
-            b = self._clasificar_medio(m.medio_pago)
-            slot[b] = round(slot[b] + float(m.monto_total or 0.0), 2)
+            slot["otros"] = round(slot["otros"] + float(m.monto_total or 0.0), 2)
 
         deudas_mes_por_dia: Dict[str, Dict[str, float]] = {}
         for m in movs_debes:
@@ -209,8 +210,8 @@ class ConciliacionService:
             v_ent = int(vl.vales_entregados or 0) if vl else 0
             v_con = int(vl.vales_consumidos or 0) if vl else 0
 
-            ing_ef_dia = round(v_ef + tp["pago_efectivo"] + cb["efectivo"], 2)
-            ing_yp_dia = round(v_yp + tp["pago_yape"] + cb["yape"], 2)
+            ing_ef_dia = round(v_ef + tp["pago_efectivo"], 2)
+            ing_yp_dia = round(v_yp + tp["pago_yape"], 2)
             egr_ef_dia = round(eg["efectivo"] + tp["gasto_efectivo"], 2)
             egr_yp_dia = round(eg["yape"] + tp["gasto_yape"], 2)
 
@@ -310,11 +311,15 @@ class ConciliacionService:
 
         # 3. Deudas pendientes activas globales (FIFO)
         deudores_activos = self.cuenta_service.get_deudores_activos() if incluir_cobranzas else []
-        total_tickets_pendientes = sum(d.saldo_tickets_debe for d in deudores_activos)
+        total_tickets_pendientes = sum(max(0, d.saldo_tickets_debe) for d in deudores_activos)
+        total_tapers_pendientes = sum(max(0, getattr(d, "saldo_tapers_debe", 0)) for d in deudores_activos)
         total_monto_pendiente = round(sum(d.saldo_monto_debe for d in deudores_activos), 2)
 
-        ing_efectivo_total = round(tot_ventas_ef + tot_tapers_ef + tot_cobros_tk_ef, 2)
-        ing_yape_total = round(tot_ventas_yp + tot_tapers_yp + tot_cobros_tk_yp, 2)
+        # Dinero entregado en caja/Yape excluye cobranzas de tickets/tapers (compensación exclusiva en tickets/tapers)
+        tot_cobros_tk_ef = 0.0
+        tot_cobros_tk_yp = 0.0
+        ing_efectivo_total = round(tot_ventas_ef + tot_tapers_ef, 2)
+        ing_yape_total = round(tot_ventas_yp + tot_tapers_yp, 2)
         egr_efectivo_total = round(tot_egresos_ef + tot_delivery_ef, 2)
         egr_yape_total = round(tot_egresos_yp + tot_delivery_yp, 2)
 
@@ -358,6 +363,7 @@ class ConciliacionService:
                 "tickets_cobrados_mes": tot_tickets_cobrados_mes,
                 "deudores_activos_count": len(deudores_activos),
                 "deudores_pendientes_tickets": total_tickets_pendientes,
+                "deudores_pendientes_tapers": total_tapers_pendientes,
                 "deudores_pendientes_monto": total_monto_pendiente,
                 "vales_entregados": tot_vales_entregados,
                 "vales_consumidos": tot_vales_consumidos,
